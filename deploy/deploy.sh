@@ -51,11 +51,18 @@ if docker compose -f "$COMPOSE_FILE" -p "$PROJECT" ps db --status running -q 2>/
   echo "==> Backing up database before deploy"
   BACKUP_DIR="${REPO_DIR}/backups"
   mkdir -p "$BACKUP_DIR"
-  BACKUP_FILE="${BACKUP_DIR}/${DEPLOY_ENV}_$(date +%Y%m%d_%H%M%S).sql"
-  docker compose -f "$COMPOSE_FILE" -p "$PROJECT" exec -T db \
-    pg_dump -U "$DB_USER" "$DB_NAME" > "$BACKUP_FILE" 2>/dev/null && \
-    echo "Backup saved: ${BACKUP_FILE}" || \
-    echo "WARNING: Backup failed (database may be empty, continuing)"
+  BACKUP_FILE="${BACKUP_DIR}/${DEPLOY_ENV}_$(date +%Y%m%d_%H%M%S).sql.gz"
+  # A deploy without its backup does not go ahead: a failed dump aborts here (pipefail).
+  if ! docker compose -f "$COMPOSE_FILE" -p "$PROJECT" exec -T db \
+      pg_dump -U "$DB_USER" "$DB_NAME" | gzip > "${BACKUP_FILE}.tmp"; then
+    rm -f "${BACKUP_FILE}.tmp"
+    echo "ERROR: Backup failed — deploy aborted, nothing changed"
+    exit 1
+  fi
+  mv "${BACKUP_FILE}.tmp" "$BACKUP_FILE"
+  echo "Backup saved: ${BACKUP_FILE}"
+  # Thin out older automatic dumps (schedule in docs/CICD.md § 9).
+  python3 deploy/rotate-backups.py "$BACKUP_DIR" --apply | tail -1
 fi
 
 # --- Capture container logs before the recreate destroys them ---

@@ -400,9 +400,15 @@ NPM proxy hosts must be configured manually through the NPM web UI.
 
 - **Automatic:** `deploy.sh` runs `pg_dump` before every deploy (if DB container is running)
 - **Location:** `/srv/docker/fitcoach/backups/`
-- **Naming:** `{env}_{YYYYMMDD_HHMMSS}.sql`
+- **Naming:** `{env}_{YYYYMMDD_HHMMSS}.sql.gz` (gzipped plain dump; older ones may be `.sql`)
 - **Gitignored:** `backups/` is in `.gitignore`
-- Backup failure is non-fatal (warning printed, deploy continues)
+- **Backup failure aborts the deploy** — nothing is pulled, migrated or restarted without a fresh dump
+- **Retention:** after each backup `deploy/rotate-backups.py` thins the automatic dumps of each
+  environment: every dump younger than 2 days, then the newest per day up to 14 days, per ISO week up
+  to 8 weeks, per month up to a year; nothing older. The newest dump of an environment is always kept.
+  Manual dumps (any other name) are never touched. Dry run: `python3 deploy/rotate-backups.py backups`;
+  tests: `python3 -m unittest deploy/test_rotate_backups.py`
+- **Restore:** `gunzip -c backups/<file>.sql.gz | docker exec -i fitcoach-{env}-db psql -U {user} {dbname}`
 
 ### Manual backup
 
