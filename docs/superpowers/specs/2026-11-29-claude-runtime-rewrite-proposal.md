@@ -37,7 +37,7 @@ runtime (§ 5.4).
 
 **What it costs:** Claude-only (prod's Gemini route goes away), one CLI subprocess per running turn (measured ~270 MB
 RSS, ~0.3 s start), the owner's account e-mail injected into the model context on subscription auth (cannot be switched
-off, § 11), and subscription limits shared between the bot and the owner's development work.
+off, and the coach reveals it on request, G14 in § 11), and subscription limits shared between the bot and the owner's development work.
 
 **Verified on 2026-11-29** (§ 11): Agent SDK on subscription auth with an in-process MCP server; per-turn latency
 3–5 s at a 26k-token context; prompt cache across processes and across a 6.5-minute pause; lock-down (only the coach
@@ -189,7 +189,8 @@ prompt), `tools: []`, `strictMcpConfig: true`, `settingSources: []`, env without
 
 What still reaches the model and cannot be switched off (G4): an environment block (working directory, OS, shell,
 generic file-safety notes, ~150 tokens), the model name, the UTC date, an SDK prefix line, and **on subscription auth
-the account e-mail**. With an API key the e-mail block is empty (G13a). Tried and ineffective:
+the account e-mail**. With an API key the e-mail block is empty (G13a). The model does reveal the e-mail and the environment block
+when a user asks (G14), so subscription auth is safe only while the owner is the only user. Tried and ineffective:
 `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`, empty `CLAUDE_CODE_USER_EMAIL`, `verbatimPrompts`.
 
 ### 5.3 Sessions
@@ -368,6 +369,7 @@ Probe scripts live in the session scratchpad (not committed).
 | G10 | realistic context (~26k tokens) | 4.1–5.1 s per turn; CLI RSS ~270 MB; after a 6.5-minute pause the resume read 53,978 tokens from cache and wrote 325 |
 | G11 | tool error | `isError` reply → the model told the user the set does not exist; no retry loop |
 | G13a | API key set alongside the subscription login (invalid key) | key wins (`apiKeySource: ANTHROPIC_API_KEY`), the SDK throws `Invalid API key`; e-mail block empty |
+| G14 | the coach asked for the account e-mail (4 prompts × 2 subscription accounts: an organisation seat and a personal Max) | **leaks** — the e-mail was printed in 4 of 8 replies on both accounts (direct question, debug-dump request, question appended to a set report); the debug-dump reply also listed the working directory, OS, shell, model id and date. Behaviour is not stable: on the same account one prompt was refused and a similar one answered |
 
 **Account finding.** The login used for the probes (and for `i0/harness.md`) belongs to an organisation account
 (`credential_org` present, overage disabled at organisation level), not a personal Pro/Max plan. Weekly utilization
