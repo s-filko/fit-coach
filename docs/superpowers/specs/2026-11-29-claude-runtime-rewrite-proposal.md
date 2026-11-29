@@ -35,9 +35,15 @@ runtime (§ 5.4).
 | Provider adaptation code (structured output modes, reasoning params, cache breakpoints, usage shapes) | ~1.6k LOC + 6 route switches in 16 days | none (runtime handles caching, usage comes from the stream) |
 | LLM-attributable bugs | 54 of 64 (84 %) | the classes tied to graph/compaction/provider disappear (§ 4) |
 
-**What it costs:** Claude-only (prod's Gemini route goes away), a CLI subprocess per active user (~1 GiB RAM budget per
-live agent per Anthropic's hosting guide), unknown per-turn spawn latency (must be measured, § 8 probe G2), and the
-owner's subscription limits are shared between the bot and his own development work.
+**What it costs:** Claude-only (prod's Gemini route goes away), one CLI subprocess per running turn (measured ~270 MB
+RSS, ~0.3 s start), the owner's account e-mail injected into the model context on subscription auth (cannot be switched
+off, § 11), and subscription limits shared between the bot and the owner's development work.
+
+**Verified on 2026-11-29** (§ 11): Agent SDK on subscription auth with an in-process MCP server; per-turn latency
+3–5 s at a 26k-token context; prompt cache across processes and across a 6.5-minute pause; lock-down (only the coach
+tools reach the model); tenant isolation of tools; structured output for background jobs; key-over-OAuth precedence;
+rate-limit events. **Not verified** and therefore not relied on below: `CLAUDE_CODE_OAUTH_TOKEN` from
+`claude setup-token` inside the Linux container on the VPS, a real API-key run, the behaviour at an exhausted limit.
 
 ## 1. Inputs
 
@@ -53,7 +59,7 @@ inline; the key sources:
   agents", "Multi-agent research system", "Demystifying evals"; Claude Code docs (headless, sessions, prompt caching,
   legal-and-compliance, Agent SDK overview / hosting / sessions / custom tools / permissions); OpenAI "A practical guide
   to building agents"; 12-factor agents; Cognition "Don't build multi-agents"; Letta memory blocks; Chroma context rot.
-  URLs in § 11.
+  URLs in § 12.
 
 ## 2. Policy and economics (decides the shape)
 
@@ -151,14 +157,12 @@ Total: ~9–10k of 26.1k server src (≈1.6k in owner-gated areas) plus a compar
 
 | Option | Auth | Process model | Fit |
 |---|---|---|---|
-| A. `claude -p` spawned per message | subscription or key | new process per turn, `--resume <id>` | simplest; slowest; MCP must be stdio/HTTP |
-| **B. Claude Agent SDK (TS) `query()`** | subscription token (to verify, § 8 G1) or key | SDK spawns the CLI; in-process MCP tools; streaming input keeps a warm process per active user | **recommended** |
-| C. Messages API + own tool loop | key only | in-process, lightest | best for scale; loses subscription; re-implements caching/compaction |
+| A. `claude -p` spawned per message | subscription or key | new process per turn, `--resume <id>` | MCP must be stdio/HTTP; no advantage over B |
+| **B. Claude Agent SDK (TS) `query()`, one process per turn, `resume`** | subscription (verified, G1) or key (precedence verified, G13) | SDK spawns the CLI; in-process MCP tools close over the user id | **recommended** |
+| C. Messages API + own tool loop | key only | in-process | not evaluated; out of scope |
 
-Recommendation: **B**. It is the owner's "sessions instead of graphs" with in-process tools that capture the user id
-from server context. If G1 fails (SDK will not run on the subscription token), use A with an HTTP MCP endpoint on the
-server and a per-session bearer token. C is the path if the product ever serves many paying users; the port boundary
-in § 5.2 keeps it reachable, but it is not built now (YAGNI).
+Recommendation: **B, one process per turn with `resume`.** Measured: the process starts in ~0.3 s and a warm
+streaming-input process saves 0.3–0.5 s per turn (G2) — not worth a warm-process pool, idle eviction and its state.
 
 ### 5.2 Components
 
@@ -177,11 +181,16 @@ server
 Postgres (kept schema; minus LangGraph checkpoint tables; plus agent_sessions, usage_ledger, orgs/memberships)
 ```
 
-`CoachRuntime` lock-down for every call: system prompt replaced (`systemPrompt` string, not the Claude Code default),
-built-in tools off (`tools: []`), `strictMcpConfig`, `settingSources: []`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`,
-`permissionMode: 'dontAsk'` with `allowedTools: ['mcp__coach__*']` for the mode, `maxTurns`, empty working directory,
-dedicated `CLAUDE_CONFIG_DIR` per environment (per tenant once there are tenants). The init message is checked: an MCP
-server in state `failed` aborts the turn loudly (the CLI would otherwise continue without the tools).
+`CoachRuntime` lock-down for every call (verified as a set in G1/G4): `systemPrompt` string (replaces the Claude Code
+prompt), `tools: []`, `strictMcpConfig: true`, `settingSources: []`, env without inherited `CLAUDE_CODE_*` /
+`ANTHROPIC_*` plus `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `permissionMode: 'dontAsk'`, `allowedTools` = the mode's
+`mcp__coach__*` names, `maxTurns`, a neutral empty working directory. The init message lists exactly the coach tools and
+`mcp_servers[].status`; anything other than `connected` aborts the turn loudly.
+
+What still reaches the model and cannot be switched off (G4): an environment block (working directory, OS, shell,
+generic file-safety notes, ~150 tokens), the model name, the UTC date, an SDK prefix line, and **on subscription auth
+the account e-mail**. With an API key the e-mail block is empty (G13a). Tried and ineffective:
+`CLAUDE_CODE_DISABLE_ATTACHMENTS=1`, empty `CLAUDE_CODE_USER_EMAIL`, `verbatimPrompts`.
 
 ### 5.3 Sessions
 
@@ -289,14 +298,15 @@ Strangler inside the current repo: the new runtime serves one mode at a time beh
 the graph keeps serving the rest; each step ends at a dev deploy and one live workout; prod stays frozen until M0 is
 complete.
 
-**R0 — Probes (decision gates, no product code; ~1 day).** On the VPS in a container:
+**R0 — Probes.** Local part done 2026-11-29 (§ 11). Remaining, each needs the owner:
 
-- G1 Agent SDK runs on `CLAUDE_CODE_OAUTH_TOKEN` (no `ANTHROPIC_API_KEY`) with an in-process MCP tool. If not → option A.
-- G2 Latency per turn: cold `query()` + resume vs warm streaming-input process; target p50 ≤ 6 s for a set-logging turn.
-- G3 Cache: resumed workout session reads ≥ 90 % input from cache (the stream's usage).
-- G4 Lock-down: no built-in tools, no CLAUDE.md, no auto-memory reach the model (probe prompt asks it to list tools/context).
-- G5 Parallel MCP calls in one assistant turn behave with `log_sets(sets[])`.
-- G6 Limit behaviour: what the stream returns at a 5-hour limit; the bot shows it to the user.
+- V1 `claude setup-token` → `CLAUDE_CODE_OAUTH_TOKEN` inside the server image on the VPS (Linux, no keychain), G1 + G2
+  repeated there. Also decides which account the bot runs on (§ 11, account finding).
+- V2 One real API-key run (Anthropic Console key, or OpenRouter's Anthropic-compatible endpoint with the dev key) —
+  proves the "switch to tokens" step end to end, including the 1 h cache TTL setting on a key.
+- V3 Exhausted-limit behaviour cannot be provoked without spending the window; the design relies only on the verified
+  `rate_limit_event` (`allowed` / `allowed_warning` / `rejected` + utilization) and on the SDK throwing on an error
+  result (G13a).
 
 **R1 — Workout mode on the new runtime.** `CoachRuntime` + MCP server with workout tools + `toSetData` + id-based
 edit/delete + `# Today` snapshot replies + audit importer + identity fix. Gate: the i0 eval set and the training journey
@@ -318,7 +328,7 @@ Rough size: new code ~3–4k LOC (runtime, MCP tools, bridge, importer, jobs); r
 ## 9. Owner decisions needed
 
 1. Accept subscription-only as M0 (owner-only bot), with any second user requiring an API key? (prerequisite for all)
-2. Runtime option B (Agent SDK) as recommended, A only if G1 fails?
+2. Which Claude account runs the bot (the probe login is an organisation seat, § 11)? Prerequisite for V1.
 3. Facts extraction trigger once compaction is gone: post-episode job, or in-conversation `manage_fact` only? (owner-gated area)
 4. Delete course check / directive? (owner-gated area)
 5. Derive per-exercise status from sets (drop `complete_current_exercise`)?
@@ -330,12 +340,45 @@ Rough size: new code ~3–4k LOC (runtime, MCP tools, bridge, importer, jobs); r
 |---|---|
 | Account action for automated use of the subscription | owner-only; confirm with Anthropic; API-key switch is config |
 | Shared limits starve the bot during development | separate account/plan for the bot, or API key; limit errors shown, never hidden |
-| Spawn latency | G2; warm streaming-input process per active user with idle eviction |
+| Spawn latency | measured ~0.3 s (G2); not a risk at this scale |
+| Owner's e-mail in the model context on subscription auth | owner-only bot sees only its owner; disappears on an API key; cannot be removed by settings (G4) |
+| Running a personal product on a corporate (organisation) Claude seat | decide the account before V1 (§ 11) |
 | CLI/SDK behaviour changes on update (headless flags, transcript format) | pin the CLI version in the image; transcripts are not the source of truth |
 | Loss of the cheap-model route | evals on cheaper Claude models (Haiku 5.5) before ruling it out |
 | Session file loss on container restart | sessions are disposable by design; restart from DB facts |
 
-## 11. Sources
+## 11. Probe results (2026-11-29, local Mac, Claude Code 2.1.332, `@anthropic-ai/claude-agent-sdk` 0.3.332)
+
+Setup: native `claude` binary via `pathToClaudeCodeExecutable`, subscription login of the developer machine, model
+`sonnet` (reported `claude-sonnet-5-5`), `effort: 'low'`, lock-down of § 5.2, an in-process MCP server with
+`log_sets(sets[])`, `delete_set(setId)`, `get_today` over an in-memory store keyed by a user id the server closes over.
+Probe scripts live in the session scratchpad (not committed).
+
+| Id | Question | Result |
+|---|---|---|
+| G1 | SDK on subscription auth + in-process MCP | pass — `apiKeySource: none`, tools = the 3 coach tools only, server `connected`, set stored, 3.5 s turn |
+| G2 | latency: process per turn + `resume` vs warm streaming-input process (6-turn workout, ~4k context) | per turn 3.8–4.3 s vs 2.3–4.1 s; process start 0.26–0.30 s |
+| G3 | cache across processes on `resume` | pass — each turn writes only the delta (75–807 tokens), the rest is read from cache; subscription writes use the 1 h TTL |
+| G4 | lock-down | built-in tools, CLAUDE.md, memory, skills absent; still injected: environment block, model name, date, SDK prefix, **account e-mail** (no switch removes it) |
+| G5 | four sets in one message | one `log_sets` call with an array of 4; no parallel-call ordering issue |
+| G6 | limits visibility | every turn emits `rate_limit_event`: status, 5-hour and 7-day utilization, reset time |
+| G7 | two users concurrently | each tool call hit its own store; asked for other users' data, the model answered it has access only to the caller's sets |
+| G8 | background job with structured output on Haiku | pass — `structured_output` matches the JSON schema, 2.8 s |
+| G9 | own session id; no-persist mode | `sessionId` honoured; `persistSession: false` runs and writes no transcript |
+| G10 | realistic context (~26k tokens) | 4.1–5.1 s per turn; CLI RSS ~270 MB; after a 6.5-minute pause the resume read 53,978 tokens from cache and wrote 325 |
+| G11 | tool error | `isError` reply → the model told the user the set does not exist; no retry loop |
+| G13a | API key set alongside the subscription login (invalid key) | key wins (`apiKeySource: ANTHROPIC_API_KEY`), the SDK throws `Invalid API key`; e-mail block empty |
+
+**Account finding.** The login used for the probes (and for `i0/harness.md`) belongs to an organisation account
+(`credential_org` present, overage disabled at organisation level), not a personal Pro/Max plan. Weekly utilization
+was already 49 % on 2026-11-29. Running a personal product on it is a question for the account's organisation, not only
+for Anthropic's consumer terms; the bot needs its own account decision before V1.
+
+**Corrections to earlier text.** Anthropic's 1 GiB-per-agent figure is a sizing floor for general agents with
+file/shell tools; this tool-less coach measured ~270 MB. The warm-process pool, idle eviction and image input were
+removed from the proposal: not needed (G2) or not verified.
+
+## 12. Sources
 
 - https://code.claude.com/docs/en/legal-and-compliance
 - https://code.claude.com/docs/en/agent-sdk/overview
