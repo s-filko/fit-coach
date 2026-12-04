@@ -14,7 +14,7 @@ import { parseTransitionHandoffTargets } from './transition-handoff-targets';
  * - No hardcoded credentials or default values in source code
  * - Application fails fast if environment is not properly configured
  */
-export const EnvSchema = z.object({
+const EnvBaseSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
   PORT: z.string().transform(v => Number(v)),
@@ -157,6 +157,42 @@ export const EnvSchema = z.object({
   // R2 (Task 3): generationConfig.maxOutputTokens — without a cap, a runaway
   // clip burned 65k output tokens / 155 s (live probe 2026-09-27).
   STT_MAX_OUTPUT_TOKENS: z.coerce.number().int().positive().default(4096),
+  // Workout turn runtime (claude-runtime-r1 T2, AC-CR1-2): `graph` = the
+  // LangGraph runner as before, `agent` = the Claude Agent SDK runtime for a
+  // user with an in-progress workout. `agent` requires the token and the
+  // config dir (cross-field check in EnvSchema below); the rest are tunables.
+  COACH_WORKOUT_RUNTIME: z.enum(['graph', 'agent']).default('graph'),
+  CLAUDE_CODE_OAUTH_TOKEN: z.string().min(1).optional(),
+  COACH_AGENT_CONFIG_DIR: z.string().min(1).optional(),
+  COACH_AGENT_MODEL: z.string().min(1).default('sonnet'),
+  COACH_AGENT_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
+  COACH_AGENT_MAX_TURNS: z.coerce.number().int().positive().default(8),
+});
+
+export const EnvSchema = EnvBaseSchema.superRefine((env, ctx) => {
+  if (env.COACH_WORKOUT_RUNTIME !== 'agent') {
+    return;
+  }
+  if (!env.CLAUDE_CODE_OAUTH_TOKEN) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['CLAUDE_CODE_OAUTH_TOKEN'],
+      message: 'CLAUDE_CODE_OAUTH_TOKEN is required when COACH_WORKOUT_RUNTIME=agent',
+    });
+  }
+  if (!env.COACH_AGENT_CONFIG_DIR) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['COACH_AGENT_CONFIG_DIR'],
+      message: 'COACH_AGENT_CONFIG_DIR is required when COACH_WORKOUT_RUNTIME=agent',
+    });
+  } else if (!env.COACH_AGENT_CONFIG_DIR.startsWith('/')) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['COACH_AGENT_CONFIG_DIR'],
+      message: 'COACH_AGENT_CONFIG_DIR must be an absolute path',
+    });
+  }
 });
 
 export type Env = z.infer<typeof EnvSchema> & {

@@ -166,3 +166,10 @@
   (`AgentTurn = CoachTurn<McpSdkServerConfigWithInstance>`). The port is exported through `ports/index.ts`.
 - Adapter extras beyond the plan: a `result` without a preceding `init`, a stream ending without `init`/`result`,
   and a `tool_result` for an unknown `tool_use` id all throw. `resume: true` passes `resume`, otherwise `sessionId`.
+
+### T2 — done (AC-CR1-2)
+
+- Red: `src/config/__tests__/coach-agent-config.unit.test.ts` — `TS2339: Property 'COACH_WORKOUT_RUNTIME' does not exist on type ...`.
+- Green: `npm run test:unit -- config` all pass (8 new tests); full gate green (0 lint errors, prettier clean, 197 suites).
+- Cross-field rule is a zod `superRefine` on `EnvSchema`; issues are pathed to the variable and the message names it
+  (`CLAUDE_CODE_OAUTH_TOKEN`, `COACH_AGENT_CONFIG_DIR` required, and absolute path check for the dir).
