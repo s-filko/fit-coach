@@ -1,0 +1,155 @@
+# Claude Runtime R1 — the workout turn runs on the Claude Agent SDK
+
+- Status: planned
+- Parent: `docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md` (§ 5 target, § 8 R1, § 11 probes).
+  Branch `plan/claude-cli-rewrite`, local only until the owner says otherwise (owner 2026-12-05).
+- Scope: the turn of a user with an `in_progress` workout runs on a Claude Agent SDK runtime with in-process MCP
+  tools, behind a flag, inside the existing `/api/bot/chat` route. Every other turn stays on the LangGraph graph.
+  Server code is in `apps/server/src`; paths below are relative to it unless they start with `apps/` or `docs/`.
+  Commands run from `apps/server`.
+
+## 0. Decisions taken for this plan (D)
+
+- D1 (2026-12-05) Auth: one personal-subscription token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN`, a
+  dedicated `CLAUDE_CONFIG_DIR` that was never logged in (probe G15), same setup locally and on the server.
+- D2 Process model: one SDK `query()` per turn, `resume` by stored session id (probes G2, G3, G10). No warm pool.
+- D3 Per-exercise status is derived from logged sets; the agent has no `complete_current_exercise` (proposal § 9
+  item 5, default taken 2026-12-05, owner may reverse).
+- D4 Sets are addressed by exercise id + set number as the `# Today` snapshot shows them — the addressing the domain
+  already has (`TrainingService.deleteSet`). Not by row uuid: the model copies a short pair more reliably.
+- D5 The identity fix (server resolves the user from the Telegram id instead of trusting `userId` from the body) is
+  not in R1: the bot has one user (the owner) until R4.
+- D6 The agent binary is the one bundled with the SDK (`@anthropic-ai/claude-agent-sdk-<platform>` optional
+  dependency), not a separately installed `claude`. Pinned exact version.
+- D7 The workout system prompt is the I0 coach prompt (`data/coach-simplification/i0/coach-prompt.md`, proven under
+  `claude -p`) rewritten fully in English (its quoted Russian examples become English examples; the coach still
+  answers in the user's language). Behaviour is judged by the T10 gate, not assumed.
+
+## 1. Rules for whoever implements a task
+
+1. Red first: write the test, run it, see it fail on unchanged code, record the failing line under the task in § 3.
+2. No fallbacks: a missing token, an MCP server that is not `connected`, an SDK error result — each fails the turn
+   loudly with a logged error. Losing a stored agent session is the one designed path (T7), logged at `warn`.
+3. Tool replies state facts only (the stored state), no advice to the model.
+4. One commit per task: `feat(claude-runtime): … (claude-runtime-r1 T<N>)`. Local branch only; no push, no deploy,
+   no VPS, no model-backed runs without the owner's yes.
+5. Reuse domain code; when a LangChain tool file holds logic the agent tool also needs, extract it into a plain
+   function used by both — never copy it.
+6. Unit: `npm run test:unit -- <path>`; DB tests: `npm run test:scenarios -- <path>` (`RUN_DB_TESTS=1`,
+   `.env.test`, DB name must end in `_test`); full gate: `npm run type-check && npm run lint && npm run test:unit`.
+
+## 2. Tasks
+
+### T1 — Runtime port and the Agent SDK adapter (AC-CR1-1)
+
+- Add `@anthropic-ai/claude-agent-sdk` at an exact version to `apps/server/package.json`.
+- Port `domain/conversation/ports/coach-runtime.ports.ts`: `CoachRuntime.run(turn) → Promise<CoachTurnResult>`;
+  `turn = {sessionId, resume: boolean, systemPrompt, userMessage, mcpServer, allowedTools, model, effort, maxTurns}`;
+  result = reply text, tool calls (name, input, result, isError), per-assistant-message usage, total usage, cost,
+  duration, the last `rate_limit_event`.
+- Adapter `infra/agent/agent-sdk.runtime.ts` with the `query` function injected (tests pass a fake). Options on
+  every call: `systemPrompt` string, `tools: []`, `strictMcpConfig: true`, `settingSources: []`,
+  `permissionMode: 'dontAsk'`, `allowedTools` exact, `persistSession: true`, `cwd` = an empty directory created
+  at start, `env` = process env without `CLAUDE_CODE_*`/`ANTHROPIC_*`/`CLAUDECODE`, plus `CLAUDE_CODE_OAUTH_TOKEN`,
+  `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+- Loud failures: init message whose `mcp_servers` has a status other than `connected` → throw; tool list in init
+  not equal to `allowedTools` → throw; `result.is_error` → throw with the subtype and errors.
+- AC-CR1-1: unit tests assert the exact options object, each loud failure, and the result mapping from a recorded
+  message stream. Verify: `npm run test:unit -- infra/agent`.
+
+### T2 — Config (AC-CR1-2)
+
+- `config/index.ts`: `COACH_WORKOUT_RUNTIME` `graph|agent` (default `graph`); when `agent`, required:
+  `CLAUDE_CODE_OAUTH_TOKEN`, `COACH_AGENT_CONFIG_DIR` (absolute path); optional `COACH_AGENT_MODEL` (default
+  `sonnet`), `COACH_AGENT_EFFORT` (default `low`), `COACH_AGENT_MAX_TURNS` (default 8). Same pattern as
+  `COURSE_CHECK_ENABLED` / `TRANSITION_HANDOFF_TARGETS`.
+- AC-CR1-2: `loadConfig()` throws naming the missing variable when `agent` lacks the token or the dir; defaults hold
+  when `graph`. Verify: `npm run test:unit -- config`.
+
+### T3 — Set edit by exercise + set number (AC-CR1-3)
+
+- `TrainingService.updateSet(sessionId, exerciseId, setNumber, patch)`: the `updateLastSet` correction rules applied
+  to a named set (extract the shared part; `updateLastSet` becomes a call with the last set number).
+- `deleteSet` already exists; check it refuses a set of another user's session (scope through the session).
+- AC-CR1-3: unit tests for update of a middle set, unknown set → not-found error, weight-mode contract kept;
+  DB test that a set of another user is not touched. Verify: `npm run test:unit -- training.service` and
+  `npm run test:scenarios -- set-edit`.
+
+### T4 — `# Today` snapshot for tool replies (AC-CR1-4)
+
+- `prompts/blocks/today-snapshot.ts`: renders the active session as exercises (name, exercise id, derived status)
+  with numbered sets via the existing `formatSetShort`. Derived status: no sets → planned; sets → in progress;
+  a later exercise has sets → done (D3).
+- AC-CR1-4: golden unit tests (empty session, planned + logged, warm-up and working sets, dumbbell per-hand,
+  isometric, cardio). Verify: `npm run test:unit -- today-snapshot`.
+
+### T5 — Workout MCP tools (AC-CR1-5)
+
+- `infra/agent/workout-tools.ts`: `buildWorkoutMcpServer({userId, sessionId, services})` → `createSdkMcpServer`
+  named `coach`. The ids are closed over; no tool schema has a user or session id.
+- Tools: `log_sets(sets[])` (each item = today's `log_set` fields; goes through `flatSetData` +
+  `TrainingService.logSetWithContext`, retro timing kept), `edit_set`, `delete_set`, `get_today`, `get_history`,
+  `search_exercises`, `finish_workout(feedback?)` (stale-session completion time as `finish_training` does),
+  `manage_fact`, `list_facts`. Every write returns the T4 snapshot; a failed item reports which items were stored
+  and why the rest were not (`isError: true`).
+- Extract the bodies of `log-set`, `get-exercise-history`, `search-exercises`, `finish-training`, `manage-fact`,
+  `list-facts` tool files into plain functions used by both the LangChain tools and these.
+- AC-CR1-5: DB tests call each handler directly on a seeded world and assert the DB state and the reply; four
+  sets in one call → four rows in order; a set of another user's session is unreachable. Existing scenario suite
+  stays green. Verify: `npm run test:scenarios -- workout-tools` and `npm run test:scenarios`.
+
+### T6 — Workout prompt and the per-turn context message (AC-CR1-6)
+
+- `prompts/agent/workout-coach.ts`: D7 prompt, stable for the whole workout (cache prefix).
+- The user message of each turn: `<context>` with profile (`renderTrainingProfile`), today (`TRAINING_TODAY_V1`),
+  history (`TRAINING_HISTORY_V1`) and the NOW line, then the user's text. Loader reuses `training.spec.ts`
+  `loadContext` queries (extract them, do not copy).
+- AC-CR1-6: snapshot test of the assembled message on a seeded world; prompt test pins the size and that it is
+  ASCII-only English. Verify: `npm run test:unit -- prompts/agent` and `npm run test:scenarios -- workout-context`.
+
+### T7 — Agent session per workout (AC-CR1-7)
+
+- Migration (`npm run drizzle:generate`): `workout_sessions.agent_session_id text null`.
+- First agent turn of a workout: new uuid as `sessionId`, stored on the row; later turns `resume` it. The SDK
+  reporting the session as missing → new session started from DB context, `warn` logged, row updated.
+- AC-CR1-7: DB test with the fake runtime: first turn stores the id, second turn resumes it, missing session path
+  starts a new one and logs `warn`. Verify: `npm run test:scenarios -- agent-session`.
+
+### T8 — Strangler runner (AC-CR1-8)
+
+- `infra/agent/workout-aware-runner.ts` implements `ConversationRunPort`, registered at
+  `CONVERSATION_RUN_PORT_TOKEN` inside `withRunMutex` (`main/register-infra-services.ts:160`). Flag `graph` → the
+  graph runner unchanged. Flag `agent`: `autoCloseTimedOutSessions(userId)`, then `getActiveSession(userId)`;
+  `in_progress` → agent turn; otherwise the graph runner.
+- Agent turn persistence, same tables as the graph: inbound human turn pre-saved (INV-LLM-009), assistant and tool
+  turns via `DrizzleTranscriptService`, one `conversation_runs` row (phase `training`, model, tokens incl. cache,
+  latency, tool calls, outcome or error), one `llm_calls` row per assistant message (request = system prompt hash
+  + user message, response = content, usage). Failure → failed-run row, error re-thrown as today.
+- After `finish_workout` the graph checkpoint for the user is set to phase `chat` with no `activeSessionId`, so
+  the next graph turn does not see a finished training phase.
+- AC-CR1-8: DB tests through `runPort.run` with a fake `query`: flag `graph` never calls the runtime; flag `agent`
+  with an active workout calls it and writes turns/run/calls rows; without one calls the graph; finish → next turn
+  goes to the graph in `chat`; runtime error → failed-run row and 5xx as today. Verify:
+  `npm run test:scenarios -- workout-aware-runner`.
+
+### T9 — Image ships the agent binary (AC-CR1-9)
+
+- `apps/server/Dockerfile` (`node:22-slim`, glibc): confirm `npm ci --ignore-scripts` installs
+  `@anthropic-ai/claude-agent-sdk-linux-x64` (or arm64 per host) and the SDK resolves it; add an empty
+  `COACH_AGENT_CONFIG_DIR` directory owned by the app user. Volume for that directory (session files must survive
+  a container restart) is written into `deploy/` as a proposal only — deploy changes wait for the owner.
+- AC-CR1-9: local `docker build` of the server image, then a container command that resolves the bundled binary
+  and prints its `--version`. No model call. Verify: the two commands and their output recorded in § 3.
+
+### T10 — Gate: replay and judge (AC-CR1-10) — owner-gated (model runs on the subscription)
+
+- Replay the 20 I0 cases (`data/coach-simplification/i0/cases`) through the agent runtime with real tools on a
+  seeded test DB; collect replies next to `real.md` and `new.md`.
+- Run the training journey scenarios with the agent path on the scripted fake (deterministic) — DB end states equal
+  to the graph path.
+- Owner judges blind pairs; jargon regex check from `rubric.md` passes.
+- Then, owner-gated: push, dev deploy with `COACH_WORKOUT_RUNTIME=agent`, one live workout (this is V1 on Linux).
+
+## 3. Progress and evidence
+
+(one entry per task: red line, green command output summary, commit)
