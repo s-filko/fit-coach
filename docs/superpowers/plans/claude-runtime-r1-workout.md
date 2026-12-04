@@ -153,3 +153,16 @@
 ## 3. Progress and evidence
 
 (one entry per task: red line, green command output summary, commit)
+
+### T1 — done (AC-CR1-1)
+
+- Red: `src/infra/agent/__tests__/agent-sdk.runtime.unit.test.ts` — `TS2307: Cannot find module '../agent-sdk.runtime'`.
+- Green: `npm run test:unit -- infra/agent` 12 tests pass; full gate `type-check` + `lint` (0 errors) + `test:unit` (197 suites, 1994 tests) green.
+- `@anthropic-ai/claude-agent-sdk@0.3.337` installed exact (home checkout node_modules via the symlink; only the
+  worktree `apps/server/package.json` and `package-lock.json` changed). Option names and message shapes were checked
+  against `sdk.d.ts` 0.3.337: all match the plan (`rate_limit_event` carries `rate_limit_info`; error results carry `errors`).
+- Boundary choice: the port `CoachRuntime<TMcpServer>` / `CoachTurn<TMcpServer>` is generic in the opaque MCP server
+  and has its own plain usage/rate-limit types; the domain never imports the SDK. Infra specialises it
+  (`AgentTurn = CoachTurn<McpSdkServerConfigWithInstance>`). The port is exported through `ports/index.ts`.
+- Adapter extras beyond the plan: a `result` without a preceding `init`, a stream ending without `init`/`result`,
+  and a `tool_result` for an unknown `tool_use` id all throw. `resume: true` passes `resume`, otherwise `sessionId`.
