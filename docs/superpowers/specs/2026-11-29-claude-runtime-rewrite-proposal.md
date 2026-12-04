@@ -332,7 +332,8 @@ Rough size: new code ~3–4k LOC (runtime, MCP tools, bridge, importer, jobs); r
 ## 9. Owner decisions needed
 
 1. Accept subscription-only as M0 (owner-only bot), with any second user requiring an API key? (prerequisite for all)
-2. Which Claude account runs the bot (the probe login is an organisation seat, § 11)? Prerequisite for V1.
+2. ~~Which Claude account runs the bot?~~ Decided 2026-12-05: the owner's personal subscription, through a
+   `setup-token` token with an empty config directory (G15). Not the organisation seat.
 3. Facts extraction trigger once compaction is gone: post-episode job, or in-conversation `manage_fact` only? (owner-gated area)
 4. Delete course check / directive? (owner-gated area)
 5. Derive per-exercise status from sets (drop `complete_current_exercise`)?
