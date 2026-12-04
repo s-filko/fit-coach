@@ -303,7 +303,9 @@ the graph keeps serving the rest; each step ends at a dev deploy and one live wo
 complete.
 
 **R0 — Probes.** Local part done 2026-11-29 and 2026-12-05 (§ 11). Remaining, each needs the owner. Deferred by the
-owner on 2026-12-05: no VPS runs and no Anthropic API key for now; V1 and V2 stay open until then.
+owner on 2026-12-05: no VPS runs and no Anthropic API key for now. The owner decided that the server uses the same
+subscription token setup as local runs; V1 (the same setup inside the Linux image) is therefore not run in advance and
+is first exercised by the R1 deploy. V2 stays open until a key exists.
 
 - V1 `claude setup-token` → `CLAUDE_CODE_OAUTH_TOKEN` inside the server image on the VPS (Linux, no keychain), G1 + G2 + G15
   repeated there. The account is decided (§ 9 item 2); the token setup itself is verified on macOS (G15).
@@ -334,7 +336,8 @@ Rough size: new code ~3–4k LOC (runtime, MCP tools, bridge, importer, jobs); r
 
 1. Accept subscription-only as M0 (owner-only bot), with any second user requiring an API key? (prerequisite for all)
 2. ~~Which Claude account runs the bot?~~ Decided 2026-12-05: the owner's personal subscription, through a
-   `setup-token` token with an empty config directory (G15). Not the organisation seat.
+   `setup-token` token with an empty config directory (G15). Not the organisation seat. The same token setup is used
+   everywhere: local runs and the server (owner decision 2026-12-05).
 3. Facts extraction trigger once compaction is gone: post-episode job, or in-conversation `manage_fact` only? (owner-gated area)
 4. Delete course check / directive? (owner-gated area)
 5. Derive per-exercise status from sets (drop `complete_current_exercise`)?
