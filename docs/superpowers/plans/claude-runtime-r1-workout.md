@@ -173,3 +173,11 @@
 - Green: `npm run test:unit -- config` all pass (8 new tests); full gate green (0 lint errors, prettier clean, 197 suites).
 - Cross-field rule is a zod `superRefine` on `EnvSchema`; issues are pathed to the variable and the message names it
   (`CLAUDE_CODE_OAUTH_TOKEN`, `COACH_AGENT_CONFIG_DIR` required, and absolute path check for the dir).
+
+### T4 — done (AC-CR1-4)
+
+- Red: `src/infra/ai/prompts/blocks/__tests__/today-snapshot.unit.test.ts` — `TS2307: Cannot find module '../today-snapshot'`.
+- Green: `npm run test:unit -- today-snapshot` 5 tests pass; full gate `type-check` + `lint` (0 errors) + `test:unit` (198 suites, 1999 tests) green.
+- `renderTodaySnapshot(session)` reuses `formatExerciseSets` from `set-format.ts` (the existing per-set renderer: `Set N`, `(w/u)`,
+  RPE, per-hand, isometric, cardio via `formatSetData`); no formatter was added or exported. Exercise line:
+  `Name [exercise id: <id>] — planned|in progress|done`. No times. `deriveExerciseStatuses` is exported for the tools.
