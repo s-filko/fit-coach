@@ -302,10 +302,11 @@ Strangler inside the current repo: the new runtime serves one mode at a time beh
 the graph keeps serving the rest; each step ends at a dev deploy and one live workout; prod stays frozen until M0 is
 complete.
 
-**R0 — Probes.** Local part done 2026-11-29 (§ 11). Remaining, each needs the owner:
+**R0 — Probes.** Local part done 2026-11-29 and 2026-12-05 (§ 11). Remaining, each needs the owner. Deferred by the
+owner on 2026-12-05: no VPS runs and no Anthropic API key for now; V1 and V2 stay open until then.
 
-- V1 `claude setup-token` → `CLAUDE_CODE_OAUTH_TOKEN` inside the server image on the VPS (Linux, no keychain), G1 + G2
-  repeated there. Also decides which account the bot runs on (§ 11, account finding).
+- V1 `claude setup-token` → `CLAUDE_CODE_OAUTH_TOKEN` inside the server image on the VPS (Linux, no keychain), G1 + G2 + G15
+  repeated there. The account is decided (§ 9 item 2); the token setup itself is verified on macOS (G15).
 - V2 One real API-key run (Anthropic Console key, or OpenRouter's Anthropic-compatible endpoint with the dev key) —
   proves the "switch to tokens" step end to end, including the 1 h cache TTL setting on a key.
 - V3 Exhausted-limit behaviour cannot be provoked without spending the window; the design relies only on the verified
@@ -347,7 +348,7 @@ Rough size: new code ~3–4k LOC (runtime, MCP tools, bridge, importer, jobs); r
 | Shared limits starve the bot during development | separate account/plan for the bot, or API key; limit errors shown, never hidden |
 | Spawn latency | measured ~0.3 s (G2); not a risk at this scale |
 | Owner's e-mail in the model context on subscription auth | owner-only bot sees only its owner; disappears on an API key; cannot be removed by settings (G4) |
-| Running a personal product on a corporate (organisation) Claude seat | decide the account before V1 (§ 11) |
+| Running a personal product on a corporate (organisation) Claude seat | closed 2026-12-05: the bot runs on the owner's personal subscription (§ 9 item 2) |
 | CLI/SDK behaviour changes on update (headless flags, transcript format) | pin the CLI version in the image; transcripts are not the source of truth |
 | Loss of the cheap-model route | evals on cheaper Claude models (Haiku 5.5) before ruling it out |
 | Session file loss on container restart | sessions are disposable by design; restart from DB facts |
