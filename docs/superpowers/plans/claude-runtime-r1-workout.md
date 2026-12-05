@@ -81,6 +81,15 @@
 6. Unit: `npm run test:unit -- <path>`; DB tests: `npm run test:scenarios -- <path>` (`RUN_DB_TESTS=1`,
    `.env.test`, DB name must end in `_test`); full gate: `npm run type-check && npm run lint && npm run test:unit`.
 
+7. Test ownership (owner order 2026-12-06). From T7b on, every task's tests are written by a dedicated test
+   agent before any implementation: it writes the tests from the plan and the inventory, runs them, records the
+   real red output in § 3, and guards test quality (no tautologies, no mocks of the unit under test, assertions on
+   DB end state and replies, not on internals). Implementers do not create, edit or delete test files
+   (`**/__tests__/**`, `apps/server/tests/**`, `*.test.ts`, `evals/**` fixtures); they only run them. The
+   orchestrator snapshots the test files' hashes after the test agent and checks them after the implementer; any
+   change is a violation and is reverted. A test the implementer believes is wrong goes back to the test agent with
+   the reason. The test agent also audits the tests written before this rule (T1–T7a).
+
 ## 2. Tasks
 
 ### T1 — Runtime port and the Agent SDK adapter (AC-CR1-1)
@@ -304,6 +313,9 @@ Decisions added with this detail:
   `conversation_runs` (mode, session, model, tokens, cost, turns, rate limit, tool calls, outcome) → `touch`,
   `markReviewAsked`. Empty reply → catalog `empty_reply`. Failure: partial events persisted, failed-run row,
   `LIMIT_REACHED` (429, new) / `LLM_UNAVAILABLE` (503) / `CORE_ERROR` (500). `compact` and `clearContext` per D15.
+- The turn is sent as one SDK user message with two text content blocks — the `<context>` block and the user's text
+  — so a client message containing `</context>` cannot pose as context (T6b renders them as one string today; the
+  renderer returns the two parts).
 - `tests/helpers/scripted-query.ts`: fake `query` that plays a script and calls the real tool handlers. Journeys
   ported to it: b-full-workout, c-catch-up-logging, retro-timestamps, stale-session-autoclose, set-edit, set-kind,
   isometric-hold, bug-042, t1-weight-logging, review-training, failed-run-transcript, run-error-cause,
