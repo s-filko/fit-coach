@@ -1,0 +1,186 @@
+/**
+ * claude-runtime-r1 T7a (AC-CR1-7a, D22): the agent session and audit schema, and the repository T7b builds on, over the
+ * real test database.
+ */
+import { randomUUID } from 'crypto';
+
+import { eq } from 'drizzle-orm';
+
+import type { EpisodeNoteLists } from '@domain/conversation/episode';
+
+import { db } from '@infra/db/drizzle';
+import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
+import { agentSessions, conversationRuns, conversationTurns, workoutSessions } from '@infra/db/schema';
+
+import { buildRealTrainingService } from '../../../helpers/training-service';
+import { createTestUserData } from '../../../shared/test-factories';
+
+const T0 = new Date('2026-12-06T10:00:00.000Z');
+const minutes = (n: number) => new Date(T0.getTime() + n * 60_000);
+
+const note = (topic: string): EpisodeNoteLists => ({
+  topics: [topic],
+  decisions: [],
+  userState: [],
+  trainingFeedback: [],
+  openItems: [],
+});
+
+describe('agent session repository (AC-CR1-7a)', () => {
+  const { userRepo, service } = buildRealTrainingService();
+  const repo = new AgentSessionRepository();
+
+  const newUser = async (label: string) =>
+    (await userRepo.create(createTestUserData({ username: `agent_session_${label}_${Date.now()}` }))).id;
+
+  it('creates a session and finds it as the open one of its user only', async () => {
+    const userId = await newUser('open');
+    const other = await newUser('other');
+    expect(await repo.findOpenByUserId(userId)).toBeNull();
+
+    const id = randomUUID();
+    const created = await repo.create({ id, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+    expect(created).toMatchObject({
+      id,
+      userId,
+      mode: 'coach',
+      workoutSessionId: null,
+      startedAt: T0,
+      lastTurnAt: T0,
+      closedAt: null,
+      closeReason: null,
+      note: null,
+      jobsFinishedAt: null,
+      jobsError: null,
+    });
+    expect(await repo.findOpenByUserId(userId)).toEqual(created);
+    expect(await repo.findOpenByUserId(other)).toBeNull();
+  });
+
+  it('allows one open session per user: a second create fails, a create after close works', async () => {
+    const userId = await newUser('unique');
+    const first = randomUUID();
+    await repo.create({ id: first, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+    await expect(
+      repo.create({ id: randomUUID(), userId, mode: 'coach', workoutSessionId: null, now: minutes(1) }),
+    ).rejects.toThrow();
+
+    await repo.close(first, 'gap', minutes(2));
+    const second = randomUUID();
+    await repo.create({ id: second, userId, mode: 'workout', workoutSessionId: null, now: minutes(3) });
+    expect((await repo.findOpenByUserId(userId))?.id).toBe(second);
+  });
+
+  it('touch moves last_turn_at; close stores the reason and time and takes the session out of the open lookup', async () => {
+    const userId = await newUser('close');
+    const id = randomUUID();
+    await repo.create({ id, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+    await repo.touch(id, minutes(5));
+    expect((await repo.findOpenByUserId(userId))?.lastTurnAt).toEqual(minutes(5));
+
+    await repo.close(id, 'compact', minutes(6));
+    expect(await repo.findOpenByUserId(userId)).toBeNull();
+    await expect(repo.close(id, 'gap', minutes(7))).rejects.toThrow(/not open/);
+    await expect(repo.touch(randomUUID(), minutes(7))).rejects.toThrow(/not found/);
+  });
+
+  it('links a workout session; deleting the workout nulls the link', async () => {
+    const userId = await newUser('workout');
+    const workout = await service.startSession(userId, { status: 'in_progress' });
+    const id = randomUUID();
+    await repo.create({ id, userId, mode: 'workout', workoutSessionId: workout.id, now: T0 });
+    expect((await repo.findOpenByUserId(userId))?.workoutSessionId).toBe(workout.id);
+    await db.delete(workoutSessions).where(eq(workoutSessions.id, workout.id));
+    expect((await repo.findOpenByUserId(userId))?.workoutSessionId).toBeNull();
+  });
+
+  it('stores the note and the jobs result', async () => {
+    const userId = await newUser('jobs');
+    const ok = randomUUID();
+    await repo.create({ id: ok, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+    await repo.close(ok, 'gap', minutes(1));
+    await repo.setNote(ok, note('shoulder'));
+    await repo.recordJobsFinished(ok, minutes(2));
+
+    const bad = randomUUID();
+    await repo.create({ id: bad, userId, mode: 'coach', workoutSessionId: null, now: minutes(3) });
+    await repo.close(bad, 'compact', minutes(4));
+    await repo.recordJobsError(bad, 'model unavailable');
+
+    const rowOf = async (id: string) => (await db.select().from(agentSessions).where(eq(agentSessions.id, id)))[0]!;
+    expect(await rowOf(ok)).toMatchObject({ jobsFinishedAt: minutes(2), jobsError: null });
+    expect(await rowOf(bad)).toMatchObject({ jobsFinishedAt: null, jobsError: 'model unavailable', note: null });
+    expect(await repo.findRecentNotes(userId, 5)).toEqual([
+      { mode: 'coach', closedAt: minutes(1), note: note('shoulder') },
+    ]);
+  });
+
+  it('lists the last N notes of one user, oldest first, skipping sessions without a note', async () => {
+    const userId = await newUser('notes');
+    const other = await newUser('notes_other');
+    for (const [i, topic] of ['a', 'b', 'c', 'd'].entries()) {
+      const id = randomUUID();
+      await repo.create({
+        id,
+        userId,
+        mode: i === 3 ? 'workout' : 'coach',
+        workoutSessionId: null,
+        now: minutes(i * 10),
+      });
+      await repo.close(id, 'gap', minutes(i * 10 + 5));
+      await repo.setNote(id, note(topic));
+    }
+    const noNote = randomUUID();
+    await repo.create({ id: noNote, userId, mode: 'coach', workoutSessionId: null, now: minutes(60) });
+    await repo.close(noNote, 'cleared', minutes(61));
+    const foreign = randomUUID();
+    await repo.create({ id: foreign, userId: other, mode: 'coach', workoutSessionId: null, now: minutes(5) });
+    await repo.close(foreign, 'gap', minutes(6));
+    await repo.setNote(foreign, note('foreign'));
+
+    const last3 = await repo.findRecentNotes(userId, 3);
+    expect(last3.map(n => n.note.topics[0])).toEqual(['b', 'c', 'd']);
+    expect(last3.map(n => n.mode)).toEqual(['coach', 'coach', 'workout']);
+  });
+
+  it('the audit columns exist: a run with mode, session, cost and limit_reached; a turn without a phase', async () => {
+    const userId = await newUser('audit');
+    const sessionId = randomUUID();
+    await repo.create({ id: sessionId, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+    const runId = randomUUID();
+    await db.insert(conversationRuns).values({
+      runId,
+      userId,
+      mode: 'coach',
+      agentSessionId: sessionId,
+      costUsd: '0.012345',
+      numTurns: 3,
+      rateLimit: { status: 'allowed', utilization: 0.4 },
+      latencyMs: 1200,
+      outcome: 'limit_reached',
+    });
+    const [run] = await db.select().from(conversationRuns).where(eq(conversationRuns.runId, runId));
+    expect(run).toMatchObject({
+      mode: 'coach',
+      agentSessionId: sessionId,
+      costUsd: '0.012345',
+      numTurns: 3,
+      phaseIn: null,
+      outcome: 'limit_reached',
+    });
+
+    await db.insert(conversationTurns).values({ userId, mode: 'coach', role: 'user', content: 'hi', runId });
+    const [turn] = await db.select().from(conversationTurns).where(eq(conversationTurns.runId, runId));
+    expect(turn).toMatchObject({ mode: 'coach', phase: null });
+
+    await expect(
+      db.insert(conversationRuns).values({
+        runId: randomUUID(),
+        userId,
+        agentSessionId: randomUUID(),
+        latencyMs: 1,
+        outcome: 'ok',
+      }),
+    ).rejects.toThrow();
+  });
+});

@@ -86,6 +86,9 @@ export class DrizzleSummaryService implements SummaryPort {
     if (row === undefined) {
       return null;
     }
+    if (row.phase === null) {
+      throw new Error(`Summary turn ${row.id} has no phase: the graph writes one on every summary row`);
+    }
     return { text: row.content, phase: row.phase, createdAt: row.createdAt };
   }
 }

@@ -46,7 +46,7 @@ import { seedCheckpointState, seedScenarioRows } from './scenario-world';
 /** The `conversation_runs` row of one step's run, reduced to what journeys assert on. */
 export interface ScenarioRunRow {
   runId: string;
-  phaseIn: string;
+  phaseIn: string | null;
   phaseOut: string | null;
   outcome: string;
   /** The commit node records a hash of the args, never the args themselves. */

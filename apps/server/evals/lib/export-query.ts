@@ -3,7 +3,7 @@ import { and, asc, eq, gte, isNotNull, lte } from 'drizzle-orm';
 export interface ExportedRun {
   runId: string | null;
   userId: string;
-  phase: string;
+  phase: string | null;
   createdAt: Date;
   model: string | null;
   turns: Array<{ role: string; kind: string; content: string; createdAt: Date }>;

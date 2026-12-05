@@ -14,7 +14,7 @@ export interface RunSummary {
   runId: string;
   userId: string;
   createdAt: Date;
-  phaseIn: string;
+  phaseIn: string | null;
   phaseOut: string | null;
   model: string | null;
   outcome: string;

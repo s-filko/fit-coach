@@ -19,6 +19,8 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 
+import { COACH_MODES } from '@domain/conversation/mode';
+
 // Enums for conversation_turns
 // MVP phases: 'registration' | 'chat'
 // Training phases: 'plan_creation' | 'session_planning' | 'training'
@@ -43,6 +45,17 @@ export const conversationRunOutcomeEnum = pgEnum('conversation_run_outcome', [
   'llm_unavailable',
   'core_error',
   'budget_exhausted',
+  'limit_reached',
+]);
+// claude-runtime-r1 T7a (D22): the coach modes of the Agent SDK runtime and why an agent session closed.
+export const coachModeEnum = pgEnum('coach_mode', COACH_MODES);
+export const agentSessionCloseReasonEnum = pgEnum('agent_session_close_reason', [
+  'gap',
+  'mode_change',
+  'workout_changed',
+  'compact',
+  'cleared',
+  'missing',
 ]);
 
 export const users = pgTable('users', {
@@ -86,6 +99,34 @@ export const userAccounts = pgTable(
   },
 );
 
+// One Claude Agent SDK session (claude-runtime-r1 D22): `id` is the SDK session id. At most one is open per user; it
+// closes by rule (gap, mode or workout change, /compact, /clear_context, lost session file) and leaves a note.
+export const agentSessions = pgTable(
+  'agent_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mode: coachModeEnum('mode').notNull(),
+    workoutSessionId: uuid('workout_session_id').references(() => workoutSessions.id, { onDelete: 'set null' }),
+    startedAt: timestamp('started_at').notNull(),
+    lastTurnAt: timestamp('last_turn_at').notNull(),
+    closedAt: timestamp('closed_at'),
+    closeReason: agentSessionCloseReasonEnum('close_reason'),
+    // The episode note (the five lists of EpisodeNoteLists); null until the note job ran and for `cleared` sessions.
+    note: jsonb('note'),
+    jobsFinishedAt: timestamp('jobs_finished_at'),
+    jobsError: text('jobs_error'),
+  },
+  table => ({
+    oneOpenPerUser: uniqueIndex('uq_agent_sessions_open_user')
+      .on(table.userId)
+      .where(sql`closed_at IS NULL`),
+    userClosedIdx: index('idx_agent_sessions_user_closed').on(table.userId, table.closedAt),
+  }),
+);
+
 // Conversation context: append-only table, one row per message (ADR-0005)
 export const conversationTurns = pgTable(
   'conversation_turns',
@@ -94,7 +135,10 @@ export const conversationTurns = pgTable(
     userId: uuid('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    phase: conversationPhaseEnum('phase').notNull(),
+    // Nullable since claude-runtime-r1 T7a: the graph still writes `phase`, the agent runtime writes `mode`; the old
+    // column goes in T13b.
+    phase: conversationPhaseEnum('phase'),
+    mode: coachModeEnum('mode'),
     role: conversationRoleEnum('role').notNull(),
     content: text('content').notNull(),
     runId: uuid('run_id'),
@@ -132,7 +176,7 @@ export const conversationRuns = pgTable(
     userId: uuid('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    phaseIn: conversationPhaseEnum('phase_in').notNull(),
+    phaseIn: conversationPhaseEnum('phase_in'),
     phaseOut: conversationPhaseEnum('phase_out'),
     trigger: text('trigger').notNull().default('user_message'),
     client: text('client').notNull().default('telegram'),
@@ -156,6 +200,12 @@ export const conversationRuns = pgTable(
     // INV-LLM-009: the cause of a non-'ok' run — null for 'ok' (D-F remainder)
     errorClass: text('error_class'),
     errorMessage: text('error_message'),
+    // claude-runtime-r1 T7a: the agent runtime's run facts (the graph leaves them null).
+    mode: coachModeEnum('mode'),
+    agentSessionId: uuid('agent_session_id').references(() => agentSessions.id),
+    costUsd: numeric('cost_usd', { precision: 12, scale: 6 }),
+    numTurns: integer('num_turns'),
+    rateLimit: jsonb('rate_limit'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   table => {
