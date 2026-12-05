@@ -114,6 +114,8 @@ export interface UserFact {
    * none was captured — existing rows, retract/confirm, manage_fact today.
    */
   evidence: string | null;
+  /** When the review of a long-term fact was last raised with the user (D14); null = never. */
+  reviewAskedAt: Date | null;
 }
 
 /**
@@ -306,6 +308,12 @@ export interface IUserFactsService {
    * alone. Idempotent; false when nothing was archived.
    */
   archiveExpired(userId: string, factId: string, now: Date): Promise<boolean>;
+
+  /**
+   * The facts were raised with the user (D14): an active `ask_once` fact is archived (`expired`), a long-term fact gets
+   * `review_asked_at = now`. Only this user's active facts are touched; other ids are ignored.
+   */
+  markReviewAsked(userId: string, factIds: string[], now: Date): Promise<void>;
 
   /**
    * The review listing (AC-FL-8): every active fact (expired excluded) plus the

@@ -69,6 +69,7 @@ function fact(id: string, text: string): UserFact {
     archivedAt: null,
     archivedReason: null,
     closedByUserAt: null,
+    reviewAskedAt: null,
     supersedesId: null,
     context: null,
     evidence: null,

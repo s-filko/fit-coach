@@ -98,6 +98,7 @@ class InMemoryUserFactsService implements IUserFactsService {
         archivedAt: null,
         archivedReason: null,
         closedByUserAt: null,
+        reviewAskedAt: null,
         supersedesId: input.supersedesFactId ?? existing.id,
         context: input.context ?? null,
         evidence: input.evidence ?? null,
@@ -136,6 +137,7 @@ class InMemoryUserFactsService implements IUserFactsService {
       archivedAt: null,
       archivedReason: null,
       closedByUserAt: null,
+      reviewAskedAt: null,
       supersedesId: input.supersedesFactId ?? null,
       context: input.context ?? null,
       evidence: input.evidence ?? null,
@@ -195,6 +197,7 @@ class InMemoryUserFactsService implements IUserFactsService {
       archivedAt: null,
       archivedReason: null,
       closedByUserAt: null,
+      reviewAskedAt: null,
       supersedesId: old.id,
       context: input.context ?? null,
       evidence: input.evidence ?? null,
@@ -267,6 +270,10 @@ class InMemoryUserFactsService implements IUserFactsService {
     }
     Object.assign(row, { status: 'archived', archivedAt: now, archivedReason: 'expired', updatedAt: now });
     return true;
+  }
+
+  async markReviewAsked(): Promise<void> {
+    throw new Error('markReviewAsked is not used by the graph scenarios');
   }
 
   async getConstraints(userId: string, now: Date): Promise<UserFact[]> {
@@ -654,6 +661,7 @@ describe('user-facts scenario end to end (AC-1361, fenced summary → fact → b
         archivedAt: null,
         archivedReason: null,
         closedByUserAt: null,
+        reviewAskedAt: null,
         supersedesId: null,
         context: null,
         evidence: null,
@@ -679,6 +687,7 @@ describe('user-facts scenario end to end (AC-1361, fenced summary → fact → b
         archivedAt: null,
         archivedReason: null,
         closedByUserAt: null,
+        reviewAskedAt: null,
         supersedesId: null,
         context: null,
         evidence: null,
@@ -704,6 +713,7 @@ describe('user-facts scenario end to end (AC-1361, fenced summary → fact → b
         archivedAt: new Date('2026-09-01T00:00:00Z'),
         archivedReason: 'user_closed',
         closedByUserAt: new Date('2026-09-01T00:00:00Z'),
+        reviewAskedAt: null,
         supersedesId: null,
         context: null,
         evidence: null,

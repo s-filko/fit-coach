@@ -123,6 +123,7 @@ const makeDeps = (recorded: ConversationRunRecord[] = []): ConversationGraphDeps
     getForPrompt: jest.fn().mockResolvedValue([]),
     getConstraints: jest.fn().mockResolvedValue([]),
     getExpiredActive: jest.fn().mockResolvedValue([]),
+    markReviewAsked: jest.fn(),
     archiveExpired: jest.fn().mockResolvedValue(false),
   },
   llmGateway: {

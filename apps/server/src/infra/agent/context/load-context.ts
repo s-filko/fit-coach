@@ -8,6 +8,7 @@ import { isValidExerciseId } from '@domain/training/plan-exercise-id';
 import type { IExerciseRepository, IWorkoutPlanRepository, IWorkoutSessionRepository } from '@domain/training/ports';
 import type { Exercise, WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/types';
 import type { IUserFactsService, UserFact } from '@domain/user/ports';
+import { ASK_ONCE_WINDOW_MS, dueForReview, expiryAction } from '@domain/user/services/fact-lifecycle';
 
 import {
   collectLoadsUsed,
@@ -162,4 +163,24 @@ export async function loadCoachContext(
     deps.episodeNotes.findRecentNotes(userId, RECENT_NOTES),
   ]);
   return { facts, activePlan, recentWorkouts, notes };
+}
+
+/**
+ * Fact expiry, performed (D14) at the start of a coach or workout turn: expired facts that are not worth a question
+ * (`forget`, or `ask_once` past the ask window) are archived; what is left to raise with the user is returned. The
+ * caller marks the result asked (`markReviewAsked`) when the turn completes.
+ */
+export async function loadDueForReview(
+  deps: { userFacts: IUserFactsService },
+  input: { userId: string; now: Date },
+): Promise<UserFact[]> {
+  const { userId, now } = input;
+  const expired = await deps.userFacts.getExpiredActive(userId, now);
+  for (const fact of expired) {
+    if (expiryAction(fact, now, ASK_ONCE_WINDOW_MS) === 'forget') {
+      await deps.userFacts.archiveExpired(userId, fact.id, now);
+    }
+  }
+  const active = await deps.userFacts.getForPrompt(userId, now);
+  return dueForReview([...active, ...expired], now);
 }

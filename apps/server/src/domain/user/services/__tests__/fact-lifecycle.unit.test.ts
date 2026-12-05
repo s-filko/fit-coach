@@ -6,8 +6,10 @@
  */
 import {
   FACT_LIFECYCLE_BOUNDS,
+  ASK_ONCE_WINDOW_MS,
   PermanentFactRefusal,
   closureMoment,
+  dueForReview,
   expiryAction,
   isActiveForPrompt,
   isExpired,
@@ -246,5 +248,35 @@ describe('closureMoment — when an archived fact’s subject ended (the AC-FL-3
 
   it('a superseded archive counts from archived_at', () => {
     expect(closureMoment({ ...base, archivedReason: 'superseded' })).toEqual(daysLater(-1));
+  });
+});
+
+describe('dueForReview (claude-runtime-r1 T6c, FI-FACT-07/08)', () => {
+  const base = { status: 'active' as const, durability: 'short' as const, onExpiry: 'ask_once' as const };
+
+  it('the ask window is 7 days', () => {
+    expect(ASK_ONCE_WINDOW_MS).toBe(7 * DAY_MS);
+  });
+
+  it('an expired ask_once fact is due; a forget fact, a live one and one past the window are not', () => {
+    const askOnce = { ...base, id: 'a', expiresAt: daysLater(-1) };
+    const forget = { ...base, id: 'b', onExpiry: 'forget' as const, expiresAt: daysLater(-1) };
+    const live = { ...base, id: 'c', expiresAt: daysLater(1) };
+    const stale = { ...base, id: 'd', expiresAt: daysLater(-8) };
+    expect(dueForReview([askOnce, forget, live, stale], NOW).map(f => f.id)).toEqual(['a']);
+  });
+
+  it('a long-term fact is due once its review date has arrived and it was not asked since', () => {
+    const lt = { status: 'active' as const, durability: 'long_term' as const, reviewAfter: daysLater(-2) };
+    const notYet = { ...lt, id: 'n', reviewAfter: daysLater(2) };
+    const never = { ...lt, id: 'x', reviewAskedAt: null };
+    const askedBefore = { ...lt, id: 'y', reviewAskedAt: daysLater(-5) };
+    const askedAfter = { ...lt, id: 'z', reviewAskedAt: daysLater(-1) };
+    expect(dueForReview([notYet, never, askedBefore, askedAfter], NOW).map(f => f.id)).toEqual(['x', 'y']);
+  });
+
+  it('an archived fact is never due', () => {
+    const archived = { ...base, id: 'a', status: 'archived' as const, expiresAt: daysLater(-1) };
+    expect(dueForReview([archived], NOW)).toEqual([]);
   });
 });

@@ -331,6 +331,8 @@ export const userFacts = pgTable(
     // fact — the verifier's userQuote, else the summariser's evidence hint. NULL
     // on existing rows and whenever none was captured (manage_fact today).
     evidence: text('evidence'),
+    // claude-runtime-r1 T6c (D14): when a long-term fact's review was last raised with the user.
+    reviewAskedAt: timestamp('review_asked_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },

@@ -191,6 +191,7 @@ describe('message assembly (pre-wiring truth, refactor-p2-context-assembler Task
       archivedAt: null,
       archivedReason: null,
       closedByUserAt: null,
+      reviewAskedAt: null,
       supersedesId: null,
       context: null,
       evidence: null,

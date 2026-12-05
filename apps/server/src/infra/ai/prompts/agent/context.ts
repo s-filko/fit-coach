@@ -5,6 +5,7 @@
  * Pure (BR-LLM-007): the clock, the gap and the loaded data arrive as arguments.
  */
 import type { EpisodeNote } from '@domain/conversation/episode-note';
+import type { UserFact } from '@domain/user/ports';
 import type { User } from '@domain/user/services/user.service';
 
 import type { CoachContextData } from '@infra/agent/context/load-context';
@@ -34,6 +35,8 @@ export interface TurnContextInput {
   now: Date;
   /** Milliseconds since the client's previous message when it is at least the episode gap; null otherwise. */
   gapMs: number | null;
+  /** Facts to raise with the user now (`loadDueForReview`); empty for onboarding. */
+  dueForReview: UserFact[];
   /** The client's own message. */
   userText: string;
 }
@@ -47,8 +50,16 @@ function languageLine(user: User): string {
   return `Language: ${user.languageCode ?? 'not set'}`;
 }
 
-function timeParts({ user, now, gapMs }: TurnContextInput): string[] {
+function dueLine(fact: UserFact): string {
+  const day = (d: Date | null): string => (d ?? new Date(NaN)).toISOString().slice(0, 10);
+  return fact.durability === 'short'
+    ? `- ${fact.fact} (short-term, ended ${day(fact.expiresAt)})`
+    : `- ${fact.fact} (long-term, review date ${day(fact.reviewAfter)})`;
+}
+
+function timeParts({ user, now, gapMs, dueForReview }: TurnContextInput): string[] {
   return [
+    dueForReview.length === 0 ? '' : `Due for review:\n${dueForReview.map(dueLine).join('\n')}`,
     gapMs === null ? '' : renderBlock(TIME_GAP_V1, { gapMs }),
     renderBlock(CURRENT_TIME_V1, { now, timezone: user.timezone ?? null }),
   ];

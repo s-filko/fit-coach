@@ -125,6 +125,7 @@ const makeConstraintFact = (muscleGroup: UserFact['muscleGroup'], overrides: Par
   archivedAt: null,
   archivedReason: null,
   closedByUserAt: null,
+  reviewAskedAt: null,
   supersedesId: null,
   context: null,
   evidence: null,

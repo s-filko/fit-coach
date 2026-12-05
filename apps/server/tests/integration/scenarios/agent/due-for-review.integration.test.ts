@@ -1,0 +1,130 @@
+/**
+ * claude-runtime-r1 T6c (AC-CR1-6c, D14): fact expiry without the course check, over the real test database.
+ * `forget` facts past their TTL are archived when the context is built; `ask_once` facts and long-term facts past their
+ * review date are listed as due and are marked asked once the turn completes. FI: FACT-07, FACT-08.
+ */
+import { eq } from 'drizzle-orm';
+
+import { loadDueForReview } from '@infra/agent/context/load-context';
+import { db } from '@infra/db/drizzle';
+import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
+import { userFacts as userFactsTable } from '@infra/db/schema';
+
+import { buildRealTrainingService } from '../../../helpers/training-service';
+import { createTestUserData } from '../../../shared/test-factories';
+
+const NOW = new Date('2026-12-06T10:00:00.000Z');
+const DAY_MS = 86_400_000;
+const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY_MS);
+
+describe('due for review (AC-CR1-6c)', () => {
+  const { userRepo } = buildRealTrainingService();
+  const userFacts = new UserFactsRepository();
+
+  const newUser = async (label: string) =>
+    (await userRepo.create(createTestUserData({ username: `due_${label}_${Date.now()}` }))).id;
+
+  const insert = async (
+    userId: string,
+    fact: string,
+    over: Partial<typeof userFactsTable.$inferInsert>,
+  ): Promise<string> => {
+    const [row] = await db
+      .insert(userFactsTable)
+      .values({ userId, category: 'injury', fact, factKey: fact.toLowerCase(), ...over })
+      .returning({ id: userFactsTable.id });
+    return row!.id;
+  };
+
+  const rowOf = async (id: string) => (await db.select().from(userFactsTable).where(eq(userFactsTable.id, id)))[0]!;
+
+  it('archives expired forget facts, lists ask_once and long-term facts that are due, nothing else', async () => {
+    const userId = await newUser('mix');
+    const forget = await insert(userId, 'Tired legs', {
+      durability: 'short',
+      onExpiry: 'forget',
+      expiresAt: daysFromNow(-1),
+    });
+    const askOnce = await insert(userId, 'Sore shoulder', {
+      durability: 'short',
+      onExpiry: 'ask_once',
+      expiresAt: daysFromNow(-2),
+    });
+    const stale = await insert(userId, 'Old cold', {
+      durability: 'short',
+      onExpiry: 'ask_once',
+      expiresAt: daysFromNow(-30),
+    });
+    const live = await insert(userId, 'Fresh bruise', {
+      durability: 'short',
+      onExpiry: 'ask_once',
+      expiresAt: daysFromNow(3),
+    });
+    const longDue = await insert(userId, 'Knee pain on squats', {
+      durability: 'long_term',
+      reviewAfter: daysFromNow(-3),
+    });
+    const longLater = await insert(userId, 'Wrist pain on pushups', {
+      durability: 'long_term',
+      reviewAfter: daysFromNow(30),
+    });
+
+    const due = await loadDueForReview({ userFacts }, { userId, now: NOW });
+
+    expect(due.map(f => f.id).sort()).toEqual([askOnce, longDue].sort());
+    expect((await rowOf(forget)).status).toBe('archived');
+    expect((await rowOf(forget)).archivedReason).toBe('expired');
+    expect((await rowOf(stale)).status).toBe('archived');
+    expect((await rowOf(askOnce)).status).toBe('active');
+    expect((await rowOf(live)).status).toBe('active');
+    expect((await rowOf(longLater)).status).toBe('active');
+  });
+
+  it('markReviewAsked archives an ask_once fact and stamps a long-term one, so each is raised once', async () => {
+    const userId = await newUser('mark');
+    const askOnce = await insert(userId, 'Sore elbow', {
+      durability: 'short',
+      onExpiry: 'ask_once',
+      expiresAt: daysFromNow(-1),
+    });
+    const longDue = await insert(userId, 'Back stiffness', { durability: 'long_term', reviewAfter: daysFromNow(-1) });
+
+    const due = await loadDueForReview({ userFacts }, { userId, now: NOW });
+    expect(due).toHaveLength(2);
+    await userFacts.markReviewAsked(
+      userId,
+      due.map(f => f.id),
+      NOW,
+    );
+
+    expect((await rowOf(askOnce)).status).toBe('archived');
+    expect((await rowOf(askOnce)).archivedReason).toBe('expired');
+    expect((await rowOf(longDue)).status).toBe('active');
+    expect((await rowOf(longDue)).reviewAskedAt).toEqual(NOW);
+    expect(await loadDueForReview({ userFacts }, { userId, now: NOW })).toEqual([]);
+  });
+
+  it('a long-term fact is due again once its review date moves past the last question', async () => {
+    const userId = await newUser('again');
+    const id = await insert(userId, 'Hip tightness', { durability: 'long_term', reviewAfter: daysFromNow(-1) });
+    await userFacts.markReviewAsked(userId, [id], NOW);
+    await db
+      .update(userFactsTable)
+      .set({ reviewAfter: daysFromNow(10) })
+      .where(eq(userFactsTable.id, id));
+    expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(11) })).toHaveLength(1);
+  });
+
+  it("another user's facts are neither listed nor touched", async () => {
+    const mine = await newUser('own');
+    const other = await newUser('foreign');
+    const foreign = await insert(other, 'Their sore knee', {
+      durability: 'short',
+      onExpiry: 'ask_once',
+      expiresAt: daysFromNow(-1),
+    });
+    expect(await loadDueForReview({ userFacts }, { userId: mine, now: NOW })).toEqual([]);
+    await userFacts.markReviewAsked(mine, [foreign], NOW);
+    expect((await rowOf(foreign)).status).toBe('active');
+  });
+});

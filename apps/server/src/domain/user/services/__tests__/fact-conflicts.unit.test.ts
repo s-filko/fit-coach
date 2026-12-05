@@ -23,6 +23,7 @@ const makeFact = (overrides: Partial<UserFact> = {}): UserFact => ({
   archivedAt: null,
   archivedReason: null,
   closedByUserAt: null,
+  reviewAskedAt: null,
   supersedesId: null,
   context: null,
   evidence: null,

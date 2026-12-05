@@ -104,13 +104,30 @@ const COACH_DATA: CoachContextData = {
   ],
 };
 
-const base = { user: USER, now: NOW, gapMs: null, userText: 'hi coach' };
+const base = { user: USER, now: NOW, gapMs: null, dueForReview: [] as UserFact[], userText: 'hi coach' };
 
 describe('renderTurnContext', () => {
   it('carries only the NOW line, then the client text', () => {
     expect(renderTurnContext(base)).toBe(
       "<context>\nNOW (user's local time): Sunday 2026-12-06 10:00 (UTC)\n</context>\n\nhi coach",
     );
+  });
+
+  it('lists the facts due for review before NOW, one line each, no advice', () => {
+    const due = [
+      fact('Sore shoulder', {
+        id: 'f2',
+        durability: 'short',
+        onExpiry: 'ask_once',
+        expiresAt: new Date('2026-12-04T00:00:00.000Z'),
+      }),
+      fact('Left knee pain on deep squats', { id: 'f3', reviewAfter: new Date('2026-12-05T00:00:00.000Z') }),
+    ];
+    const out = renderTurnContext({ ...base, dueForReview: due });
+    expect(out).toContain(
+      'Due for review:\n- Sore shoulder (short-term, ended 2026-12-04)\n- Left knee pain on deep squats (long-term, review date 2026-12-05)',
+    );
+    expect(out.indexOf('Due for review:')).toBeLessThan(out.indexOf('NOW ('));
   });
 
   it('adds the time-gap note before NOW', () => {

@@ -118,7 +118,15 @@ describe('agent context loaders (AC-CR1-6b)', () => {
     expect(data.notes).toEqual(noteRows);
 
     const user = (await userRepo.getById(w.userId))!;
-    const out = renderOpeningContext({ mode: 'coach', data, user, now: NOW, gapMs: null, userText: 'what today?' });
+    const out = renderOpeningContext({
+      mode: 'coach',
+      data,
+      user,
+      now: NOW,
+      gapMs: null,
+      dueForReview: [],
+      userText: 'what today?',
+    });
     expect(out).toContain('Language: ru');
     expect(out).toContain('Left knee pain on deep squats (knee)');
     expect(out).toContain(`[ID:${bench}] Barbell Bench Press: 4x8-10`);
@@ -179,7 +187,15 @@ describe('agent context loaders (AC-CR1-6b)', () => {
     expect(data.lastWorkout?.exerciseNames).toEqual(['Barbell Back Squat']);
 
     const user = (await userRepo.getById(w.userId))!;
-    const out = renderOpeningContext({ mode: 'workout', data, user, now: NOW, gapMs: null, userText: 'ready' });
+    const out = renderOpeningContext({
+      mode: 'workout',
+      data,
+      user,
+      now: NOW,
+      gapMs: null,
+      dueForReview: [],
+      userText: 'ready',
+    });
     expect(out).toContain('# Profile\n- Alex, intermediate\n- Left knee pain on deep squats');
     expect(out).toContain('# Today (sets as reps×kg)');
     expect(out).toContain('Previous workout: 4 days ago, Wednesday Dec 2 — Barbell Back Squat.');

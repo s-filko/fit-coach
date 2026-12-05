@@ -134,6 +134,8 @@ export interface LifecycleFact {
   reviewAfter?: Date | null;
   /** Read by {@link expiryAction} — what a short fact's expiry does. */
   onExpiry?: FactOnExpiry | null;
+  /** Read by {@link dueForReview} — when a long-term fact's review was last raised with the user. */
+  reviewAskedAt?: Date | null;
 }
 
 /**
@@ -195,6 +197,30 @@ export function expiryAction(
   }
   const expiredFor = now.getTime() - (fact.expiresAt as Date).getTime(); // isExpired guarantees a date
   return expiredFor > askWindowMs ? 'forget' : 'ask';
+}
+
+/**
+ * An expired `ask_once` fact is still asked about when it expired no longer ago than this; past it the question is
+ * noise and the fact is archived silently (see {@link expiryAction}).
+ */
+export const ASK_ONCE_WINDOW_MS = 7 * DAY_MS;
+
+/**
+ * The facts to raise with the user now (D14), each once: an expired `ask_once` fact inside the window, or a long-term
+ * fact whose review date has arrived and that was not asked since that date. The caller passes the active facts plus
+ * the expired ones (`getExpiredActive`) and marks the result asked when the turn completes.
+ */
+export function dueForReview<T extends LifecycleFact>(facts: T[], now: Date): T[] {
+  return facts.filter(fact => {
+    if (fact.durability === 'short') {
+      return expiryAction(fact, now, ASK_ONCE_WINDOW_MS) === 'ask';
+    }
+    const askedSinceReviewDate =
+      fact.reviewAskedAt != null &&
+      fact.reviewAfter != null &&
+      fact.reviewAskedAt.getTime() >= fact.reviewAfter.getTime();
+    return isReviewDue(fact, now) && !askedSinceReviewDate;
+  });
 }
 
 /** The archive fields the closure moment reads. */

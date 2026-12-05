@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 
 import type {
   FactCategory,
@@ -38,6 +38,7 @@ function toUserFact(row: typeof userFacts.$inferSelect): UserFact {
     supersedesId: row.supersedesId,
     context: row.context,
     evidence: row.evidence,
+    reviewAskedAt: row.reviewAskedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -116,6 +117,23 @@ export class UserFactsRepository implements IUserFactsService {
       .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), expiredAt(now)))
       .returning({ id: userFacts.id });
     return rows.length > 0;
+  }
+
+  async markReviewAsked(userId: string, factIds: string[], now: Date): Promise<void> {
+    if (factIds.length === 0) {
+      return;
+    }
+    const mine = and(eq(userFacts.userId, userId), inArray(userFacts.id, factIds), eq(userFacts.status, 'active'));
+    await db.transaction(async tx => {
+      await tx
+        .update(userFacts)
+        .set({ status: 'archived', archivedAt: now, archivedReason: 'expired', updatedAt: now })
+        .where(and(mine, eq(userFacts.durability, 'short'), eq(userFacts.onExpiry, 'ask_once')));
+      await tx
+        .update(userFacts)
+        .set({ reviewAskedAt: now, updatedAt: now })
+        .where(and(mine, eq(userFacts.durability, 'long_term')));
+    });
   }
 
   async getConstraints(userId: string, now: Date): Promise<UserFact[]> {
