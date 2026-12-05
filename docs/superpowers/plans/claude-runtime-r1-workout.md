@@ -489,3 +489,27 @@ the shared env file; `getSessionInfo` needs `process.env.CLAUDE_CONFIG_DIR`; los
   filter over real catalog rows; the op's formatting and the tool wiring run for real.
 - Green: 11 scenario tests in `workout-tools`; `type-check`, `lint` (0 errors), `test:unit` (199 suites, 2004 tests),
   `test:scenarios` (see commit).
+
+### T6a — done (AC-CR1-6a)
+
+- Red: `src/infra/ai/prompts/agent/__tests__/system-prompts.unit.test.ts` with `agent/index.ts` hidden —
+  `TS2307: Cannot find module '..'`. Recorded after the fact (prompts were drafted before the test file; red reproduced by
+  hiding the module).
+- Green: 16 tests in the new suite; `type-check`, `lint` (0 errors), `test:unit` (200 suites, 2020 tests) green.
+- Files: `prompts/agent/{directives,workout,coach,onboarding,index}.ts`, `domain/conversation/mode.ts` (`COACH_MODES`,
+  `CoachMode`; T7a builds the pg enum from it, T8a adds `deriveMode`). Sizes (chars): onboarding 3157, coach 7220, workout 4278
+  (pins 3200 / 7300 / 4300, ASCII-only enforced).
+- The legacy directive modules contain non-ASCII text (em dash, Russian examples in greeting and time-reference), so they cannot
+  be reused as strings; `directives.ts` holds the static ASCII English versions (identity, name usage, formatting, context
+  note, language, greeting, time reference, privacy). The legacy modules are untouched and go with the graph (T13a).
+- Workout prompt = I0 text in English. Changes from I0: the "answer in Russian" clause is the shared language directive; the
+  context sentence says the first message carries the data and tool replies show the sets afterwards (D23); "confirm it as
+  today's log shows it" became "as the tool reply shows it"; the closing format sentence is the formatting directive. The
+  "you never 'asked' or 'change the plan'" sentence is kept as it stands in the source file. No identity directive in workout
+  (the I0 persona line stands); coach and onboarding use it.
+- Language rule: the directive reads the `Language:` line of `<context>`; for a user without a stored language the line says
+  `not set` and the coach follows the client's own language (the existing `language.v2` behaviour, stated in the prompt).
+- Coach = chat v4 + plan_creation v4 + session_planning v5 without transitions; both approval gates kept verbatim in meaning.
+  It also states that past-day sets are edited with a workout id (T11d) and that no workout is started for them.
+- `npm run test:unit -- <path>` does not filter (the script appends testMatch globs); a single file is run with
+  `NODE_ENV=test npx jest --runTestsByPath <file>`.
