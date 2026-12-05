@@ -884,3 +884,11 @@ current code; no production bug was exposed.
   (`search_exercises`), extracted from it; `buildWorkoutMcpServer` (no caller) is removed, the per-mode server is T11e.
 - Green: `type-check`, `lint` 0 errors (1364 warnings, 5 fewer than before), `test:unit` 2100 tests (the T11e unit
   suite red at this commit's tree is not part of the count), `test:scenarios` 38 suites / 618 tests (+1 todo).
+
+### T11e — done (implementer 2026-12-06)
+
+- `infra/agent/coach-mcp-server.ts`: `buildCoachMcpServer(mode, scope, deps)` → `{server, allowedTools}`; the tool list is
+  built once per mode and both outputs derive from it; workout mode with a `byId` scope throws. `set_place` =
+  `tools/place-tools.ts` over `ops/set-place.op.ts`, which `set_session_place` (LangGraph) now calls too; the agent
+  reply is the stored place only, the old tool appends its acknowledge instruction itself.
+- Green: `type-check`, `lint` 0 errors, `test:unit` 204 suites / 2100 tests, `test:scenarios` 38 suites / 618 tests (+1 todo).

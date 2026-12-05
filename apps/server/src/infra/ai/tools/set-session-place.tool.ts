@@ -2,9 +2,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { llmError, ok, systemError } from '@domain/conversation/tool-outcome';
+import { ok, systemError } from '@domain/conversation/tool-outcome';
 import type { ITrainingService } from '@domain/training/ports';
 
+import { setPlaceOp } from '@infra/agent/ops/set-place.op';
 import { sessionIdOf, userIdOf } from '@infra/ai/tools/format-exercise-summary';
 
 import { createLogger } from '@shared/logger';
@@ -22,8 +23,6 @@ export interface SetSessionPlaceToolDeps {
  * (the prompt's v8 TOOLS entry says exactly this).
  */
 export function buildSetSessionPlaceTool(deps: SetSessionPlaceToolDeps) {
-  const { trainingService } = deps;
-
   return tool(
     async (input, config) => {
       const userId = userIdOf(config) ?? '';
@@ -33,16 +32,9 @@ export function buildSetSessionPlaceTool(deps: SetSessionPlaceToolDeps) {
         return systemError('No active training session found. Cannot set place.');
       }
 
-      try {
-        const session = await trainingService.setSessionPlace(sessionId, input.place);
-        log.info({ audit: 'set_session_place', userId, sessionId, place: session.place }, 'AUDIT: session place set');
-        // A plain outcome — this tool requests no state change.
-        return ok(`Place recorded for this session: ${session.place}. Acknowledge it briefly in the user's language.`);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        log.error({ err, sessionId }, 'set_session_place failed');
-        return llmError(message);
-      }
+      const outcome = await setPlaceOp(deps, { userId, sessionId }, input);
+      // This tool requests no state change: a plain outcome, with the instruction for the model on success.
+      return outcome.ok ? ok(`${outcome.summary} Acknowledge it briefly in the user's language.`) : outcome;
     },
     {
       name: 'set_session_place',
