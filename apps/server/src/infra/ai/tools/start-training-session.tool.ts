@@ -1,19 +1,16 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
 import { tool } from '@langchain/core/tools';
-import { z } from 'zod';
 
 import type { ConversationPhase } from '@domain/conversation/phases';
 import { llmError, ok, userError } from '@domain/conversation/tool-outcome';
 import type { IExerciseRepository, ITrainingService, IWorkoutPlanRepository } from '@domain/training/ports';
-import { buildSessionRecommendationSchema } from '@domain/training/session-planning.types';
-import type { RecommendedExercise } from '@domain/training/types';
 import type { IUserFactsService } from '@domain/user/ports';
 
+import { checkPlanExercises } from '@infra/agent/ops/plan-exercises.op';
+import { createWorkoutSession, StartTrainingSessionSchema } from '@infra/agent/ops/start-workout.op';
 import { HANDOFF_REGISTERED_TEXT } from '@infra/ai/graph/handoff';
 import { ctxOf } from '@infra/ai/graph/state';
 
-import { checkExerciseNamesAgainstCatalog } from './exercise-name-check';
-import { guardFactConstraints } from './fact-constraint-guard';
 import { userIdOf } from './format-exercise-summary';
 
 export interface StartTrainingSessionToolDeps {
@@ -41,15 +38,6 @@ const START_TRAINING_SESSION_DESCRIPTION = [
   'Pass it ONLY if the user named the place themselves — never ask and never guess.',
 ].join(' ');
 
-/**
- * set-kind plan Task 2 (D6): the tool's schema = the domain plan schema + the optional
- * `place` argument. Kept local so `SessionRecommendationSchema` (the stored plan's shape)
- * stays place-free.
- */
-const StartTrainingSessionSchema = buildSessionRecommendationSchema({ dropTargetWeight: true }).extend({
-  place: z.string().min(1).optional(),
-});
-
 export function buildStartTrainingSessionTool(deps: StartTrainingSessionToolDeps) {
   const { trainingService, workoutPlanRepository, exerciseRepository, userFactsService } = deps;
   const isHandoff = deps.transitionHandoffTargets?.has('training') ?? false;
@@ -61,66 +49,30 @@ export function buildStartTrainingSessionTool(deps: StartTrainingSessionToolDeps
         return userError('Error: could not identify user. Please try again.');
       }
 
-      // Validate all exerciseIds exist in DB before creating the session, and
-      // resolve their muscles in the same call for the constraint check below.
-      let advisory: string | null = null;
-      let correctedExercises = input.exercises;
-      const allIds = input.exercises.map((e: { exerciseId: string }) => e.exerciseId);
-      const uniqueIds = [...new Set(allIds)];
-      if (uniqueIds.length > 0) {
-        const found = await exerciseRepository.findByIdsWithMuscles(uniqueIds);
-        const foundIds = new Set(found.map(e => e.id));
-        const missing = uniqueIds.filter(id => !foundIds.has(id));
-        if (missing.length > 0) {
-          return llmError(
-            `Invalid exerciseId(s): ${missing.join(', ')}. These IDs do not exist in the exercise catalog. ` +
-              'Use search_exercises to find valid exercise IDs, then retry.',
-          );
-        }
-
-        // Plan name/id check (training-history-lookup plan D5): reject before any state changes
-        // when a plan entry's name shares no word with its id's catalog name; otherwise the stored
-        // name is the catalog's, not whatever the plan called it.
-        const catalogNameById = new Map(found.map(e => [e.id, e.name]));
-        const nameCheck = checkExerciseNamesAgainstCatalog(input.exercises, catalogNameById);
-        if (nameCheck.rejection) {
-          return nameCheck.rejection;
-        }
-        correctedExercises = nameCheck.corrected;
-
-        // Constraint guard (D-G, narrowed by AC-FL-6): a PERMANENT constraint's
-        // muscle group among an exercise's PRIMARY muscles rejects the call —
-        // nothing is persisted. Any other conflict is an advisory on the result.
-        const verdict = await guardFactConstraints(userFactsService, userId, found, ctxOf(config as never).now);
-        if (verdict.rejection) {
-          return verdict.rejection;
-        }
-        ({ advisory } = verdict);
+      const check = await checkPlanExercises(
+        { exerciseRepository, userFactsService },
+        { userId, now: ctxOf(config as never).now },
+        input.exercises,
+      );
+      if (check.status === 'rejected') {
+        return check.outcome;
       }
+      if (check.status === 'unknown_ids') {
+        return llmError(
+          `Invalid exerciseId(s): ${[...new Set(check.unknown.map(e => e.exerciseId))].join(', ')}. These IDs do not exist in the exercise catalog. ` +
+            'Use search_exercises to find valid exercise IDs, then retry.',
+        );
+      }
+      const { advisory } = check;
 
       try {
-        // Resolve planId from active workout plan
-        const activePlan = await workoutPlanRepository.findActiveByUserId(userId);
-
-        const session = await trainingService.startSession(userId, {
-          planId: activePlan?.id,
-          sessionKey: input.sessionKey,
-          status: 'planning',
-          // set-kind plan Task 2 (D6): present only when the user named the place.
-          ...(input.place ? { place: input.place } : {}),
-          sessionPlanJson: {
-            sessionKey: input.sessionKey,
-            sessionName: input.sessionName,
-            reasoning: input.reasoning,
-            // The conditional schema's inferred type carries the dropped-variant union — the
-            // stored shape is the domain one either way (targetWeight simply absent when dropped).
-            exercises: correctedExercises as RecommendedExercise[],
-            estimatedDuration: input.estimatedDuration,
-            timeLimit: input.timeLimit,
-            warnings: input.warnings,
-            modifications: input.modifications,
-          },
-        });
+        const session = await createWorkoutSession(
+          { trainingService, workoutPlanRepository },
+          userId,
+          input,
+          check.corrected,
+          'planning',
+        );
 
         const exerciseCount = input.exercises.length;
         const duration = input.estimatedDuration;

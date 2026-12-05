@@ -346,6 +346,7 @@ Decisions added with this detail:
   `levels/l0.ts`, `levels/l1.ts`, budget-replay tests; `tests/integration/scenarios/scripted-model.ts` and
   scenarios not ported in T8a; unit tests of deleted code. Verify: `grep -rn "langchain\|langgraph" apps/server/src
   apps/server/evals apps/server/scripts` empty; full suites green.
+- Reword the domain texts of constraint rejections, advisories and the name-mismatch note to plain facts (they still instruct the model) and update the tests that pin them.
 
 ### T13b — Destructive migration (AC-CR1-13b)
 - Custom migration: drop `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`,
@@ -756,3 +757,77 @@ current code; no production bug was exposed.
 - Green (implementer 2026-12-06): `agent-sdk.runtime` unit 36/36 (no test edited); gate `type-check`, `lint` (0 errors,
   1355 warnings, unchanged), `format:check`, `test:unit` (203 suites, 2085 tests), `test:scenarios` (33 suites, 534
   tests + 1 todo) green.
+
+### T11a–T11c (red)
+
+- Test agent 2026-12-06, not committed. Tests (implementers run, never edit), all in
+  `tests/integration/scenarios/agent/`: `profile-tools.integration.test.ts` (28), `plan-tools.integration.test.ts`
+  (18), `start-workout.integration.test.ts` (16); helper `tool-call.ts` (`callTool` validates the arguments against the
+  tool's input schema as the MCP layer does, unknown keys stripped, a violation returned as an error without calling
+  the handler; `catalogWithWordSearch` replaces only the vector step of semantic search by a word match over real
+  catalog rows, as in T5).
+- Contract the tests fix:
+  - `@infra/agent/tools/profile-tools`: `buildProfileTools({userId, deps: {userService}})` → `[save_profile,
+    complete_registration]` (SDK tool definitions, handlers callable directly). `save_profile` args: `age`, `gender`
+    (`male|female`), `height`, `weight`, `fitnessLevel`, `fitnessGoal`, `firstName`, `timezone`, `language` (`ru|en`,
+    stored as `languageCode`). Numeric ranges are not in the schema: `validateExtractedFields` decides per field, valid
+    fields are stored, each invalid one is named with its `FIELD_HINTS` text and the reply is `isError`; an invalid
+    timezone is named with "IANA"; a blank first name, an empty call or nothing valid → `isError`, nothing written.
+    Never changes `profileStatus`. `complete_registration{}`: missing fields named by `FIELD_LABELS` → `isError`;
+    otherwise `profileStatus = 'complete'`. `REQUIRED_FIELDS` exported by `registration.validation.ts`.
+  - `@infra/agent/tools/plan-tools`: `buildPlanTools({userId, deps})` → `[save_plan, get_plan]`; deps offered by the
+    test: `workoutPlanRepository`, `exerciseRepository`, `embeddingService`, `userFactsService`, `now`. `save_plan`
+    args = the old `save_workout_plan` schema (2–7 templates, ≥ 1 exercise each, ≥ 1 progression rule, recovery
+    guidelines required, no `targetWeight`). Stored `planJson` = `{goal, trainingStyle, targetMuscleGroups,
+    recoveryGuidelines, sessionTemplates, progressionRules}` with catalog names. Unknown id → `isError` naming the id
+    and exactly three candidates (id and name) found for the entry's `exerciseName`; name mismatch, permanent
+    constraint → `isError`, nothing written; other constraints → saved, reply names fact and exercise. Constraints are
+    read at `deps.now()`. Reply: plan name, no instructions to the model. `get_plan{}`: `buildActivePlanSection`
+    text of the active plan; none → not an error, text matches `/no active plan/i`.
+  - `@infra/agent/tools/start-workout-tools`: `buildStartWorkoutTools({userId, deps})` → `[start_workout]`; deps
+    offered: `trainingService`, `workoutPlanRepository`, `exerciseRepository`, `embeddingService`,
+    `userFactsService`, `now`. Args = `buildSessionRecommendationSchema({dropTargetWeight: true})` + `place`; no
+    status. Creates `in_progress` with `startedAt`, `planId` of the caller's active plan or null, `sessionKey`,
+    `place` or null, `sessionPlanJson` = the args without `place`, catalog names. Same id/name/constraint rules as
+    `save_plan`. A workout already in progress → `isError` matching `/active/i`. Reply: workout id + `# Today`.
+  - D26 (orchestrator 2026-12-06): when the user has a workout in `planning` status (prepared in the web app),
+    `start_workout` begins that workout through the domain begin path (status `in_progress`, `startedAt` set, the
+    app's session plan kept, `place` applied if given) instead of creating a second one; the reply says it began the
+    workout prepared in the app, with its id and the snapshot. Exercises passed in that case → `isError` saying a
+    prepared workout exists and is started without exercises; nothing changes. So the schema makes `exercises` (and
+    the other plan fields) optional. A workout in progress still → the active-session error, with or without
+    exercises.
+  - `save_profile`'s `language` field description says it changes the reply language when the user asks for it.
+  - Test fixes 2026-12-06 (orchestrator): the language description is read through `z.toJSONSchema` (zod 4 `$ZodType`
+    has no `description`). A profile save that updates no user row is `systemError` (no fallbacks): `saveProfileOp`
+    returns `{ok:false, kind:'system_error', message ∋ userId}`; the tool surfaces it as an `isError` reply, the same
+    rendering T5 uses for `systemError` (`outcomeReply`). New case in `profile-tools` (29 cases); red on the current
+    implementation: `- "kind": "system_error"` / `+ "kind": "user_error"`. `episode-memory.integration.unit.test.ts`
+    now mocks `updateProfileData` with the updated user row, as the real service returns. Gate: type-check, lint
+    (0 errors), `test:unit` 203/203 green; `test:scenarios` 35/36 suites, the only failure is this case.
+  - Same rule for `complete_registration` (orchestrator 2026-12-06): a missing user row → `completeRegistrationOp`
+    returns `system_error` naming the id; the tool replies `isError`. Red: `- "kind": "system_error"` /
+    `+ "kind": "user_error"`. `profile-tools` now 31 cases, 29 green, the two missing-user cases red.
+  - Ops `ops/profile.op.ts`, `ops/save-plan.op.ts`, `ops/start-workout.op.ts` per the task text; the tests reach them
+    only through the tools.
+- Red (real, on the unchanged code): `TS2307: Cannot find module '@infra/agent/tools/profile-tools'` /
+  `'@infra/agent/tools/plan-tools'` / `'@infra/agent/tools/start-workout-tools'`; `TS2305: Module
+  '"@domain/user/services/registration.validation"' has no exported member 'REQUIRED_FIELDS'`. `type-check` has 7
+  errors, all in these three files. Assertion-level red needs the modules to exist: against tools with the right names
+  and schemas whose handlers write nothing and reply "Saved." (scratchpad), 48 failed, 10 passed (the passing ones are
+  the schema cases: tool surface, `REQUIRED_FIELDS`, enum and incomplete-plan rejections).
+- Satisfiability: 62/62 green (after D26) against a throwaway implementation kept outside the repository.
+- Other suites: `test:unit` 203 suites (2085 tests) green; `test:scenarios` 33 of 36 suites green (534 tests + 1
+  todo), the three failing are these files.
+
+### T11a–T11c — done (implementer 2026-12-06)
+
+- Ops (`infra/agent/ops/`): `profile.op.ts` (`saveProfileOp`, `completeRegistrationOp`), `plan-exercises.op.ts`
+  (`checkPlanExercises`, `unknownIdsOutcome`: id / name / constraint checks shared by plans and workouts),
+  `save-plan.op.ts` (`SavePlanSchema`, `savePlanOp`), `start-workout.op.ts` (`createWorkoutSession`, `startWorkoutOp`
+  with D26). Tools: `tools/profile-tools.ts`, `tools/plan-tools.ts`, `tools/start-workout-tools.ts`, shared plumbing in
+  `tools/tool-support.ts` (also used by `workout-tools.ts` now). `REQUIRED_FIELDS` moved to `registration.validation.ts`.
+- Old tools call the ops: `save_profile_fields`, `save_timezone`, `set_language`, `complete_registration`,
+  `save_workout_plan`, `start_training_session`. `update_profile` is untouched (its unit test pins the text
+  "Profile updated:" and it validates nothing; it duplicates `save_profile_fields` and goes at T13).
+- Green: `type-check`, `lint` 0 errors, `format:check`, `test:unit` 203 suites / 2085 tests, `test:scenarios` 36 suites / 598 tests (+1 todo).
