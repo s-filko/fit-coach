@@ -52,3 +52,11 @@ export interface IAgentSessionRepository extends IEpisodeNoteSource {
   /** A close job failed (D21): the message is stored; the caller logs it. */
   recordJobsError(id: string, message: string): Promise<void>;
 }
+
+/**
+ * Work that runs when a session closes (episode note, facts; T12d). Called with the session as stored after the close,
+ * never for a session closed as `cleared`.
+ */
+export interface SessionCloseJobs {
+  run(session: AgentSession): Promise<void>;
+}
