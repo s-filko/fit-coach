@@ -16,7 +16,7 @@ export interface SummarizerV7Context {
 }
 
 /** One known fact as the summariser must see it: the id comes first, verbatim. */
-function knownFactLine(fact: UserFact): string {
+export function knownFactLine(fact: UserFact): string {
   const bits = [
     fact.category,
     `${fact.confirmations}× confirmed`,
