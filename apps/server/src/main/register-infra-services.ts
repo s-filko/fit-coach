@@ -44,11 +44,8 @@ export async function registerInfraServices(container: Container = getGlobalCont
   // Register infrastructure implementations
   container.register(USER_REPOSITORY_TOKEN, new DrizzleUserRepository());
   container.registerFactory(USER_SERVICE_TOKEN, c => new UserService(c.get(USER_REPOSITORY_TOKEN)));
-  container.register(USER_FACTS_SERVICE_TOKEN, new UserFactsRepository());
-
-  const { OpenAiLlmGateway } = await import('@infra/ai/llm.gateway');
-  const { LLM_GATEWAY_TOKEN } = await import('@domain/ai/ports');
-  container.register(LLM_GATEWAY_TOKEN, new OpenAiLlmGateway());
+  const userFacts = new UserFactsRepository();
+  container.register(USER_FACTS_SERVICE_TOKEN, userFacts);
 
   // Training repositories
   container.register(EXERCISE_REPOSITORY_TOKEN, new ExerciseRepository());
@@ -71,8 +68,6 @@ export async function registerInfraServices(container: Container = getGlobalCont
       ),
   );
 
-  // PostgreSQL checkpointer for LangGraph state persistence
-  const { PostgresSaver } = await import('@langchain/langgraph-checkpoint-postgres');
   const { loadConfig } = await import('@config/index');
   const config = loadConfig();
 
@@ -91,75 +86,63 @@ export async function registerInfraServices(container: Container = getGlobalCont
     }),
   );
 
-  const connString = `postgresql://${config.DB_USER}:${config.DB_PASSWORD}@${config.DB_HOST}:${config.DB_PORT}/${config.DB_NAME}`;
-  const checkpointer = PostgresSaver.fromConnString(connString);
-  await checkpointer.setup();
-
-  const { buildConversationGraph, CONVERSATION_GRAPH_TOKEN } = await import('@infra/ai/graph/conversation.graph');
-  const { buildConversationRunner } = await import('@infra/ai/graph/conversation-run.adapter');
   const { CONVERSATION_RUN_SERVICE_TOKEN, CONVERSATION_RUN_PORT_TOKEN } = await import('@domain/conversation/ports');
   const { DrizzleConversationRunService } = await import('@infra/conversation/drizzle-conversation-run.service');
   container.register(CONVERSATION_RUN_SERVICE_TOKEN, new DrizzleConversationRunService());
-  const { SUMMARY_PORT_TOKEN, TRANSCRIPT_PORT_TOKEN } = await import('@domain/conversation/ports');
-  const { DrizzleTranscriptService } = await import('@infra/conversation/drizzle-transcript.service');
-  const { DrizzleSummaryService } = await import('@infra/conversation/drizzle-summary.service');
-  container.register(TRANSCRIPT_PORT_TOKEN, new DrizzleTranscriptService());
-  container.register(SUMMARY_PORT_TOKEN, new DrizzleSummaryService());
-  // The graph token stays internal to infra; the app layer sees the port only.
-  const graph = buildConversationGraph({
-    trainingService: container.get(TRAINING_SERVICE_TOKEN),
-    workoutPlanRepo: container.get(WORKOUT_PLAN_REPOSITORY_TOKEN),
-    workoutSessionRepo: container.get(WORKOUT_SESSION_REPOSITORY_TOKEN),
-    exerciseRepository: container.get(EXERCISE_REPOSITORY_TOKEN),
-    embeddingService: container.get(EMBEDDING_SERVICE_TOKEN),
-    userService: container.get(USER_SERVICE_TOKEN),
-    runService: container.get(CONVERSATION_RUN_SERVICE_TOKEN),
-    transcript: container.get(TRANSCRIPT_PORT_TOKEN),
-    summaries: container.get(SUMMARY_PORT_TOKEN),
-    userFacts: container.get(USER_FACTS_SERVICE_TOKEN),
-    llmGateway: container.get(LLM_GATEWAY_TOKEN),
-    // D-L: episode tunables resolved once here — the nodes never read env mid-run.
-    episodeConfig: {
-      gapMs: config.EPISODE_GAP_HOURS * 3_600_000,
-      minTurns: config.EPISODE_MIN_TURNS,
-      minTokens: config.EPISODE_MIN_TOKENS,
-      keepTurns: config.EPISODE_KEEP_TURNS,
-      budgetLowWater: config.EPISODE_BUDGET_LOW_WATER,
-      // Prompt-caching plan D5: deferral applies only with explicit breakpoints on; off = today's behaviour.
-      ...(config.LLM_PROMPT_CACHE === 'anthropic'
-        ? {
-            cacheTtlMs: (config.LLM_PROMPT_CACHE_TTL === '1h' ? 3600 : 300) * 1000,
-            hardCapTokens: config.LLM_CONTEXT_HARD_CAP_TOKENS,
-          }
-        : {}),
-    },
-    // LLM_BUDGET_* overrides (P4 context-budget plan Task 3), resolved once here.
-    budgetOverrides: config.LLM_BUDGETS,
-    // AC-FL-5 (course-check plan Task 1): the layer's on/off switch, resolved once here.
-    courseCheckEnabled: config.COURSE_CHECK_ENABLED,
-    courseCheckRetryCooldownMs: config.COURSE_CHECK_RETRY_COOLDOWN_MINUTES * 60_000,
-    courseCheckExpiryAskWindowMs: config.COURSE_CHECK_EXPIRY_ASK_WINDOW_DAYS * 86_400_000,
-    // transition-handoff plan Task 1 (D-1): empty set = off, resolved once here.
-    transitionHandoffTargets: new Set(config.TRANSITION_HANDOFF_TARGETS),
-    checkpointer,
-  });
-  // The compiled graph under its token: infra-internal, but the scenario
-  // runner (evals/lib/run-scenario.ts) needs it for checkpoint seeding
-  // (`updateState`) and phase observation (`getState`).
-  container.register(CONVERSATION_GRAPH_TOKEN, graph);
+
+  // Coach turns run on the Claude Agent SDK (claude-runtime-r1 T8c, D12). The SDK's `getSessionInfo` reads the
+  // config dir from this process's environment, so it is set here, before any session is looked up (T7c).
+  process.env.CLAUDE_CONFIG_DIR = config.COACH_AGENT_CONFIG_DIR;
+  const { query, getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk');
+  const { AgentSdkRuntime } = await import('@infra/agent/agent-sdk.runtime');
+  const { AgentSessionService } = await import('@infra/agent/agent-session.service');
+  const { CoachTurnService } = await import('@infra/agent/coach-turn.service');
+  const { AgentSessionCloseJobs } = await import('@infra/agent/jobs/session-close-jobs');
+  const { AgentSessionRepository } = await import('@infra/db/repositories/agent-session.repository');
   const { withRunMutex } = await import('@infra/conversation/with-run-mutex');
-  const runner = buildConversationRunner({
-    graph,
+  const { createLogger } = await import('@shared/logger');
+
+  const now = (): Date => new Date();
+  const agentLogger = createLogger('agent');
+  const runtime = new AgentSdkRuntime({
+    query,
+    getSessionInfo,
+    env: { oauthToken: config.CLAUDE_CODE_OAUTH_TOKEN, configDir: config.COACH_AGENT_CONFIG_DIR },
+    processEnv: process.env,
+    now,
+  });
+  const agentSessionRepo = new AgentSessionRepository();
+  const closeJobs = new AgentSessionCloseJobs({
+    jobs: runtime,
+    sessions: agentSessionRepo,
+    userFacts,
+    model: config.COACH_AGENT_JOB_MODEL,
+    now,
+    logger: agentLogger,
+  });
+  const coachTurns = new CoachTurnService({
+    runtime,
+    sessions: new AgentSessionService({ repo: agentSessionRepo, runtime, closeJobs, logger: agentLogger }),
+    episodeNotes: agentSessionRepo,
     userService: container.get(USER_SERVICE_TOKEN),
-    runService: container.get(CONVERSATION_RUN_SERVICE_TOKEN),
-    // D-F: clearContext goes through the same checkpointer and transcript.
-    checkpointer,
-    transcript: container.get(TRANSCRIPT_PORT_TOKEN),
+    trainingService: container.get(TRAINING_SERVICE_TOKEN),
+    exerciseRepository: container.get(EXERCISE_REPOSITORY_TOKEN),
+    workoutSessionRepo: container.get(WORKOUT_SESSION_REPOSITORY_TOKEN),
+    workoutPlanRepository: container.get(WORKOUT_PLAN_REPOSITORY_TOKEN),
+    embeddingService,
+    userFactsService: userFacts,
+    settings: {
+      model: config.COACH_AGENT_MODEL,
+      effort: config.COACH_AGENT_EFFORT,
+      maxTurns: config.COACH_AGENT_MAX_TURNS,
+    },
+    now,
+    logger: agentLogger,
   });
   container.register(
     CONVERSATION_RUN_PORT_TOKEN,
-    // D-A, D-12: one conversation run per userId at a time.
-    withRunMutex(runner, { waitMs: config.LLM_RUN_MUTEX_WAIT_MS }),
+    // D-A, D-12: one conversation run per user at a time.
+    withRunMutex(coachTurns, { waitMs: config.LLM_RUN_MUTEX_WAIT_MS }),
   );
 
   // Kick off model warm-up in background — do not await so server starts immediately

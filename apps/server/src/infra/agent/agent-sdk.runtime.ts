@@ -193,7 +193,10 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
 
   constructor(private readonly deps: AgentSdkRuntimeDeps) {
     this.cwd = path.join(deps.env.configDir, 'workdir');
+    // Created at boot when missing; an existing but read-only dir throws here (EACCES), not on the first turn.
     fs.mkdirSync(this.cwd, { recursive: true });
+    fs.accessSync(deps.env.configDir, fs.constants.W_OK);
+    fs.accessSync(this.cwd, fs.constants.W_OK);
   }
 
   async hasSession(id: string): Promise<boolean> {

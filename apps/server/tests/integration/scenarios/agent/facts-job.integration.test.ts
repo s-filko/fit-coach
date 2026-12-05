@@ -229,6 +229,89 @@ describe('facts job (AC-CR1-12c)', () => {
     expect(warn).toHaveLength(1);
   });
 
+  // D32 (2026-12-06): the agent-level guard the deleted graph suites review-memory-delete (AC-RRP-6 point 3) and
+  // fact-lifecycle journey (b) proved through compaction: a fact the user deleted or closed is never brought back by
+  // evidence older than the closure, while a statement made after it is applied.
+  it('a deleted or closed fact is not restored from a quote older than its closure; a newer statement is applied', async () => {
+    const userId = await newUser('stale_evidence');
+    const remember = async (fact: string, muscleGroup: string): Promise<string> => {
+      const result = await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact, muscleGroup, durability: 'long_term', reviewInDays: 30 },
+        T0,
+      );
+      if (result.outcome !== 'created') {
+        throw new Error(`expected created, got ${result.outcome}`);
+      }
+      return result.fact.id;
+    };
+    const wristId = await remember('Left wrist broken, in a cast', 'forearms');
+    const kneeId = await remember('Right knee pain on squats', 'quads');
+    // Lines at T0 + 1..6 min. The user deletes the wrist fact and closes the knee fact at T0 + 4.5 min: after the
+    // two statements, before the third one.
+    const closure = new Date(T0.getTime() + 4.5 * 60_000);
+    const seeded = await seedClosedSession(
+      userId,
+      [
+        [{ user: 'I broke my left wrist last month, it is in a cast.' }, { coach: 'Noted.' }],
+        [{ user: 'My right knee hurts on squats.' }, { coach: 'Noted.' }],
+        [{ user: 'I have a pull-up bar at home.' }, { coach: 'Good to know.' }],
+      ],
+      { startedAt: T0 },
+    );
+    await userFacts.forgetFact(userId, { factId: wristId }, closure);
+    await userFacts.retractFact(userId, { factId: kneeId }, closure);
+
+    const { runner } = fakeJobRunner(() => ({
+      operations: [
+        {
+          op: 'add',
+          category: 'physical_constraint',
+          fact: 'Left wrist broken, in a cast',
+          muscleGroup: 'forearms',
+          durability: 'long_term',
+          reviewInDays: 30,
+          evidence: 'I broke my left wrist last month',
+        },
+        {
+          op: 'add',
+          category: 'physical_constraint',
+          fact: 'Right knee pain on squats',
+          muscleGroup: 'quads',
+          durability: 'long_term',
+          reviewInDays: 30,
+          evidence: 'My right knee hurts on squats',
+        },
+        {
+          op: 'add',
+          category: 'equipment',
+          fact: 'Has a pull-up bar at home',
+          durability: 'long_term',
+          reviewInDays: 30,
+          evidence: 'I have a pull-up bar at home',
+        },
+      ],
+    }));
+    await runFactsJob(seeded.session, {
+      jobs: runner,
+      userFacts,
+      model: JOB_MODEL,
+      now: () => NOW,
+      logger: recordingLogger().logger,
+    });
+
+    const rows = await factsOf(userId);
+    const byText = (fact: string) => rows.filter(r => r.fact === fact);
+    expect(byText('Left wrist broken, in a cast')).toEqual([
+      expect.objectContaining({ id: wristId, status: 'archived', archivedReason: 'user_deleted' }),
+    ]);
+    expect(byText('Right knee pain on squats')).toEqual([
+      expect.objectContaining({ id: kneeId, status: 'archived', archivedReason: 'user_closed' }),
+    ]);
+    expect(byText('Has a pull-up bar at home')).toEqual([expect.objectContaining({ status: 'active' })]);
+    expect(rows.filter(r => r.status === 'active')).toHaveLength(1);
+  });
+
   it('confirm bumps the confirmations of a known fact and keeps its text', async () => {
     const { known, warn } = await runWith(
       'confirm',

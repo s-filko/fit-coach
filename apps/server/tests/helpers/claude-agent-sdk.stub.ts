@@ -20,3 +20,18 @@ export function createSdkMcpServer(options: { name: string; tools?: unknown[] })
 } {
   return { type: 'sdk', name: options.name, instance: { tools: options.tools ?? [] } };
 }
+
+/**
+ * The SDK's `query` and `getSessionInfo` exist here so the composition root can be built under jest (claude-runtime-r1
+ * T8c); calling either throws. A test that runs a turn through the composition root maps the SDK module to
+ * `scripted-sdk-module.ts` instead.
+ */
+export function query(): never {
+  throw new Error('claude-agent-sdk stub: query() is not available under jest; map the SDK to scripted-sdk-module');
+}
+
+export function getSessionInfo(): never {
+  throw new Error(
+    'claude-agent-sdk stub: getSessionInfo() is not available under jest; map the SDK to scripted-sdk-module',
+  );
+}

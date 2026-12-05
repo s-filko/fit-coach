@@ -1265,3 +1265,19 @@ current code; no production bug was exposed.
 - Bot: `registerSender(msg)` upserts once per sender and caches only the profile language (a response without a
   string-or-null `languageCode` throws); every call sends `telegramId`; a 404 clears the cache, sends the
   `USER_NOT_FOUND` text and does not retry (D31). `errorTextFor('LIMIT_REACHED')` has its own ru / en text.
+
+### T8c — done (implementer 2026-12-06)
+
+- Green (no test edited): `composition-root`, `composition-imports`, `review-user-recovery`. Gate: `type-check`,
+  `lint` 0 errors (1369 warnings, 5 fewer), `format:check`, `test:unit` 207/207 suites (2129 tests),
+  `test:scenarios` 37/37 (330), `test:integration` 71/71 (621); bot 8/8 (75).
+- `register-infra-services.ts`: sets `process.env.CLAUDE_CONFIG_DIR` from `COACH_AGENT_CONFIG_DIR`, builds
+  `AgentSdkRuntime` with the SDK's `query` / `getSessionInfo`, the token and config dir, `AgentSessionCloseJobs`
+  (runtime as job runner, `COACH_AGENT_JOB_MODEL`), `AgentSessionService` and `CoachTurnService` (model / effort /
+  max turns from `COACH_AGENT_*`, the `agent` module logger), and registers `withRunMutex(CoachTurnService)` at
+  `CONVERSATION_RUN_PORT_TOKEN`. The LLM gateway, Postgres checkpointer, graph, graph runner and the transcript /
+  summary port registrations (used only by the graph) are gone; `CONVERSATION_RUN_SERVICE_TOKEN` stays (the
+  concurrency suite resolves it). `grep -rn "infra/ai/graph\|@langchain" src/main src/app` is empty.
+- `AgentSdkRuntime` creates `<configDir>/workdir` at construction (boot) and checks both directories are writable
+  (`EACCES` at boot, not on the first turn).
+- D32 deletions committed with this task, as listed under "T8b–T8c (red)".
