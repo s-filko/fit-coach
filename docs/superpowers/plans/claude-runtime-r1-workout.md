@@ -48,6 +48,26 @@
 - D12 No temporary route to the graph: all modes are built on the new runtime first, then the coach turn service
   replaces the graph runner in one step (T8 is wired only together with T11), then T13 deletes the graph.
 
+- D13 (2026-12-06, decided under the owner's goal order) Facts extraction stays automatic (FI-FACT-06): when a coach
+  or workout session closes, a background job reads that session's user messages and returns fact operations with
+  structured output; each operation must carry a verbatim quote of the user's words and the code rejects any whose
+  quote is not a substring of a user message of that session. This deterministic check replaces the verifier model
+  call. `manage_fact` stays for facts the user asks to remember in conversation.
+- D14 Fact expiry without course check (FI-FACT-07/08): `forget` facts past TTL are archived in code when the context
+  is built; `ask_once` facts past TTL and long-term facts past their review date are listed in a `Due for review`
+  line of `<context>`, and are marked asked when that turn completes, so each is raised once.
+- D15 `/compact` stays (FI-BOT-15): it closes the current coach session and runs the episode-note job;
+  `/clear_context` closes the session without a note.
+- D16 Coach session rollover after a 3 h gap (today's episode gap) or a finished workout; the closed session gets an
+  episode note (FI-MEM-02) and the D13 facts job. The last 3 notes ride in the coach `<context>`.
+- D17 The `planning` workout status stays in the domain: the web app's start → reorder → begin flow uses it
+  (FI-SPL-*). `start_workout` from chat creates the session `in_progress` directly.
+- D18 `set_place` stays as a workout tool (FI-FIN-05); `start_workout` takes the place too.
+- D19 Scope of this plan ends at a dev deploy: merge into `dev` only; `main`/prod untouched until the owner decides
+  the prod route (proposal § 9 item 6).
+- D20 Routes and endpoints no client calls are deleted in T13 (D10), each listed in § 3 with the evidence that no
+  caller exists.
+
 ## 1. Rules for whoever implements a task
 
 1. Red first: write the test, run it, see it fail on unchanged code, record the failing line under the task in § 3.
@@ -287,4 +307,4 @@
   context and the seeded exercises have no vectors), so the scenario test replaces only `searchByEmbedding` with a name
   filter over real catalog rows; the op's formatting and the tool wiring run for real.
 - Green: 11 scenario tests in `workout-tools`; `type-check`, `lint` (0 errors), `test:unit` (199 suites, 2004 tests),
-  `test:scenarios` (29 suites, 498 tests + 1 todo).
+  `test:scenarios` (see commit).
