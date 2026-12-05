@@ -1,38 +1,10 @@
-import { FIELD_HINTS, FIELD_LABELS, type ProfileDataKey } from '@domain/user/services/registration.validation';
-import type { User } from '@domain/user/services/user.service';
-
+import { registrationProgress } from '@infra/ai/prompts/blocks/registration-progress';
 import { renderDirectives } from '@infra/ai/prompts/compose';
 import { DEFAULT_DIRECTIVES_V1 } from '@infra/ai/prompts/directives';
 import type { DirectiveContext, PromptModule, Section } from '@infra/ai/prompts/types';
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type -- v1 adds no fields
 export interface RegistrationPromptContext extends DirectiveContext {}
-
-const PROFILE_FIELDS: ProfileDataKey[] = ['age', 'gender', 'height', 'weight', 'fitnessLevel', 'fitnessGoal'];
-
-interface ProfileRows {
-  collected: string[];
-  missing: string[];
-}
-
-function collectProfileRows(user: User | null): ProfileRows {
-  const collected: string[] = [];
-  const missing: string[] = [];
-
-  for (const key of PROFILE_FIELDS) {
-    const value = user?.[key as keyof User];
-    const label = FIELD_LABELS[key];
-    const hint = FIELD_HINTS[key];
-
-    if (value !== undefined && value !== null && value !== '') {
-      collected.push(`  - ${label}: ${value}`);
-    } else {
-      missing.push(`  - ${label} (${hint})`);
-    }
-  }
-
-  return { collected, missing };
-}
 
 /** Moved verbatim from graph/nodes/registration.node.ts (P2, AC-1321 — snapshot-arbitered). */
 export const REGISTRATION_V1: PromptModule<RegistrationPromptContext> = {
@@ -41,27 +13,7 @@ export const REGISTRATION_V1: PromptModule<RegistrationPromptContext> = {
   directives: DEFAULT_DIRECTIVES_V1,
   render(ctx: RegistrationPromptContext): Section[] {
     const { user } = ctx;
-    const { collected, missing } = collectProfileRows(user);
-
-    const telegramName = [user?.firstName, user?.lastName].filter(Boolean).join(' ').trim() || null;
-
-    if (telegramName) {
-      collected.unshift(`  - name: ${telegramName}`);
-    } else if (!user?.firstName) {
-      missing.unshift('  - name (what to call you)');
-    }
-
-    const collectedSection =
-      collected.length > 0 ? `ALREADY COLLECTED:\n${collected.join('\n')}` : 'ALREADY COLLECTED: nothing yet';
-
-    const missingSection =
-      missing.length > 0
-        ? `STILL MISSING:\n${missing.join('\n')}`
-        : 'STILL MISSING: nothing — all fields collected! Show summary and ask for confirmation.';
-
-    const nameContext = telegramName
-      ? `USER NAME (from Telegram): '${telegramName}'. Greet them by name. Include it in the final summary.`
-      : 'USER NAME: not provided. Ask for their name early in the conversation.';
+    const { collectedSection, missingSection, nameContext, missingCount } = registrationProgress(user);
 
     const behaviorRules = `BEHAVIOR RULES:
 1. YOU LEAD the conversation warmly — this is a friendly "getting to know you" chat, NOT a form.
@@ -70,7 +22,7 @@ export const REGISTRATION_V1: PromptModule<RegistrationPromptContext> = {
 4. Group questions naturally: ask age + gender together, height + weight together, fitness level + goal together.
 5. Accept approximate language: "around 70kg", "about 25 years old" — these are valid.
 ${
-  missing.length === 0
+  missingCount === 0
     ? `
 6. ALL FIELDS COLLECTED — show a friendly confirmation summary with name, age, gender, height,
    weight, fitness level, goal.

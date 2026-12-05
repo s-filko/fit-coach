@@ -11,7 +11,6 @@
  *    eslint.config.js's no-restricted-syntax override and
  *    evals/levels/__tests__/no-inline-prompts.unit.test.ts).
  */
-import { estimateTokens } from '@infra/ai/context/token-estimator';
 import { compose } from '@infra/ai/prompts/compose';
 import type { PromptModule } from '@infra/ai/prompts/types';
 
@@ -33,7 +32,7 @@ export {
 };
 // The current version (v2, AC-SI-5c) — every production caller renders through it.
 export { episodeParagraph } from './episode-summaries.v2';
-export type { EpisodeSummariesContext } from './episode-summaries.v2';
+export type { EpisodeParagraphSource, EpisodeSummariesContext } from './episode-summaries.v2';
 export { TIME_GAP_V1, TIME_GAP_PREFIX } from './time-gap.v1';
 export type { TimeGapContext } from './time-gap.v1';
 // now-line-last review R1: the NOW line is a standalone message module like
@@ -90,6 +89,8 @@ export {
   type TrainingFactsData,
   type WarmupHabit,
 } from './training-facts';
+export { registrationProgress, type RegistrationProgress } from './registration-progress';
+export { RECENT_WORKOUTS_HEADER, renderRecentWorkouts } from './recent-workouts';
 export { renderTrainingProfile } from './training-profile';
 
 /** A block renders as one composed string — its own SystemMessage at a fixed position. */
@@ -130,7 +131,7 @@ export function renderBlocks<D>(
     if (text === null) {
       continue;
     }
-    rendered.push({ id: block.id, text, tokens: estimateTokens(text), depth });
+    rendered.push({ id: block.id, text, depth });
   }
   return rendered;
 }

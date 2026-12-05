@@ -39,6 +39,5 @@ export interface ContextBlock<D> extends RenderableBlock<D> {
 export interface RenderedBlock {
   id: string;
   text: string;
-  tokens: number;
   depth: number;
 }

@@ -1,4 +1,4 @@
-import type { StoredEpisodeSummary } from '@domain/conversation/episode';
+import type { EpisodeNoteLists } from '@domain/conversation/episode';
 
 import type { PromptModule, Section } from '@infra/ai/prompts/types';
 
@@ -6,9 +6,20 @@ import { calendarDaysAgo, formatInUserTz } from '@shared/date-utils';
 
 export interface EpisodeSummariesContext {
   /** Max 3, oldest first — what state's `episodeSummaries` holds. */
-  summaries: StoredEpisodeSummary[];
+  summaries: EpisodeParagraphSource[];
   now: Date;
   timezone: string | null;
+}
+
+/**
+ * What one paragraph needs of an episode: a label (the phase the graph's episode ended in; the mode of the agent
+ * session whose note this is), when it ended, and the five lists. A `StoredEpisodeSummary` satisfies it as it is.
+ */
+export interface EpisodeParagraphSource {
+  phaseAtEnd: string;
+  /** ISO timestamp. */
+  endedAt: string;
+  summary: EpisodeNoteLists;
 }
 
 /** D-C: deterministic rendering — P6 reads `userState` without re-parsing prose. */
@@ -44,7 +55,7 @@ function relativeDate(endedAt: string, now: Date, timezone: string | null): stri
  * iterating `s.summary` generically — adding `EpisodeSummary.facts` therefore does NOT change this
  * function's output. No change was needed here for Task 2; this comment records that it was checked.
  */
-export function episodeParagraph(s: StoredEpisodeSummary, now: Date, timezone: string | null): string {
+export function episodeParagraph(s: EpisodeParagraphSource, now: Date, timezone: string | null): string {
   const parts = [
     renderList('Topics', s.summary.topics),
     renderList('Decisions', s.summary.decisions),

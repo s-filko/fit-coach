@@ -1,0 +1,211 @@
+/**
+ * claude-runtime-r1 T6b (AC-CR1-6b, D23): the opening context of each mode and the turn context. FI: CHAT-01/04/05,
+ * SPL-01, WRK-14, FACT-05, LANG-04, MEM-02.
+ */
+import type { CoachContextData } from '@infra/agent/context/load-context';
+import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
+
+import type { WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/types';
+import type { UserFact } from '@domain/user/ports';
+import type { User } from '@domain/user/services/user.service';
+
+import { renderOpeningContext, renderTurnContext } from '../context';
+
+const NOW = new Date('2026-12-06T10:00:00.000Z'); // Sunday 10:00 UTC
+
+const USER: User = {
+  id: 'u1',
+  firstName: 'Alex',
+  languageCode: 'ru',
+  timezone: 'UTC',
+  age: 30,
+  gender: 'male',
+  height: 180,
+  weight: 80,
+  fitnessLevel: 'intermediate',
+  fitnessGoal: 'strength',
+};
+
+const fact = (text: string, over: Partial<UserFact> = {}): UserFact =>
+  ({
+    id: 'f1',
+    category: 'physical_constraint',
+    fact: text,
+    muscleGroup: 'knee',
+    durability: 'long_term',
+    phaseNote: null,
+    confirmations: 2,
+    createdAt: new Date('2026-11-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-11-20T00:00:00.000Z'),
+    ...over,
+  }) as UserFact;
+
+const PLAN = {
+  name: 'Upper-Lower',
+  planJson: {
+    goal: 'Strength',
+    trainingStyle: 'Upper-Lower',
+    sessionTemplates: [
+      {
+        key: 'upper_a',
+        name: 'Upper A',
+        focus: 'chest',
+        estimatedDuration: 60,
+        exercises: [
+          { exerciseId: 'e-bench', exerciseName: 'Bench Press', targetSets: 4, targetReps: '8-10', restSeconds: 120 },
+        ],
+      },
+    ],
+  },
+} as unknown as WorkoutPlan;
+
+const RECENT = {
+  id: 'w-1',
+  sessionKey: 'upper_a',
+  status: 'completed',
+  startedAt: new Date('2026-12-04T09:00:00.000Z'),
+  completedAt: new Date('2026-12-04T10:00:00.000Z'),
+  createdAt: new Date('2026-12-04T09:00:00.000Z'),
+  durationMinutes: 60,
+  autoCloseReason: null,
+  exercises: [
+    {
+      orderIndex: 0,
+      exercise: { name: 'Bench Press', muscleGroups: [{ muscleGroup: 'chest' }] },
+      sets: [
+        {
+          setNumber: 1,
+          rpe: null,
+          userFeedback: null,
+          setKind: 'working',
+          setData: { type: 'strength', reps: 8, weight: 80, weightUnit: 'kg' },
+        },
+      ],
+    },
+  ],
+} as unknown as WorkoutSessionWithDetails;
+
+const COACH_DATA: CoachContextData = {
+  facts: [fact('Left knee pain on deep squats')],
+  activePlan: PLAN,
+  recentWorkouts: [RECENT],
+  notes: [
+    {
+      mode: 'coach',
+      closedAt: new Date('2026-12-05T18:00:00.000Z'),
+      note: {
+        topics: ['shoulder soreness'],
+        decisions: [],
+        userState: ['slept badly'],
+        trainingFeedback: [],
+        openItems: ['ask about the shoulder'],
+      },
+    },
+  ],
+};
+
+const base = { user: USER, now: NOW, gapMs: null, userText: 'hi coach' };
+
+describe('renderTurnContext', () => {
+  it('carries only the NOW line, then the client text', () => {
+    expect(renderTurnContext(base)).toBe(
+      "<context>\nNOW (user's local time): Sunday 2026-12-06 10:00 (UTC)\n</context>\n\nhi coach",
+    );
+  });
+
+  it('adds the time-gap note before NOW', () => {
+    const out = renderTurnContext({ ...base, gapMs: 3.5 * 3_600_000 });
+    expect(out).toContain('The user returns after 3.5 h.');
+    expect(out.indexOf('The user returns after')).toBeLessThan(out.indexOf('NOW ('));
+  });
+});
+
+describe('renderOpeningContext', () => {
+  it('onboarding: language, name, what is collected and what is missing, NOW', () => {
+    const out = renderOpeningContext({
+      ...base,
+      mode: 'onboarding',
+      user: { id: 'u1', firstName: 'Alex', languageCode: 'en', age: 30 },
+    });
+    expect(out.startsWith('<context>\nLanguage: en\n\n')).toBe(true);
+    expect(out).toContain("USER NAME (from Telegram): 'Alex'");
+    expect(out).toContain('ALREADY COLLECTED:\n  - name: Alex\n  - age: 30');
+    expect(out).toContain('STILL MISSING:');
+    expect(out).toContain('NOW (');
+    expect(out.endsWith('</context>\n\nhi coach')).toBe(true);
+  });
+
+  it('a user without a stored language is said to have none', () => {
+    const out = renderOpeningContext({ ...base, mode: 'onboarding', user: { id: 'u1' } });
+    expect(out).toContain('Language: not set');
+    expect(out).toContain('USER NAME: not provided');
+  });
+
+  it('coach: profile, facts, plan with ids, dated workouts with ids, recovery, notes, then time', () => {
+    const out = renderOpeningContext({ ...base, mode: 'coach', data: COACH_DATA, gapMs: 5 * 3_600_000 });
+    const order = [
+      'Language: ru',
+      '=== CLIENT PROFILE ===',
+      'Name: Alex',
+      '## User Facts',
+      'Left knee pain on deep squats (knee)',
+      '=== ACTIVE WORKOUT PLAN ===',
+      '[ID:e-bench] Bench Press: 4x8-10 (rest: 120s)',
+      '## Recent workouts (newest first)',
+      '- 2 days ago, Friday Dec 4 — workout id w-1 — upper_a, 60 min',
+      '  Bench Press: 8×80',
+      '=== RECOVERY TIMELINE (muscle groups) ===',
+      '- chest:',
+      '## Previous episodes',
+      'coach (yesterday): Topics: shoulder soreness. User state: slept badly. Open items: ask about the shoulder.',
+      'The user returns after 5 h.',
+      'NOW (',
+    ];
+    let at = -1;
+    for (const part of order) {
+      const found = out.indexOf(part);
+      expect(found).toBeGreaterThan(at);
+      at = found;
+    }
+  });
+
+  it('coach without a plan, workouts, facts or notes says so and renders no empty blocks', () => {
+    const out = renderOpeningContext({
+      ...base,
+      mode: 'coach',
+      data: { facts: [], activePlan: null, recentWorkouts: [], notes: [] },
+    });
+    expect(out).toContain('No active workout plan yet.');
+    expect(out).toContain('No recent workouts.');
+    expect(out).toContain('No muscle group data');
+    expect(out).not.toContain('## User Facts');
+    expect(out).not.toContain('## Previous episodes');
+  });
+
+  it('workout: profile, today, NOW in that order', () => {
+    const today = {
+      id: 'sess',
+      place: 'Gym X',
+      startedAt: NOW,
+      createdAt: NOW,
+      lastActivityAt: NOW,
+      sessionPlanJson: null,
+      exercises: [],
+    } as unknown as WorkoutSessionWithDetails;
+    const data: TrainingFactsData = {
+      session: today,
+      history: [],
+      lastWorkout: null,
+      warmupHabit: null,
+      profileFacts: [fact('Left knee pain on deep squats')],
+      reportedToday: [],
+      coachReplied: false,
+    };
+    const out = renderOpeningContext({ ...base, mode: 'workout', data });
+    expect(out).toContain('Language: ru');
+    expect(out).toContain('# Profile\n- Alex, intermediate\n- Left knee pain on deep squats');
+    expect(out).toContain('# Today (sets as reps×kg)\nPlace: Gym X.');
+    expect(out.indexOf('# Profile')).toBeLessThan(out.indexOf('# Today'));
+    expect(out.indexOf('# Today')).toBeLessThan(out.indexOf('NOW ('));
+  });
+});

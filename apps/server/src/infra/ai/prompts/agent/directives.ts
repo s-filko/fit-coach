@@ -41,7 +41,7 @@ export const GREETING_TEXT = [
 export const TIME_REFERENCE_TEXT = [
   '=== HOW TO REFERENCE PAST WORKOUTS ===',
   '',
-  'Dates in <context> are already relative to the client\'s calendar, for example "yesterday, Wednesday Sep 30" or "4 days ago, Sunday Sep 27". Speak about the past naturally: "yesterday you trained chest", "on Sunday you did squats", "12 days ago you did squats". Never quote raw ISO dates or the context\'s own labels.',
+  'Dates in <context> are already relative to the client\'s calendar, for example "yesterday, Wednesday Sep 30", "4 days ago, Sunday Sep 27" or "2d ago (Mon) morning". Speak about the past naturally: "yesterday you trained chest", "on Sunday you did squats", "12 days ago you did squats". Never quote raw ISO dates or the context\'s own labels.',
 ].join('\n');
 
 export const PRIVACY_TEXT = [

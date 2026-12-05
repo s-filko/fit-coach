@@ -48,7 +48,6 @@ import {
   type RenderableBlock,
   renderBlock,
   renderBlocks,
-  type RenderedBlock,
   USER_FACTS_V2,
 } from '@infra/ai/prompts/blocks';
 import { SECTION_SEPARATOR } from '@infra/ai/prompts/compose';
@@ -174,12 +173,12 @@ export async function assembleContext<D>(input: AssembleInput<D>): Promise<Assem
   // this run. Reused for the joined SystemMessage, `domain` and `blocks`.
   // At the D-D floor only block 1 and `current` survive — block 3 goes too.
   const floored = resolved.cuts.includes('floor');
-  const renderedBlocks: RenderedBlock[] = renderBlocks(
+  const renderedBlocks = renderBlocks(
     floored ? [] : contextBlocks,
     input.blockData as D,
     blockCtx,
     b => resolved.blockDepths[b.id] ?? fullDepth(b),
-  );
+  ).map(b => ({ ...b, tokens: estimateTokens(b.text) }));
   const domainText = renderedBlocks.length > 0 ? renderedBlocks.map(b => b.text).join(SECTION_SEPARATOR) : null;
 
   const { history } = resolved;

@@ -102,6 +102,12 @@ export const EpisodeSummaryV4Schema = z
 
 export type EpisodeSummaryV4 = z.infer<typeof EpisodeSummaryV4Schema>;
 
+/** The five lists every episode note carries (the graph's v3 and v4 summaries and the agent session's note). */
+export type EpisodeNoteLists = Pick<
+  EpisodeSummary,
+  'topics' | 'decisions' | 'userState' | 'trainingFeedback' | 'openItems'
+>;
+
 /** What `episodeSummaries` state (max 3, oldest first) and the summary table row carry. */
 export interface StoredEpisodeSummary {
   episodeId: string;

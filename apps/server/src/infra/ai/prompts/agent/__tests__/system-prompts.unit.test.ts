@@ -7,7 +7,7 @@ import { COACH_MODES, type CoachMode } from '@domain/conversation/mode';
 import { AGENT_SYSTEM_PROMPTS } from '..';
 
 /** Size pins: measured characters plus a small margin; growth must be a deliberate edit of this table. */
-const SIZE_PIN: Record<CoachMode, number> = { onboarding: 3200, coach: 7300, workout: 4300 };
+const SIZE_PIN: Record<CoachMode, number> = { onboarding: 3200, coach: 7300, workout: 4350 };
 
 describe('agent system prompts', () => {
   it('has exactly one prompt per mode', () => {

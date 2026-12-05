@@ -513,3 +513,37 @@ the shared env file; `getSessionInfo` needs `process.env.CLAUDE_CONFIG_DIR`; los
   It also states that past-day sets are edited with a workout id (T11d) and that no workout is started for them.
 - `npm run test:unit -- <path>` does not filter (the script appends testMatch globs); a single file is run with
   `NODE_ENV=test npx jest --runTestsByPath <file>`.
+
+### T6b — done (AC-CR1-6b, D23)
+
+- Red: `agent/context.unit.test.ts`, `recent-workouts.unit.test.ts` and scenario `agent/context.integration.test.ts` with the new
+  modules hidden — `TS2307: Cannot find module '@infra/agent/context/load-context'` / `'../context'` / `'../recent-workouts'`.
+  Recorded after the fact (code first, red reproduced by hiding the modules).
+- Green: unit 11 new tests, scenarios 3 new tests (`agent/context`); `type-check`, `lint` (0 errors; warnings 1332 → 1342, all
+  of the repo's usual kinds), `test:unit` (202 suites, 2031 tests), `test:scenarios` (30 suites, 501 tests + 1 todo) green.
+  The existing graph scenarios that run the training loader (`previous-session`, `exercise-history-lookup`, …) pass through the
+  extracted function unchanged.
+- Extracted, not copied: `loadWorkoutContext` (`infra/agent/context/load-context.ts`) is the body of the training loader; the
+  graph spec now loads the session, keeps its two not-found replies, and calls it (`TrainingData` is an alias of
+  `TrainingFactsData`, the identical shape). It takes the already loaded session instead of an id, so T8a reuses the session
+  it loaded for `deriveMode`. `registrationProgress` (`blocks/registration-progress.ts`) is the collected / missing / name
+  text that registration v1, v2 and the onboarding context all render (v1 and v2 had two copies of it).
+- `episodeParagraph` and `EPISODE_SUMMARIES_V2` take `EpisodeParagraphSource` (label, ISO end time, the five lists;
+  `StoredEpisodeSummary` still satisfies it), so the coach context renders notes through the same block. New domain types
+  `EpisodeNote` (row-shaped: mode, closedAt, note) and `IEpisodeNoteSource` (`findRecentNotes(userId, limit)`, oldest first)
+  in `domain/conversation/episode-note.ts`; T7a's repository implements the port. `EpisodeNoteLists` added to `episode.ts`.
+- `renderBlocks` no longer calls `estimateTokens`; `RenderedBlock` lost `tokens`; the graph's `assemble-context` computes them.
+- New `renderRecentWorkouts` (relative date, workout id, key, status when not completed, duration, auto-close marker, sets via
+  `formatSetsLine`, exercises by order). It is the only new block; `buildHistorySection` / `buildRecentSessionsSection` stay
+  for the graph and go at T13a. The coach context also reuses `buildClientProfileText`, `USER_FACTS_V2`,
+  `buildActivePlanSection` (no target weights), `buildRecoverySection`, `TIME_GAP_V1`, `CURRENT_TIME_V1`.
+- Deviations from the plan text: (1) no `loadOnboardingContext`: the onboarding context is the user alone, a loader would
+  return nothing; (2) `renderOpeningContext` takes one input object (`mode` discriminates the data) and returns the
+  `<context>` block followed by the client text; `renderTurnContext` is the NOW line and gap note only; (3) the coach
+  context carries no `Due for review` yet (T6c); (4) `print-context` takes `<userId> <mode>` because `deriveMode` arrives in T8a;
+  it reads through the repositories (the service's `getActiveSession` auto-closes timed-out workouts, a write) and prints no
+  episode notes until T7a; (5) `TIME_REFERENCE_TEXT` now also names the recovery timeline's `2d ago (Mon) morning` labels and
+  the workout size pin is 4350 (prompt sizes: onboarding 3157, coach 7244, workout 4302).
+- A user without a stored language renders `Language: not set` (see T6a). `print-training-request` and its fixtures stay until
+  T13a. The teardown line `failed to close DB pool` in jest output (global teardown has no dummy agent env) is pre-existing since
+  T2b and does not fail runs.

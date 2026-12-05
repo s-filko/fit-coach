@@ -1,0 +1,112 @@
+/**
+ * The `<context>` part of an agent turn's user message (claude-runtime-r1 T6b, D23). The opening message of an agent
+ * session carries the full context of its mode; every later message carries only what changes with time: the NOW line
+ * and the time-gap note. Changes inside a session come back through tool replies.
+ * Pure (BR-LLM-007): the clock, the gap and the loaded data arrive as arguments.
+ */
+import type { EpisodeNote } from '@domain/conversation/episode-note';
+import type { User } from '@domain/user/services/user.service';
+
+import type { CoachContextData } from '@infra/agent/context/load-context';
+import {
+  buildActivePlanSection,
+  buildClientProfileText,
+  buildRecoverySection,
+  CURRENT_TIME_V1,
+  EPISODE_SUMMARIES_V2,
+  type EpisodeParagraphSource,
+  registrationProgress,
+  renderBlock,
+  renderBlocks,
+  renderRecentWorkouts,
+  renderTrainingProfile,
+  TIME_GAP_V1,
+  TRAINING_HISTORY_V1,
+  TRAINING_TODAY_V1,
+  type TrainingFactsData,
+  USER_FACTS_V2,
+} from '@infra/ai/prompts/blocks';
+import { SECTION_SEPARATOR } from '@infra/ai/prompts/compose';
+
+/** What every turn's context needs. */
+export interface TurnContextInput {
+  user: User;
+  now: Date;
+  /** Milliseconds since the client's previous message when it is at least the episode gap; null otherwise. */
+  gapMs: number | null;
+  /** The client's own message. */
+  userText: string;
+}
+
+export type OpeningContextInput = TurnContextInput &
+  ({ mode: 'onboarding' } | { mode: 'coach'; data: CoachContextData } | { mode: 'workout'; data: TrainingFactsData });
+
+const NO_PLAN_TEXT = '=== ACTIVE WORKOUT PLAN ===\n\nNo active workout plan yet.';
+
+function languageLine(user: User): string {
+  return `Language: ${user.languageCode ?? 'not set'}`;
+}
+
+function timeParts({ user, now, gapMs }: TurnContextInput): string[] {
+  return [
+    gapMs === null ? '' : renderBlock(TIME_GAP_V1, { gapMs }),
+    renderBlock(CURRENT_TIME_V1, { now, timezone: user.timezone ?? null }),
+  ];
+}
+
+function noteSource(note: EpisodeNote): EpisodeParagraphSource {
+  return { phaseAtEnd: note.mode, endedAt: note.closedAt.toISOString(), summary: note.note };
+}
+
+function workoutParts(input: TurnContextInput, data: TrainingFactsData): string[] {
+  const { user, now } = input;
+  const timezone = user.timezone ?? null;
+  const blocks = renderBlocks([TRAINING_TODAY_V1, TRAINING_HISTORY_V1], data, { now, timezone, user });
+  return [renderTrainingProfile(user, data.profileFacts), ...blocks.map(b => b.text)];
+}
+
+function coachParts(input: TurnContextInput, data: CoachContextData): string[] {
+  const { user, now } = input;
+  const timezone = user.timezone ?? null;
+  return [
+    buildClientProfileText(user),
+    renderBlock(USER_FACTS_V2, { facts: data.facts }),
+    data.activePlan
+      ? `=== ACTIVE WORKOUT PLAN ===\n\n${buildActivePlanSection(data.activePlan.name, data.activePlan.planJson, { omitTargetWeights: true })}`
+      : NO_PLAN_TEXT,
+    renderRecentWorkouts(data.recentWorkouts, { now, timezone, user }),
+    `=== RECOVERY TIMELINE (muscle groups) ===\n\n${buildRecoverySection(data.recentWorkouts, now, timezone)}`,
+    renderBlock(EPISODE_SUMMARIES_V2, { summaries: data.notes.map(noteSource), now, timezone }),
+  ];
+}
+
+function onboardingParts(user: User): string[] {
+  const { nameContext, collectedSection, missingSection } = registrationProgress(user);
+  return [nameContext, collectedSection, missingSection];
+}
+
+function withUserText(parts: string[], userText: string): string {
+  const body = parts.filter(p => p !== '').join(SECTION_SEPARATOR);
+  return `<context>\n${body}\n</context>\n\n${userText}`;
+}
+
+function modeParts(input: OpeningContextInput): string[] {
+  switch (input.mode) {
+    case 'onboarding':
+      return onboardingParts(input.user);
+    case 'coach':
+      return coachParts(input, input.data);
+    case 'workout':
+      return workoutParts(input, input.data);
+  }
+}
+
+/** The first message of an agent session: the full context of its mode, then the client's text. */
+export function renderOpeningContext(input: OpeningContextInput): string {
+  return withUserText([languageLine(input.user), ...modeParts(input), ...timeParts(input)], input.userText);
+}
+
+/** Every later message of the session: the gap note and the NOW line only, then the client's text. */
+export function renderTurnContext(input: TurnContextInput): string {
+  return withUserText(timeParts(input), input.userText);
+}
