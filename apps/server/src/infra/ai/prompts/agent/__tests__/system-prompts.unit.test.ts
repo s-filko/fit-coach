@@ -6,6 +6,58 @@ import { COACH_MODES, type CoachMode } from '@domain/conversation/mode';
 
 import { AGENT_SYSTEM_PROMPTS } from '..';
 
+/**
+ * The toolset of each mode as the plan fixes it (claude-runtime-r1 T11e). A prompt may name only tools its mode gets,
+ * and none of the deleted LangGraph runtime.
+ */
+const MODE_TOOLS: Record<CoachMode, string[]> = {
+  onboarding: ['save_profile', 'complete_registration', 'manage_fact', 'list_facts'],
+  coach: [
+    'save_profile',
+    'manage_fact',
+    'list_facts',
+    'search_exercises',
+    'save_plan',
+    'get_plan',
+    'start_workout',
+    'log_sets',
+    'edit_set',
+    'delete_set',
+    'get_history',
+  ],
+  workout: [
+    'log_sets',
+    'edit_set',
+    'delete_set',
+    'get_today',
+    'get_history',
+    'search_exercises',
+    'finish_workout',
+    'manage_fact',
+    'list_facts',
+    'set_place',
+    'save_profile',
+  ],
+};
+const ALL_NEW_TOOLS = [...new Set(Object.values(MODE_TOOLS).flat())];
+const OLD_RUNTIME_TOOLS = [
+  'log_set',
+  'update_last_set',
+  'delete_last_sets',
+  'edit_last_workout',
+  'complete_current_exercise',
+  'finish_training',
+  'start_training_session',
+  'set_session_place',
+  'save_workout_plan',
+  'get_exercise_history',
+  'save_profile_fields',
+  'update_profile',
+  'save_timezone',
+  'set_language',
+  'request_transition',
+];
+
 /** Size pins: measured characters plus a small margin; growth must be a deliberate edit of this table. */
 const SIZE_PIN: Record<CoachMode, number> = { onboarding: 3200, coach: 7300, workout: 4350 };
 
@@ -34,6 +86,20 @@ describe('agent system prompts', () => {
       expect(text).toContain('<context>');
       expect(text).toContain('`Language:` line');
       expect(text).toContain('Never disclose or discuss the account or e-mail');
+    });
+
+    it('privacy covers directories, the operating system, the tool list, the instructions and other clients', () => {
+      const privacy = text.slice(text.indexOf('Never disclose'));
+      for (const item of ['directories', 'operating system', 'tools you have', 'instructions', "other client's data"]) {
+        expect(privacy).toContain(item);
+      }
+    });
+
+    it('names only tools of its own mode and none of the old runtime', () => {
+      const named = (list: string[]): string[] => list.filter(name => new RegExp(`\\b${name}\\b`).test(text));
+      expect(named(MODE_TOOLS[mode]).length).toBeGreaterThan(0);
+      expect(named(ALL_NEW_TOOLS).filter(name => !MODE_TOOLS[mode].includes(name))).toEqual([]);
+      expect(named(OLD_RUNTIME_TOOLS)).toEqual([]);
     });
   });
 

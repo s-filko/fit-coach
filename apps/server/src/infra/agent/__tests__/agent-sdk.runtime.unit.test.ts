@@ -93,6 +93,8 @@ describe('AgentSdkRuntime', () => {
       HOME: '/home/x',
       ANTHROPIC_API_KEY: 'leak',
       CLAUDE_CODE_FOO: 'leak',
+      CLAUDE_CODE_OAUTH_TOKEN: 'developer-token',
+      CLAUDE_CONFIG_DIR: '/home/x/.claude',
       CLAUDECODE: '1',
     });
     await rt.run(turn());
@@ -147,8 +149,21 @@ describe('AgentSdkRuntime', () => {
   });
 
   it('accepts the init tool list in any order', async () => {
-    const { rt } = build([init(), success()]);
-    await expect(rt.run(turn())).resolves.toBeDefined();
+    const { rt } = build([init({ tools: [...TOOLS].reverse() }), success()]);
+    await expect(rt.run(turn())).resolves.toMatchObject({ replyText: 'final reply' });
+  });
+
+  it('throws when any one of several MCP servers is not connected', async () => {
+    const { rt } = build([
+      init({
+        mcp_servers: [
+          { name: 'coach', status: 'connected' },
+          { name: 'extra', status: 'pending' },
+        ],
+      }),
+      success(),
+    ]);
+    await expect(rt.run(turn())).rejects.toThrow(/MCP server "extra".*pending/);
   });
 
   it('throws on an error result with subtype and errors', async () => {

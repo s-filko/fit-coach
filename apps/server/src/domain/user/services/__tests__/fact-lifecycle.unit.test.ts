@@ -275,6 +275,29 @@ describe('dueForReview (claude-runtime-r1 T6c, FI-FACT-07/08)', () => {
     expect(dueForReview([notYet, never, askedBefore, askedAfter], NOW).map(f => f.id)).toEqual(['x', 'y']);
   });
 
+  it('the ask window and the review date are inclusive boundaries', () => {
+    const atWindowEdge = { ...base, id: 'edge', expiresAt: new Date(NOW.getTime() - ASK_ONCE_WINDOW_MS) };
+    const pastWindow = { ...base, id: 'past', expiresAt: new Date(NOW.getTime() - ASK_ONCE_WINDOW_MS - 1) };
+    const reviewToday = {
+      id: 'today',
+      status: 'active' as const,
+      durability: 'long_term' as const,
+      reviewAfter: NOW,
+      reviewAskedAt: null,
+    };
+    expect(dueForReview([atWindowEdge, pastWindow, reviewToday], NOW).map(f => f.id)).toEqual(['edge', 'today']);
+  });
+
+  it('a permanent fact is never due', () => {
+    const permanent = {
+      id: 'p',
+      status: 'active' as const,
+      durability: 'permanent' as const,
+      reviewAfter: daysLater(-3),
+    };
+    expect(dueForReview([permanent], NOW)).toEqual([]);
+  });
+
   it('an archived fact is never due', () => {
     const archived = { ...base, id: 'a', status: 'archived' as const, expiresAt: daysLater(-1) };
     expect(dueForReview([archived], NOW)).toEqual([]);

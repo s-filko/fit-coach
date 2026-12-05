@@ -2,8 +2,16 @@
  * claude-runtime-r1 T5 (AC-CR1-5): the workout MCP tools called handler-by-handler on a seeded world over the real
  * test database. The user and session ids are closed over, so a tool built for session A can never reach session B.
  */
+import { randomUUID } from 'crypto';
+
+import { z } from 'zod';
+
+import { RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
+
 import { buildWorkoutTools, WORKOUT_ALLOWED_TOOLS, type WorkoutToolDeps } from '@infra/agent/workout-tools';
+import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
+import { exercises } from '@infra/db/schema';
 
 import { buildRealTrainingService } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
@@ -41,8 +49,37 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   };
   let benchId: string;
   let squatId: string;
+  let curlId: string;
+  let plankId: string;
 
   beforeAll(async () => {
+    // The per-file test catalog holds barbell, bodyweight and cardio rows only; a dumbbell and an isometric exercise
+    // are added for the per-hand and hold rules.
+    const row = { category: 'isolation', energyCost: 'low', complexity: 'beginner', requiresSpotter: false } as const;
+    await db
+      .insert(exercises)
+      .values([
+        {
+          ...row,
+          id: randomUUID(),
+          name: 'Dumbbell Bicep Curl',
+          equipment: 'dumbbell',
+          exerciseType: 'strength',
+          weightMode: 'required',
+          typicalDurationMinutes: 8,
+        },
+        {
+          ...row,
+          id: randomUUID(),
+          name: 'Plank',
+          category: 'functional',
+          equipment: 'none',
+          exerciseType: 'isometric',
+          weightMode: 'none',
+          typicalDurationMinutes: 5,
+        },
+      ])
+      .onConflictDoNothing({ target: exercises.name });
     const all = await exerciseRepo.findAll();
     const find = (name: string): string => {
       const found = all.find(e => e.name === name);
@@ -53,6 +90,8 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     };
     benchId = find('Barbell Bench Press');
     squatId = find('Barbell Back Squat');
+    curlId = find('Dumbbell Bicep Curl');
+    plankId = find('Plank');
   });
 
   const world = async (label: string) => {
@@ -78,12 +117,15 @@ describe('workout MCP tools (AC-CR1-5)', () => {
       .map(s => ({ n: s.setNumber, weight: (s.setData as { weight?: number }).weight }));
   };
 
-  it('exposes every tool under the coach server name and none with an id in its schema', () => {
+  it('exposes every tool under the coach server name and no schema, nested ones included, takes a user or session id', () => {
     const tools = buildWorkoutTools({ userId: 'u', sessionId: 's', deps });
     expect(tools.map(t => t.name).sort()).toEqual(WORKOUT_ALLOWED_TOOLS.map(n => n.replace('mcp__coach__', '')).sort());
+    const schemaText = (name: string): string =>
+      JSON.stringify(z.toJSONSchema(z.object(tools.find(t => t.name === name)!.inputSchema as z.ZodRawShape)));
+    // The walk reaches nested item schemas: the log_sets array items are visible to it.
+    expect(schemaText('log_sets')).toContain('"exerciseId"');
     for (const t of tools) {
-      expect(Object.keys(t.inputSchema)).not.toEqual(expect.arrayContaining(['userId']));
-      expect(Object.keys(t.inputSchema)).not.toEqual(expect.arrayContaining(['sessionId']));
+      expect(schemaText(t.name)).not.toMatch(/"(userId|sessionId|user_id|session_id|workoutId)"/);
     }
   });
 
@@ -124,6 +166,105 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(await storedSets(w.sessionId, benchId)).toEqual([{ n: 1, weight: 50 }]);
   });
 
+  it('the stored state is not shifted by a failed item: the next call continues the numbering', async () => {
+    const w = await world('after_failure');
+    await w.call('log_sets', {
+      sets: [
+        { exerciseId: benchId, reps: 8, weight: 50 },
+        { exerciseId: benchId, reps: 8 },
+      ],
+    });
+
+    const retry = await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 55 }] });
+
+    expect(retry.isError).toBe(false);
+    expect(retry.text).toContain('Set 2 logged');
+    expect(await storedSets(w.sessionId, benchId)).toEqual([
+      { n: 1, weight: 50 },
+      { n: 2, weight: 55 },
+    ]);
+  });
+
+  it('logs mixed kinds in one call: dumbbell per hand, total weight, warm-up, rounded RPE, comment, isometric', async () => {
+    const w = await world('kinds');
+    const result = await w.call('log_sets', {
+      sets: [
+        { exerciseId: benchId, reps: 10, weight: 40, setKind: 'warmup' },
+        { exerciseId: curlId, reps: 12, weight: 14, rpe: 7.3 },
+        { exerciseId: curlId, reps: 10, weight: 28, weightBasis: 'total', feedback: 'grip gave out' },
+        { exerciseId: plankId, durationSeconds: 60 },
+      ],
+    });
+
+    expect(result.isError).toBe(false);
+    const details = (await service.getSessionDetails(w.sessionId))!;
+    const setsOf = (id: string) =>
+      details.exercises
+        .find(e => e.exerciseId === id)!
+        .sets.sort((a, b) => a.setNumber - b.setNumber)
+        .map(s => ({ data: s.setData, kind: s.setKind, rpe: s.rpe, note: s.userFeedback }));
+    expect(setsOf(benchId)).toEqual([
+      {
+        data: expect.objectContaining({ type: 'strength', reps: 10, weight: 40 }),
+        kind: 'warmup',
+        rpe: null,
+        note: null,
+      },
+    ]);
+    expect(setsOf(curlId)).toEqual([
+      {
+        data: expect.objectContaining({ type: 'strength', reps: 12, weight: 14, perHand: true }),
+        kind: 'working',
+        rpe: 7.5,
+        note: null,
+      },
+      {
+        data: expect.objectContaining({ type: 'strength', reps: 10, weight: 28, perHand: false }),
+        kind: 'working',
+        rpe: null,
+        note: 'grip gave out',
+      },
+    ]);
+    expect(setsOf(plankId)).toEqual([
+      { data: { type: 'isometric', duration: 60 }, kind: 'working', rpe: null, note: null },
+    ]);
+    expect(result.text).toContain('(warm-up)');
+    expect(result.text).toContain('14 kg per hand');
+    expect(result.text).toContain('60s hold');
+  });
+
+  it('a catch-up report after more than 2 h idle is retro-stamped and does not move the activity clock', async () => {
+    const w = await world('retro');
+    await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 60 }] });
+    const lastActivityAt = new Date(Date.now() - 3 * 3_600_000);
+    await sessionRepo.update(w.sessionId, { startedAt: new Date(Date.now() - 4 * 3_600_000), lastActivityAt });
+
+    const result = await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 62.5 }] });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain('(retro-logged)');
+    const details = (await service.getSessionDetails(w.sessionId))!;
+    const set2 = details.exercises.find(e => e.exerciseId === benchId)!.sets.find(s => s.setNumber === 2)!;
+    expect(set2.createdAt.getTime()).toBe(lastActivityAt.getTime() + RETRO_SET_OFFSET_MS);
+    expect(details.lastActivityAt?.getTime()).toBe(lastActivityAt.getTime());
+  });
+
+  it('a late first set on an idle empty workout is live, not retro', async () => {
+    const w = await world('late_start');
+    await sessionRepo.update(w.sessionId, {
+      startedAt: new Date(Date.now() - 3 * 3_600_000),
+      lastActivityAt: new Date(Date.now() - 3 * 3_600_000),
+    });
+    const before = Date.now();
+
+    const result = await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 60 }] });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).not.toContain('retro');
+    const details = (await service.getSessionDetails(w.sessionId))!;
+    expect(details.exercises[0]!.sets[0]!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+  });
+
   it('an item with neither exercise nor measure stores nothing', async () => {
     const w = await world('invalid');
     const result = await w.call('log_sets', {
@@ -143,6 +284,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     const edited = await w.call('edit_set', { exerciseId: benchId, setNumber: 2, weight: 65, rpe: 8.3 });
     expect(edited.isError).toBe(false);
     expect(edited.text).toContain('Set 2 updated');
+    expect(edited.text).toContain('# Today');
+    const rpeOfSet2 = (await service.getSessionDetails(w.sessionId))!.exercises[0]!.sets.find(
+      s => s.setNumber === 2,
+    )!.rpe;
+    expect(rpeOfSet2).toBe(8.5);
     expect(await storedSets(w.sessionId, benchId)).toEqual([
       { n: 1, weight: 50 },
       { n: 2, weight: 65 },
@@ -160,6 +306,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
     const empty = await w.call('edit_set', { exerciseId: benchId, setNumber: 1 });
     expect(empty.isError).toBe(true);
+    expect(empty.text).toContain('Nothing changed');
+    expect(await storedSets(w.sessionId, benchId)).toEqual([
+      { n: 1, weight: 50 },
+      { n: 2, weight: 65 },
+    ]);
   });
 
   it("another user's session is unreachable", async () => {
@@ -176,6 +327,24 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(del.isError).toBe(true);
     expect(await storedSets(b.sessionId, benchId)).toEqual([{ n: 1, weight: 100 }]);
     expect((await a.call('get_today', {})).text).not.toContain('100');
+
+    // History, facts and finishing are scoped to the caller as well.
+    await b.call('manage_fact', {
+      operation: 'save',
+      category: 'preference',
+      fact: 'Prefers low-bar squats',
+      durability: 'long_term',
+      reviewInDays: 60,
+    });
+    await b.call('finish_workout', {});
+    expect((await a.call('get_history', { exerciseId: squatId })).text).toContain('no completed record');
+    expect((await a.call('list_facts', {})).text).not.toContain('low-bar');
+    const retract = await a.call('manage_fact', { operation: 'retract', factQuery: 'low-bar squats' });
+    expect(retract.text).not.toContain('Fact archived');
+    expect((await b.call('list_facts', {})).text).toContain('Prefers low-bar squats');
+
+    await a.call('finish_workout', {});
+    expect((await service.getSessionDetails(a.sessionId))?.status).toBe('completed');
   });
 
   it('get_today returns the snapshot', async () => {
@@ -199,6 +368,24 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(result.text).toContain('Session completed');
     expect(result.text).toContain('felt good');
     expect((await service.getSessionDetails(w.sessionId))?.status).toBe('completed');
+    expect(result.text).toContain('# Today');
+  });
+
+  it('finish_workout on a stale workout stamps the completion at the last activity', async () => {
+    const w = await world('finish_stale');
+    await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 50 }] });
+    const startedAt = new Date(Date.now() - 5 * 3_600_000);
+    const lastActivityAt = new Date(Date.now() - 4 * 3_600_000);
+    await sessionRepo.update(w.sessionId, { startedAt, lastActivityAt });
+
+    const result = await w.call('finish_workout', {});
+
+    expect(result.isError).toBe(false);
+    const finished = (await service.getSessionDetails(w.sessionId))!;
+    expect(finished.status).toBe('completed');
+    expect(finished.completedAt?.getTime()).toBe(lastActivityAt.getTime());
+    expect(finished.durationMinutes).toBe(60);
+    expect(result.text).toContain('Session completed in 60 min.');
   });
 
   it('get_history returns completed performances and excludes the current session', async () => {

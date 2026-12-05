@@ -47,14 +47,26 @@ describe('coach agent config (claude-runtime-r1 T2b, AC-CR1-2b)', () => {
     );
   });
 
-  it('loadConfig throws naming the missing variable', () => {
+  it('an empty token fails naming CLAUDE_CODE_OAUTH_TOKEN', () => {
+    expect(() => EnvSchema.parse({ ...BASE_ENV, CLAUDE_CODE_OAUTH_TOKEN: '' })).toThrow(/CLAUDE_CODE_OAUTH_TOKEN/);
+  });
+
+  it('loadConfig names every missing agent variable at once', () => {
     const saved = process.env;
-    process.env = without('CLAUDE_CODE_OAUTH_TOKEN') as NodeJS.ProcessEnv;
+    const env = without('CLAUDE_CODE_OAUTH_TOKEN');
+    delete env.COACH_AGENT_CONFIG_DIR;
+    process.env = env as NodeJS.ProcessEnv;
     try {
-      expect(() => loadConfig()).toThrow(/CLAUDE_CODE_OAUTH_TOKEN/);
+      expect(() => loadConfig()).toThrow(
+        /CLAUDE_CODE_OAUTH_TOKEN.*COACH_AGENT_CONFIG_DIR|COACH_AGENT_CONFIG_DIR.*CLAUDE_CODE_OAUTH_TOKEN/s,
+      );
     } finally {
       process.env = saved;
     }
+  });
+
+  it('rejects an unknown effort level naming COACH_AGENT_EFFORT', () => {
+    expect(() => EnvSchema.parse({ ...BASE_ENV, COACH_AGENT_EFFORT: 'extreme' })).toThrow(/COACH_AGENT_EFFORT/);
   });
 
   it('rejects a non-positive max turns', () => {

@@ -603,3 +603,41 @@ the shared env file; `getSessionInfo` needs `process.env.CLAUDE_CONFIG_DIR`; los
   and `export-query` row types) widened to `string | null`; `DrizzleSummaryService.latestLegacySummary` throws on a summary row
   without a phase (the graph always writes one).
 - D22's "replaces `workout_sessions.agent_session_id`": that column does not exist in the schema, so nothing was dropped.
+
+### Test audit T1–T7a (rule 7, test agent, 2026-12-06)
+
+Every suite was read against its task's AC and inventory rows. No fake was found (no test mocks its unit, none passes
+regardless of the code); the gaps were missing failure, isolation and boundary cases. All added tests pass on the
+current code; no production bug was exposed.
+
+- T1 `agent-sdk.runtime.unit` — sound. Added: an inherited `CLAUDE_CODE_OAUTH_TOKEN` / `CLAUDE_CONFIG_DIR` in the
+  process env is replaced by the configured ones; one of several MCP servers not `connected` fails; the "any order"
+  test now asserts the mapped reply instead of `toBeDefined`.
+- T2/T2b `coach-agent-config.unit` — sound. Added: empty token rejected; unknown effort rejected; `loadConfig` names
+  both missing variables in one error (replaces the single-variable case).
+- T3 `training-service-update-set.unit`, scenario `set-edit` — sound. Added: weight on a `none` exercise not stored
+  (weight-mode contract); exercise not in the session rejected with no write; delete of a middle set keeps the other
+  numbers; the cross-user case now also proves session A's own set did change.
+- T4 `today-snapshot.unit` — sound. Added (exact output): an exercise without sets before a later one stays `planned`;
+  bodyweight, cardio duration, incline and the set comment.
+- T5 scenario `workout-tools` — the weakest suite (AC met, rules behind `log_sets` untested here, while their only
+  other coverage is the LangGraph tool suites T13a deletes). Added: the id check walks nested schemas (JSON Schema of
+  each tool); a failed item does not shift numbering on the next call; one call with warm-up, dumbbell per hand,
+  `weightBasis: total`, RPE 7.3 → 7.5, comment, isometric hold (DB rows asserted); retro stamp = last activity + 5 min
+  with the activity clock unchanged; a late first set is live; `finish_workout` on a stale workout completes at the
+  last activity; `edit_set` reply carries the snapshot and the rounded RPE is stored; an empty edit changes nothing;
+  history, facts (list and retract by query) and finishing are scoped to the caller. The test catalog lacks dumbbell
+  and isometric rows, so the suite inserts `Dumbbell Bicep Curl` and `Plank`.
+- T6a `system-prompts.unit` — sound. Added: the privacy line covers directories, OS, tool list, instructions, other
+  clients (FI-CHAT-11); each prompt names only tools of its mode's T11e toolset and none of the old runtime.
+- T6b `context.unit`, `recent-workouts.unit`, scenario `agent/context` — sound. Added: the workout loader does not
+  load another user's history or facts.
+- T6c `fact-lifecycle.unit`, scenario `agent/due-for-review` — sound. Added: the 7-day window and the review date are
+  inclusive (edge due, edge + 1 ms not); a permanent fact is never due.
+- T7a scenario `agent/agent-session-repository` — sound. The two generic `rejects.toThrow()` now assert the SQLSTATE
+  (`23505` one open session, `23503` unknown session id) and that the first open session survives; added: `setNote`,
+  `recordJobsFinished`, `recordJobsError` throw for an unknown id; deleting the user deletes its sessions.
+- Finding, not a T1–T7a defect: `finish_workout(feedback)` (as `finish_training` before it) stores the feedback
+  nowhere but the reply and the audit log line; FI-FIN-01 says "with optional feedback". Raised for the owner.
+- Gate: `type-check`, `lint` (0 errors), `format:check`, `test:unit` (202 suites, 2051 tests), `test:scenarios`
+  (32 suites, 520 tests + 1 todo) green.

@@ -10,13 +10,25 @@ import type { EpisodeNoteLists } from '@domain/conversation/episode';
 
 import { db } from '@infra/db/drizzle';
 import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
-import { agentSessions, conversationRuns, conversationTurns, workoutSessions } from '@infra/db/schema';
+import { agentSessions, conversationRuns, conversationTurns, users, workoutSessions } from '@infra/db/schema';
+
+import { findInErrorCauseChain } from '@shared/pg-error-cause';
 
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 const T0 = new Date('2026-12-06T10:00:00.000Z');
 const minutes = (n: number) => new Date(T0.getTime() + n * 60_000);
+
+/** The Postgres SQLSTATE of a failed query, wherever drizzle wrapped it. */
+const sqlState = async (p: Promise<unknown>): Promise<string | null> => {
+  try {
+    await p;
+  } catch (err) {
+    return findInErrorCauseChain(err, level => (typeof level.code === 'string' ? level.code : null));
+  }
+  throw new Error('expected the query to fail');
+};
 
 const note = (topic: string): EpisodeNoteLists => ({
   topics: [topic],
@@ -61,9 +73,12 @@ describe('agent session repository (AC-CR1-7a)', () => {
     const userId = await newUser('unique');
     const first = randomUUID();
     await repo.create({ id: first, userId, mode: 'coach', workoutSessionId: null, now: T0 });
-    await expect(
-      repo.create({ id: randomUUID(), userId, mode: 'coach', workoutSessionId: null, now: minutes(1) }),
-    ).rejects.toThrow();
+    expect(
+      await sqlState(
+        repo.create({ id: randomUUID(), userId, mode: 'workout', workoutSessionId: null, now: minutes(1) }),
+      ),
+    ).toBe('23505');
+    expect((await repo.findOpenByUserId(userId))?.id).toBe(first);
 
     await repo.close(first, 'gap', minutes(2));
     const second = randomUUID();
@@ -82,6 +97,19 @@ describe('agent session repository (AC-CR1-7a)', () => {
     expect(await repo.findOpenByUserId(userId)).toBeNull();
     await expect(repo.close(id, 'gap', minutes(7))).rejects.toThrow(/not open/);
     await expect(repo.touch(randomUUID(), minutes(7))).rejects.toThrow(/not found/);
+    await expect(repo.setNote(randomUUID(), note('lost'))).rejects.toThrow(/not found/);
+    await expect(repo.recordJobsFinished(randomUUID(), minutes(7))).rejects.toThrow(/not found/);
+    await expect(repo.recordJobsError(randomUUID(), 'model unavailable')).rejects.toThrow(/not found/);
+  });
+
+  it("deleting the user deletes the user's sessions", async () => {
+    const userId = await newUser('cascade');
+    const id = randomUUID();
+    await repo.create({ id, userId, mode: 'coach', workoutSessionId: null, now: T0 });
+
+    await db.delete(users).where(eq(users.id, userId));
+
+    expect(await db.select().from(agentSessions).where(eq(agentSessions.id, id))).toEqual([]);
   });
 
   it('links a workout session; deleting the workout nulls the link', async () => {
@@ -173,14 +201,16 @@ describe('agent session repository (AC-CR1-7a)', () => {
     const [turn] = await db.select().from(conversationTurns).where(eq(conversationTurns.runId, runId));
     expect(turn).toMatchObject({ mode: 'coach', phase: null });
 
-    await expect(
-      db.insert(conversationRuns).values({
-        runId: randomUUID(),
-        userId,
-        agentSessionId: randomUUID(),
-        latencyMs: 1,
-        outcome: 'ok',
-      }),
-    ).rejects.toThrow();
+    expect(
+      await sqlState(
+        db.insert(conversationRuns).values({
+          runId: randomUUID(),
+          userId,
+          agentSessionId: randomUUID(),
+          latencyMs: 1,
+          outcome: 'ok',
+        }),
+      ),
+    ).toBe('23503');
   });
 });

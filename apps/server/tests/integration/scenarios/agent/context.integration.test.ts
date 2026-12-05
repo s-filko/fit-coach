@@ -206,4 +206,31 @@ describe('agent context loaders (AC-CR1-6b)', () => {
     expect(out).toContain('Check-in: ask how the knee is today');
     expect(out).toContain('NOW (');
   });
+
+  it("workout: another user's history and facts are not loaded", async () => {
+    const mine = await world('workout_mine');
+    const other = await world('workout_other');
+    await other.seed('completed', { key: 'lower_a', date: '2026-12-03', exercises: [squats(205)] });
+    await userFacts.rememberFact(
+      other.userId,
+      { category: 'physical_constraint', fact: 'Other user hip pain', muscleGroup: 'hips', durability: 'long_term' },
+      NOW,
+    );
+    const todayId = await mine.seed('in_progress', {
+      key: 'lower_b',
+      date: '2026-12-06',
+      exercises: [],
+      plan: [{ name: 'Barbell Back Squat', targetSets: 3, targetReps: '8' }],
+    });
+    const session = (await service.getSessionDetails(todayId))!;
+
+    const data = await loadWorkoutContext(
+      { exerciseRepository: exerciseRepo, workoutSessionRepo: sessionRepo, userFacts },
+      { userId: mine.userId, session, now: NOW, coachReplied: false },
+    );
+
+    expect(data.lastWorkout).toBeNull();
+    expect(data.profileFacts).toEqual([]);
+    expect(JSON.stringify(data.history)).not.toContain('205');
+  });
 });

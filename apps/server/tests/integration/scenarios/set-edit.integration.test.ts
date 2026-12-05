@@ -32,13 +32,13 @@ describe('set edit by exercise id + set number (AC-CR1-3)', () => {
     return session.id;
   };
 
-  const storedWeights = async (sessionId: string) => {
+  const storedSets = async (sessionId: string) => {
     const details = await service.getSessionDetails(sessionId);
-    return details!.exercises
-      .find(e => e.exerciseId === benchId)!
-      .sets.sort((a, b) => a.setNumber - b.setNumber)
-      .map(s => (s.setData as { weight?: number }).weight);
+    return (details!.exercises.find(e => e.exerciseId === benchId)?.sets ?? [])
+      .sort((a, b) => a.setNumber - b.setNumber)
+      .map(s => ({ n: s.setNumber, weight: (s.setData as { weight?: number }).weight }));
   };
+  const storedWeights = async (sessionId: string) => (await storedSets(sessionId)).map(s => s.weight);
 
   it('updates a middle set only', async () => {
     const sessionId = await seed('middle', [50, 60, 70]);
@@ -47,6 +47,18 @@ describe('set edit by exercise id + set number (AC-CR1-3)', () => {
 
     expect(result.setNumber).toBe(2);
     expect(await storedWeights(sessionId)).toEqual([50, 65, 70]);
+  });
+
+  it('deletes a middle set only; the other sets keep their numbers', async () => {
+    const sessionId = await seed('delete_middle', [50, 60, 70]);
+
+    const result = await service.deleteSet(sessionId, benchId, 2);
+
+    expect(result.deletedSets.map(s => s.setNumber)).toEqual([2]);
+    expect(await storedSets(sessionId)).toEqual([
+      { n: 1, weight: 50 },
+      { n: 3, weight: 70 },
+    ]);
   });
 
   it('rejects an unknown set number', async () => {
@@ -65,8 +77,11 @@ describe('set edit by exercise id + set number (AC-CR1-3)', () => {
     await expect(service.deleteSet(sessionA, benchId, 2)).rejects.toBeInstanceOf(SetNotFoundError);
     // Set 1 exists in both: the call acts on A's own set, never B's.
     await service.updateSet(sessionA, benchId, 1, { weight: 55 });
+    expect(await storedWeights(sessionA)).toEqual([55]);
+    expect(await storedWeights(sessionB)).toEqual([80, 90]);
     await service.deleteSet(sessionA, benchId, 1);
 
+    expect(await storedWeights(sessionA)).toEqual([]);
     expect(await storedWeights(sessionB)).toEqual([80, 90]);
   });
 });

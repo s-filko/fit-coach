@@ -7,7 +7,7 @@ import { createMocks, makeExerciseWithDetails, makeSession, makeSessionSet } fro
 
 const EX_ID = 'd8794819-ffc6-4d08-8336-d9bedc4e554a';
 
-const setup = () => {
+const setup = (weightMode: 'required' | 'none' = 'required') => {
   const { trainingService, mockSessionRepo, mockSessionSetRepo, mockExerciseRepo } = createMocks();
   const sets = [
     makeSessionSet({
@@ -22,9 +22,9 @@ const setup = () => {
       setData: { type: 'strength', reps: 8, weight: 60, weightUnit: 'kg' },
     }),
   ];
-  mockSessionRepo.findByIdWithDetails.mockResolvedValue(
-    makeSession([makeExerciseWithDetails({ exerciseId: EX_ID, sets })]),
-  );
+  const row = makeExerciseWithDetails({ exerciseId: EX_ID, sets });
+  row.exercise.weightMode = weightMode;
+  mockSessionRepo.findByIdWithDetails.mockResolvedValue(makeSession([row]));
   mockSessionSetRepo.update.mockImplementation(
     async (id, patch) => ({ ...sets.find(s => s.id === id)!, ...patch }) as SessionSet,
   );
@@ -74,6 +74,26 @@ describe('TrainingService.updateSet', () => {
     await expect(trainingService.updateSet('session-1', EX_ID, 9, { reps: 5 })).rejects.toBeInstanceOf(
       SetNotFoundError,
     );
+    expect(mockSessionSetRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps the weight-mode contract: a weight on an exercise without load is not stored', async () => {
+    const { trainingService, mockSessionSetRepo } = setup('none');
+
+    await trainingService.updateSet('session-1', EX_ID, 2, { weight: 20, reps: 14 });
+
+    expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
+      'set-2',
+      expect.objectContaining({ setData: { type: 'functional_reps', reps: 14 } }),
+    );
+  });
+
+  it('rejects an exercise that is not in the session and writes nothing', async () => {
+    const { trainingService, mockSessionSetRepo } = setup();
+
+    await expect(
+      trainingService.updateSet('session-1', '0b6c7c43-6a2e-4c1e-9d55-3f1a2b9e8c10', 1, { reps: 5 }),
+    ).rejects.toThrow(/not found in session/);
     expect(mockSessionSetRepo.update).not.toHaveBeenCalled();
   });
 

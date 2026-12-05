@@ -114,4 +114,44 @@ describe('renderTodaySnapshot', () => {
     expect(out).toContain('  Set 1: 2km 10min');
     expect(out).toContain('Treadmill [exercise id: id-c] — in progress');
   });
+
+  it('an exercise left without sets stays planned even when a later one has sets', () => {
+    const out = renderTodaySnapshot(
+      session([
+        ex(0, 'id-a', 'Leg Press', []),
+        ex(1, 'id-b', 'Leg Curl', [set(1, { type: 'strength', reps: 12, weight: 35, weightUnit: 'kg' })]),
+      ]),
+    );
+    expect(out).toBe(
+      [
+        '# Today',
+        'Leg Press [exercise id: id-a] — planned',
+        'Leg Curl [exercise id: id-b] — in progress',
+        '  Set 1: 12 reps @ 35 kg',
+      ].join('\n'),
+    );
+  });
+
+  it('bodyweight, cardio duration, incline and the set comment', () => {
+    const out = renderTodaySnapshot(
+      session([
+        ex(0, 'id-a', 'Pull-up', [set(1, { type: 'functional_reps', reps: 8 }, { note: 'last rep was hard' })]),
+        ex(1, 'id-b', 'Stationary Bike', [set(1, { type: 'cardio_duration', duration: 900 })]),
+        ex(2, 'id-c', 'Treadmill', [
+          set(1, { type: 'cardio_distance', distance: 1.5, distanceUnit: 'km', duration: 720, inclinePct: 8 }),
+        ]),
+      ]),
+    );
+    expect(out).toBe(
+      [
+        '# Today',
+        'Pull-up [exercise id: id-a] — done',
+        '  Set 1: 8 reps @ bodyweight | "last rep was hard"',
+        'Stationary Bike [exercise id: id-b] — done',
+        '  Set 1: 900s',
+        'Treadmill [exercise id: id-c] — in progress',
+        '  Set 1: 1.5km 12min 8% incline',
+      ].join('\n'),
+    );
+  });
 });
