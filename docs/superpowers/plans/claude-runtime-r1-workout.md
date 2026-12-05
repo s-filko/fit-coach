@@ -409,7 +409,13 @@ owner's blind judging.
   share, cost, rate-limit utilisation, the inventory annotated row by row, commits that fixed failures. Voice and
   bot-only rows: bot unit tests + T14a.
 
-### T14a — Owner's behaviour test (local build: T10b transcripts + a live Telegram run incl. voice).
+### T14a — Owner's behaviour test — on dev (owner 2026-12-06, D28): after T10b passes locally, the build goes
+straight to dev and the owner tests behaviour there (Telegram, incl. voice). No separate local owner run.
+- Dev env check 2026-12-06 (names only): `CLAUDE_CODE_OAUTH_TOKEN` and `COACH_AGENT_CONFIG_DIR` are missing and are
+  added in T14b from the stored setup token; the Telegram token (`TELEGRAM_TOKEN`), `BOT_API_KEY`,
+  `AISTUDIO_API_KEY` (voice) and DB variables are set. Local `dev` is 2 commits ahead of `origin/dev`
+  (`762ac48a` changes `deploy.sh` → the first deploy after the push runs the previous `deploy.sh`; follow the
+  CLAUDE.md gotcha and re-run manually).
 
 ### T14b — Dev deploy prep (D19), deploy itself owner-gated
 - `.env.dev` (backup first): + `CLAUDE_CODE_OAUTH_TOKEN`, `COACH_AGENT_CONFIG_DIR=/var/lib/coach-agent`, optional
@@ -892,3 +898,109 @@ current code; no production bug was exposed.
   `tools/place-tools.ts` over `ops/set-place.op.ts`, which `set_session_place` (LangGraph) now calls too; the agent
   reply is the stored place only, the old tool appends its acknowledge instruction itself.
 - Green: `type-check`, `lint` 0 errors, `test:unit` 204 suites / 2100 tests, `test:scenarios` 38 suites / 618 tests (+1 todo).
+
+### T12a–T12d (red)
+
+- Test agent 2026-12-06, not committed. Tests (implementers run, never edit):
+  `src/infra/agent/__tests__/agent-sdk.runtime.job.unit.test.ts` (10, T12a), `src/config/__tests__/coach-agent-config.unit.test.ts`
+  (+3, T12a), `tests/integration/scenarios/agent/audit-importer.integration.test.ts` (6, T12a),
+  `episode-note-job.integration.test.ts` (9, T12b), `facts-job.integration.test.ts` (18, T12c),
+  `session-close-jobs.integration.test.ts` (12, T12d); helper `agent-job-world.ts` (`seedClosedSession` stores runs with
+  `agent_session_id` and their turns as T8a will; `fakeJobRunner` answers from a script and parses with the job's own
+  schema, as the real `runJob` does; `recordingLogger`).
+- Contract the tests fix:
+  - `@domain/conversation/ports`: `CoachJob<T> = {systemPrompt, input, schema: z.ZodType<T>, model}`,
+    `CoachJobRunner = {runJob<T>(job): Promise<T>}`. The plan's `jsonSchema` is derived from `schema` (one source).
+  - `AgentSdkRuntime.runJob(job)`: prompt = `input`; options include `systemPrompt`, `tools: []`, `strictMcpConfig: true`,
+    `settingSources: []`, `allowedTools: []`, `permissionMode: 'dontAsk'`, `persistSession: false`, `model` = the job's,
+    the T7c `cwd`, the stripped `env`; no MCP server, no `resume` / `sessionId`; `outputFormat` = `{type: 'json_schema',
+    schema}` with the JSON schema of `job.schema` (strict object → `additionalProperties: false`). Returns
+    `structured_output` parsed by `job.schema`; a mismatch, an unknown key, a missing `structured_output`, an error
+    result (message has subtype and errors) or a stream without a result throws. Config `COACH_AGENT_JOB_MODEL`
+    (default `haiku`, empty rejected).
+  - `@infra/agent/audit-importer`: `importAgentCalls({runId, userId, agentSessionId, resume, systemPrompt, userMessage,
+    events})`: one `llm_calls` row per assistant event, `call_index` 1..n; `request = {agentSessionId, resume, input}`,
+    `input` = `[{type:'text', text: userMessage}]` for the first call, `[{type:'tool_result', toolUseId, toolName,
+    content, isError}]` (results since the previous call) for later ones; `response = {messageId, requestId, text,
+    toolUses, stopReason, usage}` (`usage` = `CoachUsage` with the 5 m / 1 h split); `input_tokens`, `output_tokens`,
+    `cache_read_tokens`, `cache_write_tokens` (= `cacheCreationInputTokens`), `reasoning_tokens` null; `latency_ms` =
+    `completedAt - startedAt`; `prompt_hashes` = [sha256 hex of the system prompt], `prompt_blobs` upserted (one row per
+    distinct prompt, a pruned null content restored); the prompt text is never in `request`. No events → no rows.
+  - `@infra/agent/jobs/episode-note.job`: `EpisodeNoteOutputSchema` (the five lists, strict),
+    `runEpisodeNoteJob(session, {jobs, sessions, model})`, prompt `EPISODE_NOTE_PROMPT` from
+    `@infra/ai/prompts/agent/episode-note` (ASCII). Input = the session's `human` / `ai` turns (runs linked by
+    `agent_session_id`) in order as `User: <text>` / `Coach: <text>`; tool rows, other sessions and other users excluded.
+    Stores the output with `setNote`; never writes `jobs_finished_at` / `jobs_error`. Empty-session decision: no user
+    text → no model call, note stays null (T12d still marks the jobs finished). A runner error rejects, nothing stored.
+  - `@infra/agent/jobs/facts.job`: `FactsJobOutputSchema = {operations: FactOperation[]}` with `evidence` required on
+    every op (confirm included, D13); `runFactsJob(session, {jobs, userFacts, model, now, logger: {warn}})`, prompt
+    `FACTS_EXTRACTION_PROMPT` (ASCII, says "verbatim"). Input lists the user's active facts with ids (not archived, not
+    another user's) and the session transcript. An op is kept only if `evidence` is a substring of one user message of
+    that session; a paraphrase, a coach quote, a quote stitched from two messages or one from another session is dropped
+    with one `warn` `{sessionId, op}` whose log record does not contain the quote, and writes nothing. Kept add / update
+    store `evidence` = quote and `source_turn_id` = the quoted user turn; confirm bumps `confirmations`, text unchanged;
+    update archives the old row `superseded` and links the new one (`supersedes_id`); retract archives with
+    `closed_by_user_at`; another user's fact id changes nothing; a permanent add without the user stating permanence is
+    stored `long_term`. Long-term `review_after` = `now + reviewInDays`. Empty session → no model call.
+  - `@infra/agent/jobs/session-close-jobs`: `new AgentSessionCloseJobs({jobs, sessions, userFacts, model, now, logger:
+    {warn, error}})` implements `SessionCloseJobs`. For gap / mode_change / workout_changed / compact / missing (coach and
+    workout sessions): both jobs, started in parallel (both asked before either answers), then `jobs_finished_at = now`,
+    `jobs_error` null. `cleared`: no job, nothing written. A failed job: `run` resolves, `jobs_error` names it (`note` /
+    `facts`) with its message, `jobs_finished_at` stays null, one `error` log with `{sessionId, userId}`, the other job's
+    result is kept; both failing → both named. Empty session → no model call, finished, note null.
+- Red (real, on the unchanged code): `TS2305: Module '"@domain/conversation/ports"' has no exported member 'CoachJob'`
+  (and `'CoachJobRunner'`); `TS2339: Property 'runJob' does not exist on type 'AgentSdkRuntime'`; `TS2551: Property
+  'COACH_AGENT_JOB_MODEL' does not exist` (this blocks the whole config suite, its 10 earlier cases included);
+  `TS2307: Cannot find module '@infra/agent/audit-importer'` / `'@infra/agent/jobs/episode-note.job'` /
+  `'@infra/agent/jobs/facts.job'` / `'@infra/agent/jobs/session-close-jobs'` / `'@infra/ai/prompts/agent/episode-note'`
+  / `'@infra/ai/prompts/agent/facts-extraction'`.
+- Other suites: `test:unit` 203 of 205 suites green (2090 tests), the failing two are the job and config suites;
+  `test:scenarios` 38 of 42 green (618 tests + 1 todo), the failing four are these files. Lint and prettier clean on the
+  new files.
+- Satisfiability not proven: a throwaway implementation under `src/` was refused by the permission classifier (scope =
+  test files only), so the suites were never run green.
+- Open for the orchestrator: `runJob` returns the output only, so the job model calls (note, facts) leave no `llm_calls`
+  row (FI-AUD-03 says every model call); recording them needs a run id the close jobs do not have.
+- D27 (orchestrator 2026-12-06): every model call is audited, background jobs included (FI-AUD-03). This replaces the
+  "Open for the orchestrator" item above. Tests amended (test agent 2026-12-06, not committed):
+  - `runJob` returns `CoachJobResult<T> = {output, events, totalUsage, costUsd, durationMs}` (`events` = the T7c
+    per-call events); its options gain `includePartialMessages: true`. The unit fake stream now plays one API call
+    (`message_start`, a `StructuredOutput` tool use, `message_delta`) before the result; asserted: event with request id,
+    model, usage and stop reason, `totalUsage`, `costUsd`, `durationMs`.
+  - New column `llm_calls.job` (text, null for a coach turn, `note` | `facts` for a job; migration needed).
+    `importAgentCalls` takes an optional `job`; turn rows assert `job: null`, a new case asserts `job: 'facts'` (7 cases).
+  - The note job and the facts job import their calls: one row per call with `job`, a fresh run id per job execution
+    (not a conversation run's id), `userId`, `request = {agentSessionId: <closed session>, resume: false, input:
+    [{type:'text', text: <job input>}]}`, `response.requestId`, usage tokens, the job prompt hash. Empty session and a
+    failed model call → no row. `session-close-jobs`: a successful close has one `note` and one `facts` row, two
+    distinct run ids. Helper `agent-job-world.ts`: the fake runner returns the D27 result shape (`req_job_<n>`,
+    `JOB_CALL_USAGE`); `jobCallRows(agentSessionId)` reads rows with `job` set.
+  - Counts now: job unit 10, audit-importer 7, episode-note-job 10, facts-job 18, session-close-jobs 12. Red: as above
+    plus `TS2305 ... 'CoachJobResult'` and `TS2339: Property 'job' does not exist` on `llmCalls`. Other agent scenario
+    suites: 9 of 9 green (114 tests). Lint and prettier clean.
+- Failed job calls are audited too (orchestrator 2026-12-06; the old recorder wrote error rows). Tests amended:
+  - Every `runJob` rejection carries `events` (the calls made before it, T7c): error result after a call, schema
+    mismatch after a call (1 event each), stream without a result (none); a rejected rate limit → `AgentLimitError`
+    (unit now 11).
+  - `importAgentCalls` takes optional `failure: {model, errorClass, errorMessage, latencyMs}`: after the call rows,
+    one row with `response` null, `error_class` / `error_message` set, input = the delta since the last call (the user
+    message when no call was made). audit-importer now 9.
+  - Note and facts jobs on failure: the calls the error carries, then the error row (same run id, `job` set), then
+    reject with the error. Fake runner: a thrown answer becomes `AgentUnavailableError('overloaded')` carrying the
+    call; a schema mismatch an error carrying it. Close jobs: the failed job's rows end with its error row, the other
+    job's rows are clean.
+
+### T12a–T12d — done (implementer 2026-12-06)
+
+- Green: job unit 11, config 13, audit-importer 9, episode-note-job 10, facts-job 18, session-close-jobs 12. Full gate:
+  `type-check`, `lint` (0 errors), `test:unit` 205 of 205 suites (2114 tests), `test:scenarios` 42 of 42 (667 tests + 1 todo).
+- `runJob` shares the stream reader with `run` (`consume`, `guarded`, `baseOptions`); every job failure is an
+  `AgentLimitError`, an `AgentUnavailableError` or an `AgentJobError`, each carrying `events`. The job init check accepts
+  no MCP server and no tool but `StructuredOutput`. `outputFormat.schema` = `z.toJSONSchema(job.schema)`.
+- One `prompt_blobs` upsert: `storePromptBlob` in `infra/db/prompt-blobs.ts`, used by `llm-call-recorder.ts` and
+  `agent/audit-importer.ts`. Migration `0027` adds `llm_calls.job`.
+- Facts prompt is new ASCII text built from the v7 data sources (`BREAK_REASONS`, `SCHEMES`, `FACT_LIFECYCLE_BOUNDS`);
+  v7's em-dash fact tail is dropped because `evidence` keeps the words (the parsers treat the tail as optional).
+  `knownFactLine` is exported from summarizer v7 and reused. Fact operations moved to
+  `domain/user/services/fact-operations.ts`; compact.node imports it (context strings now say "closed conversation").
+- Evidence time of a kept operation = `createdAt` of the quoted user turn (newest holder of the quote).

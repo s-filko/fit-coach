@@ -4,6 +4,8 @@
  * hands over is opaque (`TMcpServer`), typed by the infra adapter.
  */
 
+import type { z } from 'zod';
+
 export interface CoachTurn<TMcpServer = unknown> {
   /** Agent session id: the id to create (`resume: false`) or the one to continue (`resume: true`). */
   sessionId: string;
@@ -123,4 +125,47 @@ export class AgentUnavailableError extends Error {
     super(message);
     this.name = 'AgentUnavailableError';
   }
+}
+
+/**
+ * One structured background call (claude-runtime-r1 T12a, D24): no tools, no stored session. The runtime derives the
+ * JSON schema it asks the model for from `schema`, and parses the answer with it - one source for both.
+ */
+export interface CoachJob<T> {
+  systemPrompt: string;
+  /** The user message: everything the model gets to see. */
+  input: string;
+  schema: z.ZodType<T>;
+  model: string;
+}
+
+export interface CoachJobResult<T> {
+  /** The structured answer, already parsed by the job's schema. */
+  output: T;
+  /** One event per API call, for the audit (D27). */
+  events: CoachAssistantEvent[];
+  totalUsage: CoachUsage;
+  costUsd: number;
+  durationMs: number;
+}
+
+export interface CoachJobRunner {
+  runJob<T>(job: CoachJob<T>): Promise<CoachJobResult<T>>;
+}
+
+/** A job failed for a reason of its own (error result, bad answer); `events` is what happened before. */
+export class AgentJobError extends Error {
+  constructor(
+    message: string,
+    readonly events: CoachTurnEvent[],
+  ) {
+    super(message);
+    this.name = 'AgentJobError';
+  }
+}
+
+/** The model calls a failed runtime call made before it failed (empty when the error carries none). */
+export function callsOfFailure(err: unknown): CoachAssistantEvent[] {
+  const events = (err as { events?: unknown } | null)?.events;
+  return Array.isArray(events) ? (events as CoachTurnEvent[]).filter(e => e.kind === 'assistant') : [];
 }

@@ -302,6 +302,8 @@ export const llmCalls = pgTable(
     latencyMs: integer('latency_ms').notNull(),
     errorClass: text('error_class'),
     errorMessage: text('error_message'),
+    // claude-runtime-r1 D27: the background job a call belongs to ('note' | 'facts'); null for a coach turn.
+    job: text('job'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   table => {

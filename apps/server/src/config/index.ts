@@ -167,6 +167,8 @@ export const EnvSchema = z.object({
   COACH_AGENT_MODEL: z.string().min(1).default('sonnet'),
   COACH_AGENT_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('low'),
   COACH_AGENT_MAX_TURNS: z.coerce.number().int().positive().default(8),
+  // Background jobs (episode note, facts extraction) run on their own, cheaper model.
+  COACH_AGENT_JOB_MODEL: z.string().min(1).default('haiku'),
 });
 
 export type Env = z.infer<typeof EnvSchema> & {

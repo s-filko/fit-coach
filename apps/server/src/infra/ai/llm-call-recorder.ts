@@ -4,8 +4,6 @@
  * all the LangChain-shaped extraction; this module only knows the request/
  * response shape it is handed and how to persist it.
  */
-import { createHash } from 'node:crypto';
-
 import { textOnly } from '@infra/ai/message-text';
 import { priceOf } from '@infra/ai/model-prices';
 
@@ -204,10 +202,10 @@ function logCacheBreak(
 
 export const recordLlmCall: RecordLlmCall = async input => {
   const { db } = await import('@infra/db/drizzle');
-  const { llmCalls, promptBlobs } = await import('@infra/db/schema');
+  const { llmCalls } = await import('@infra/db/schema');
+  const { storePromptBlob } = await import('@infra/db/prompt-blobs');
   const { sql } = await import('drizzle-orm');
 
-  const promptHashes: string[] = [];
   const messages = await Promise.all(
     input.request.messages.map(async message => {
       // D1 (prompt-caching): with breakpoints on, the system message is a list of text parts — deduped by its text.
@@ -215,16 +213,12 @@ export const recordLlmCall: RecordLlmCall = async input => {
       if (systemText === null) {
         return message;
       }
-      const hash = createHash('sha256').update(systemText).digest('hex');
-      promptHashes.push(hash);
-      await db
-        .insert(promptBlobs)
-        .values({ hash, content: systemText })
-        .onConflictDoUpdate({ target: promptBlobs.hash, set: { content: systemText } });
       const { content: _content, ...rest } = message;
-      return { ...rest, contentHash: hash };
+      return { ...rest, contentHash: await storePromptBlob(systemText) };
     }),
   );
+  // Request order, whichever blob upsert finished first.
+  const promptHashes = messages.flatMap(m => ('contentHash' in m && m.contentHash ? [m.contentHash] : []));
 
   const usage = input.response?.usage ?? null;
 

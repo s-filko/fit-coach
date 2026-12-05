@@ -8,14 +8,20 @@ import type {
   query,
   SDKAssistantMessage,
   SDKPartialAssistantMessage,
+  SDKResultSuccess,
   SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
+import { z } from 'zod';
 
 import {
+  AgentJobError,
   AgentLimitError,
   AgentUnavailableError,
   type AgentUnavailableReason,
   type CoachAssistantEvent,
+  type CoachJob,
+  type CoachJobResult,
+  type CoachJobRunner,
   type CoachRateLimit,
   type CoachRuntime,
   type CoachToolCall,
@@ -53,6 +59,8 @@ export interface AgentSdkRuntimeDeps {
 export const AGENT_TURN_TIMEOUT_MS = 400_000;
 
 export const MCP_SERVER_NAME = 'coach';
+/** The tool the SDK adds to answer with the `outputFormat` schema. */
+const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 const STRIPPED_ENV = /^(CLAUDE_CODE_|ANTHROPIC_|CLAUDECODE$)/;
 
 /** Assistant `error` values that mean the agent or the API is unusable, by the reason they are reported under. */
@@ -148,7 +156,7 @@ function toolResultText(content: unknown): string {
  * per turn. Every unexpected state (MCP server down, tool list drift, error
  * result, missing init/result) throws — nothing is degraded silently.
  */
-export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInstance> {
+export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInstance>, CoachJobRunner {
   /**
    * Working directory of every agent process. Fixed under the config dir: the CLI keys its sessions by project
    * directory, so a directory that changes per process would lose every session on restart.
@@ -177,33 +185,53 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     return env;
   }
 
-  private buildOptions(turn: AgentTurn, abortController: AbortController): Options {
+  /** The lock-down every agent process runs under, turn or job: no built-in tools, no settings, no unlisted tool. */
+  private baseOptions(model: string, allowedTools: string[], abortController: AbortController): Options {
     return {
-      systemPrompt: turn.systemPrompt,
       tools: [],
-      mcpServers: { [MCP_SERVER_NAME]: turn.mcpServer },
       strictMcpConfig: true,
       settingSources: [],
-      allowedTools: turn.allowedTools,
+      allowedTools,
       permissionMode: 'dontAsk',
-      persistSession: true,
       includePartialMessages: true,
-      model: turn.model,
-      effort: turn.effort,
-      maxTurns: turn.maxTurns,
+      model,
       cwd: this.cwd,
       abortController,
       env: this.childEnv(),
+    };
+  }
+
+  private buildOptions(turn: AgentTurn, abortController: AbortController): Options {
+    return {
+      ...this.baseOptions(turn.model, turn.allowedTools, abortController),
+      systemPrompt: turn.systemPrompt,
+      mcpServers: { [MCP_SERVER_NAME]: turn.mcpServer },
+      persistSession: true,
+      effort: turn.effort,
+      maxTurns: turn.maxTurns,
       ...(turn.resume ? { resume: turn.sessionId } : { sessionId: turn.sessionId }),
     };
   }
 
-  private checkInit(msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }, turn: AgentTurn): void {
+  private buildJobOptions(job: CoachJob<unknown>, abortController: AbortController): Options {
+    return {
+      ...this.baseOptions(job.model, [], abortController),
+      systemPrompt: job.systemPrompt,
+      persistSession: false,
+      outputFormat: { type: 'json_schema', schema: z.toJSONSchema(job.schema) },
+    };
+  }
+
+  private checkMcpConnected(msg: { mcp_servers: { name: string; status: string }[] }): void {
     for (const s of msg.mcp_servers) {
       if (s.status !== 'connected') {
         throw new Error(`Agent runtime: MCP server "${s.name}" is not connected (status: ${s.status})`);
       }
     }
+  }
+
+  private checkInit(msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }, turn: AgentTurn): void {
+    this.checkMcpConnected(msg);
     const got = [...msg.tools].sort();
     const want = [...turn.allowedTools].sort();
     if (got.length !== want.length || got.some((t, i) => t !== want[i])) {
@@ -216,11 +244,82 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   }
 
   async run(turn: AgentTurn): Promise<CoachTurnResult> {
-    const abortController = new AbortController();
-    const timer = setTimeout(() => abortController.abort(), AGENT_TURN_TIMEOUT_MS);
+    return this.guarded(async (abortController, events) => {
+      const stream = this.deps.query({ prompt: turn.userMessage, options: this.buildOptions(turn, abortController) });
+      const { result, toolCalls, totalUsage, rateLimit } = await this.consume(
+        stream,
+        msg => this.checkInit(msg, turn),
+        events,
+      );
+      return {
+        sessionId: result.session_id,
+        replyText: result.result,
+        toolCalls,
+        events,
+        totalUsage,
+        costUsd: result.total_cost_usd,
+        durationMs: result.duration_ms,
+        durationApiMs: result.duration_api_ms,
+        numTurns: result.num_turns,
+        rateLimit,
+      };
+    });
+  }
+
+  /**
+   * One structured background call (claude-runtime-r1 T12a, D24, D27): no MCP server, no tools, no stored session.
+   * The answer is validated by the job's schema; every failure carries the calls made before it in `events`.
+   */
+  async runJob<T>(job: CoachJob<T>): Promise<CoachJobResult<T>> {
     const events: CoachTurnEvent[] = [];
     try {
-      return await this.consume(turn, abortController, events);
+      return await this.guarded(async abortController => {
+        const stream = this.deps.query({ prompt: job.input, options: this.buildJobOptions(job, abortController) });
+        const { result, totalUsage } = await this.consume(stream, msg => this.checkJobInit(msg), events);
+        if (result.structured_output === undefined) {
+          throw new Error('Agent runtime: job result carries no structured output');
+        }
+        const parsed = job.schema.safeParse(result.structured_output);
+        if (!parsed.success) {
+          throw new Error(`Agent runtime: job output does not match the schema: ${parsed.error.message}`);
+        }
+        return {
+          output: parsed.data,
+          events: events.filter((e): e is CoachAssistantEvent => e.kind === 'assistant'),
+          totalUsage,
+          costUsd: result.total_cost_usd,
+          durationMs: result.duration_ms,
+        };
+      }, events);
+    } catch (err) {
+      if (err instanceof AgentLimitError || err instanceof AgentUnavailableError) {
+        throw err;
+      }
+      throw new AgentJobError((err as Error).message, events);
+    }
+  }
+
+  private checkJobInit(msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }): void {
+    if (msg.mcp_servers.length > 0) {
+      throw new Error(
+        `Agent runtime: a job runs without MCP servers, init lists: ${msg.mcp_servers.map(s => s.name).join(', ')}`,
+      );
+    }
+    const foreign = msg.tools.filter(t => t !== STRUCTURED_OUTPUT_TOOL);
+    if (foreign.length > 0) {
+      throw new Error(`Agent runtime: a job runs without tools, init lists: [${foreign.join(', ')}]`);
+    }
+  }
+
+  /** Runs `body` under the turn time limit; an abort by the limit becomes `AgentUnavailableError('timeout')`. */
+  private async guarded<R>(
+    body: (abortController: AbortController, events: CoachTurnEvent[]) => Promise<R>,
+    events: CoachTurnEvent[] = [],
+  ): Promise<R> {
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), AGENT_TURN_TIMEOUT_MS);
+    try {
+      return await body(abortController, events);
     } catch (err) {
       if (abortController.signal.aborted) {
         throw new AgentUnavailableError(
@@ -236,12 +335,15 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   }
 
   private async consume(
-    turn: AgentTurn,
-    abortController: AbortController,
+    stream: ReturnType<AgentQueryFn>,
+    checkInit: (msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }) => void,
     events: CoachTurnEvent[],
-  ): Promise<CoachTurnResult> {
-    const stream = this.deps.query({ prompt: turn.userMessage, options: this.buildOptions(turn, abortController) });
-
+  ): Promise<{
+    result: SDKResultSuccess;
+    toolCalls: CoachToolCall[];
+    totalUsage: CoachUsage;
+    rateLimit: CoachRateLimit | null;
+  }> {
     let sawInit = false;
     const toolCalls: CoachToolCall[] = [];
     const trace: CallTrace = { calls: new Map(), current: null, unstartedIds: [] };
@@ -252,7 +354,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       switch (msg.type) {
         case 'system':
           if (msg.subtype === 'init') {
-            this.checkInit(msg, turn);
+            checkInit(msg);
             sawInit = true;
           }
           break;
@@ -287,18 +389,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           }
           const totalUsage = mapUsage(msg.usage, requireCacheCreation('result usage', msg.usage.cache_creation));
           this.checkCalls(trace, events, totalUsage);
-          return {
-            sessionId: msg.session_id,
-            replyText: msg.result,
-            toolCalls,
-            events,
-            totalUsage,
-            costUsd: msg.total_cost_usd,
-            durationMs: msg.duration_ms,
-            durationApiMs: msg.duration_api_ms,
-            numTurns: msg.num_turns,
-            rateLimit,
-          };
+          return { result: msg, toolCalls, totalUsage, rateLimit };
         }
         default:
           break;
