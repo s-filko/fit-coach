@@ -4,6 +4,10 @@
  * guard, with a 15 MiB route-level body limit. A stub port and no network —
  * INV-LLM-006 applies: the error body carries only `code`, never a provider
  * message.
+ *
+ * claude-runtime-r1 T8b (D10): the body names the sender by `telegramId`; the route resolves the user through
+ * `userService.findByProvider('telegram', String(telegramId))`. An unknown Telegram id → 404 `USER_NOT_FOUND`
+ * without a transcription; a body still carrying `userId` → 400.
  */
 import Fastify, { type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
@@ -19,12 +23,21 @@ import { loadConfig } from '@config/index';
 const transcribe = jest.fn();
 const isEnabled = jest.fn(() => true);
 
+const USERS_BY_TELEGRAM_ID: Record<string, { id: string }> = { '4242': { id: 'internal-user-1' } };
+const lookups: [string, string][] = [];
+const userService = {
+  findByProvider: async (provider: string, providerUserId: string) => {
+    lookups.push([provider, providerUserId]);
+    return provider === 'telegram' ? (USERS_BY_TELEGRAM_ID[providerUserId] ?? null) : null;
+  },
+};
+
 async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false }).withTypeProvider<ZodTypeProvider>();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandler(app);
-  app.decorate('services', { speechTranscriber: { isEnabled, transcribe } } as never);
+  app.decorate('services', { speechTranscriber: { isEnabled, transcribe }, userService } as never);
   await app.register(
     async instance => {
       await instance.register(botSecurityPlugin);
@@ -36,7 +49,7 @@ async function buildApp(): Promise<FastifyInstance> {
   return app;
 }
 
-const VALID_BODY = { userId: 'u1', audioBase64: 'AQID', mimeType: 'audio/ogg' };
+const VALID_BODY = { telegramId: 4242, audioBase64: 'AQID', mimeType: 'audio/ogg' };
 
 describe('POST /api/bot/voice/transcribe (AC-VT-3; AC-1417, AC-1419, AC-1421)', () => {
   let app: FastifyInstance;
@@ -51,19 +64,31 @@ describe('POST /api/bot/voice/transcribe (AC-VT-3; AC-1417, AC-1419, AC-1421)', 
   beforeEach(() => {
     transcribe.mockReset();
     isEnabled.mockReturnValue(true);
+    lookups.length = 0;
   });
 
   const call = (payload: unknown, h: Record<string, string> = headers()) =>
     app.inject({ method: 'POST', url: '/api/bot/voice/transcribe', headers: h, payload: payload as never });
 
   it('returns 200 {data:{text}} and passes the audio to the port', async () => {
-    transcribe.mockResolvedValue({ text: 'привет, сделай 5 подходов' });
+    transcribe.mockResolvedValue({ text: 'hi, log five sets' });
 
     const res = await call(VALID_BODY);
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ data: { text: 'привет, сделай 5 подходов' } });
+    expect(res.json()).toEqual({ data: { text: 'hi, log five sets' } });
     expect(transcribe).toHaveBeenCalledWith({ audioBase64: 'AQID', mimeType: 'audio/ogg' });
+    expect(lookups).toEqual([['telegram', '4242']]);
+  });
+
+  it('T8b: an unknown Telegram id → 404 USER_NOT_FOUND, nothing is transcribed', async () => {
+    transcribe.mockResolvedValue({ text: 'not expected' });
+
+    const res = await call({ ...VALID_BODY, telegramId: 999001 });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: { code: 'USER_NOT_FOUND' } });
+    expect(transcribe).not.toHaveBeenCalled();
   });
 
   it('answers 503 STT_UNAVAILABLE without calling the port when STT is disabled', async () => {
@@ -105,9 +130,11 @@ describe('POST /api/bot/voice/transcribe (AC-VT-3; AC-1417, AC-1419, AC-1421)', 
   });
 
   it.each([
-    ['empty userId', { ...VALID_BODY, userId: '' }],
-    ['missing audioBase64', { userId: 'u1', mimeType: 'audio/ogg' }],
-    ['missing mimeType', { userId: 'u1', audioBase64: 'AQID' }],
+    ['a body still carrying userId (T8b)', { userId: 'internal-user-1', audioBase64: 'AQID', mimeType: 'audio/ogg' }],
+    ['userId next to telegramId (T8b)', { ...VALID_BODY, userId: 'internal-user-1' }],
+    ['a non-numeric telegramId (T8b)', { ...VALID_BODY, telegramId: 'abc' }],
+    ['missing audioBase64', { telegramId: 4242, mimeType: 'audio/ogg' }],
+    ['missing mimeType', { telegramId: 4242, audioBase64: 'AQID' }],
   ])('rejects an invalid body (%s) with 400', async (_name, payload) => {
     expect((await call(payload)).statusCode).toBe(400);
     expect(transcribe).not.toHaveBeenCalled();

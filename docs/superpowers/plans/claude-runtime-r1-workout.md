@@ -1147,3 +1147,121 @@ current code; no production bug was exposed.
   parameter would be optional, a default value standing in for a missing one.
 - Green (no test edited): the three D30 cases; gate `type-check`, `lint` 0 errors, `format:check`, `test:unit` 206/206
   suites (2119 tests), `test:scenarios` 57/57 suites (771 tests + 1 todo).
+
+### T8b–T8c (red)
+
+- Test agent 2026-12-06, not committed. Tests (implementers run, never edit):
+  - T8b server: `src/app/routes/__tests__/chat-compact.route.unit.test.ts`, `voice.route.unit.test.ts`;
+    `tests/integration/api/{chat.routes,user.routes,chat-concurrency,chat-error-mapping,server}.integration.test.ts`,
+    `tests/integration/middleware/{auth,validation}.integration.test.ts` (payloads only),
+    `tests/integration/review-user-recovery.integration.test.ts` (rewritten on the agent wiring).
+  - T8b bot: `apps/bot/__tests__/{review-handlers,handlers.compact,handlers.voice,error-text}.unit.test.ts`.
+  - T8c: `tests/integration/scenarios/agent/composition-root.integration.test.ts`,
+    `src/main/__tests__/composition-imports.unit.test.ts` (the plan's grep as a test).
+  - Helpers: `tests/helpers/scripted-sdk-module.ts` (the whole SDK module mapped to one scripted query, for tests that
+    build the real composition root), `query` / `getSessionInfo` added to `tests/helpers/claude-agent-sdk.stub.ts`
+    (throw when called), `generateTelegramId()` in `tests/shared/test-factories.ts`.
+- Contract the tests fix:
+  - `/api/bot/chat` `{telegramId, message}`, `/chat/clear-context` and `/chat/compact` `{telegramId}`,
+    `/voice/transcribe` `{telegramId, audioBase64, mimeType}`; `telegramId` is a positive integer (Telegram
+    `from.id`); unknown keys are rejected (a body with `userId`, alone or next to `telegramId` → 400).
+  - The route resolves the user with `app.services.userService.findByProvider('telegram', String(telegramId))`
+    (new on `IUserService`); none → 404 `{error: {code: 'USER_NOT_FOUND'}}` on all four routes, before the run port or
+    the transcriber is called; a user of another provider with the same id is not found. The run port gets the
+    internal id (`run({userId, text})`, `clearContext(userId)`, `compact(userId)`). X-Api-Key checks unchanged; the
+    key hook is a `preHandler`, so a body must be valid for the 401/403 to show.
+  - `POST /api/bot/user` → exactly `{data: {languageCode}}` (`null` when unset; the stored profile language, not the
+    one sent on a later upsert). `GET /api/bot/user/:id` stays until T13d.
+  - `LIMIT_REACHED` → 429 `{error: {code}}` on `/chat` and `/chat/compact`.
+  - Bot: every call sends `telegramId: msg.from.id`, never an internal id; `/api/bot/user` is called once per sender
+    per process and its `{languageCode}` is all the cache holds (no `data.id` needed); the profile language decides
+    error and reply texts. A 404 (chat, `/compact`, transcribe) clears the cache and sends the `USER_NOT_FOUND` text;
+    the failed message is not retried and the next message re-registers (AC-RRP-5, D31). `errorTextFor('LIMIT_REACHED', ru|en)`: own texts, different from each other,
+    from the generic fallback, `CORE_ERROR` and `LLM_UNAVAILABLE`.
+  - T8c: after `registerInfraServices(container)`: `process.env.CLAUDE_CONFIG_DIR === COACH_AGENT_CONFIG_DIR`; the
+    modules `infra/ai/graph/conversation.graph`, `infra/ai/graph/conversation-run.adapter`,
+    `@langchain/langgraph-checkpoint-postgres` and `infra/ai/llm.gateway` are never loaded (jest sentinel factories);
+    a turn through `CONVERSATION_RUN_PORT_TOKEN` reaches the SDK `query` with `COACH_AGENT_MODEL` / `_EFFORT` /
+    `_MAX_TURNS`, `cwd = <configDir>/workdir`, the configured token in `env`, and stores a `coach` run row linked to
+    the open agent session; a second call for the same user while a turn runs → `THREAD_BUSY` after
+    `LLM_RUN_MUTEX_WAIT_MS`, no second query, one run row; another user is not blocked. No line of `src/main` or
+    `src/app` names `infra/ai/graph` or `@langchain`. The SDK is imported by the composition root as
+    `@anthropic-ai/claude-agent-sdk` (`query`, `getSessionInfo`).
+- Red (real, unchanged code): unit 23 failed in 3 suites — e.g. compact `Expected: 200 / Received: 400`
+  (`body/userId … expected string`), voice `Expected: 404 / Received: 400`; composition-imports
+  `+ "main/register-infra-services.ts:75: … import('@langchain/langgraph-checkpoint-postgres')"` (+ lines 98, 99).
+  Integration 32 failed in 8 suites — api suites `Expected: 404 / Received: 400`, user route `+ "id": "…"`, OpenAPI
+  props `["message","userId"]`; composition-root `CLAUDE_CONFIG_DIR` `Received: undefined`, loaded modules
+  `["infra/ai/llm.gateway", "@langchain/langgraph-checkpoint-postgres", "infra/ai/graph/conversation.graph",
+  "infra/ai/graph/conversation-run.adapter"]`, the turn `CoreError: Internal error` (the graph called the model),
+  the mutex cases `condition not reached in time` (no SDK query). Bot 30 failed in 4 suites (`Invalid response from
+  server: missing data.id`, `userId` bodies, `LIMIT_REACHED` = the fallback text).
+- Other suites: `type-check` clean; `lint` 0 errors; prettier clean on touched files; `test:unit` 204 of 207 suites
+  green; `test:integration` (incl. scenarios, after the D32 deletion) 63 of 71 suites green (589 of 621 tests); bot
+  4 of 8 suites green — the failing ones are exactly the files above.
+- Satisfiability: against a throwaway implementation in the scratchpad (routes + `findByProvider` + the agent wiring
+  + bot handlers / error text), every new and adapted case is green: server `test:unit` 207/207 suites (2129 tests),
+  `test:integration` 71/71 suites (621 tests), `test:scenarios` 37/37 (330), bot 75/75; `type-check` clean.
+- D31 (orchestrator 2026-12-06): no retry on a chat 404. The brief's "retries once as today" was wrong (the bot
+  never retried); AC-RRP-5 stands: the cache is cleared, the `USER_NOT_FOUND` text is sent, the next message
+  re-registers. `review-handlers.unit.test.ts` pins exactly that with `telegramId` bodies.
+- D32 (orchestrator 2026-12-06): the graph scenario suites that fail once the agent is wired (`Service not found:
+  Symbol(ConversationGraph)` — `evals/lib/run-scenario.ts` takes the graph from `registerInfraServices`) are deleted
+  at T8c; no temporary graph wiring. Deleted (21), each with where its behaviour lives now:
+  - Ported in T8a to `agent/journeys/` (same DB end states): b-full-workout, bug-042-skipped-plan-items,
+    c-catch-up-logging, failed-run-transcript, isometric-hold, planning-set-logging, retro-timestamps, run-error-cause,
+    set-kind, stale-session-autoclose, t1-weight-logging-journeys (→ `t1-weight-logging`); their phase / transition /
+    next-prompt assertions were dropped by the T8a decisions recorded under "T8a (red)".
+  - chat-to-planning-handoff, handoff-failure: transitions and hand-offs only — no phases in the agent runtime (D10,
+    D12; T8a "Not ported, by decision").
+  - harness: smoke of the graph scenario harness — its agent equivalent is the scripted-query self-check
+    (`agent/scripted-query`) and `agent/coach-turn`.
+  - a-greeting-after-pause (BUG-018): gap note and NOW line in the context of a greeting after a pause →
+    `agent/coach-turn` ("a coach turn after more than 3 h … opens a new one with the note and the gap", "opening: the
+    full context … still NOW"); its `request_transition` part dropped (D10, D12).
+  - greeting-and-edit: g (an open workout closes at the greeting, completed at its last activity) →
+    `agent/coach-turn` ("a workout idle past 2 h is completed at its last activity") and
+    `agent/journeys/stale-session-autoclose`; h (sets added to a closed workout, retro-dated, it stays completed) →
+    `agent/past-workout-edit` ("log_sets appends a retro-dated set; the workout stays completed"), isometric logging
+    in `workout-tools` ("logs mixed kinds …").
+  - exercise-history-lookup-scripted (dated history of an exercise outside the context reaches the model) →
+    `workout-tools` ("get_history returns completed performances …") and `agent/past-workout-edit` ("get_history in
+    coach mode …"); a tool result reaching the model in the same turn is the SDK stream itself
+    (`agent/scripted-query`).
+  - n-load-weight-recommendation: the dated `# History` rows with loads → `agent/context` ("workout: today, history of
+    the plan exercises …"); a set stored at the given weight → `workout-tools`; the weight oracle stays covered by
+    `evals/lib/__tests__/weight-oracle.unit.test.ts`; whether a model proposes the oracle load is T10b (live).
+  - fact-lifecycle: (a) review date arrives and (c) forget expires silently / ask_once asked once →
+    `agent/due-for-review` and `agent/coach-turn` ("facts due for review … marked asked after a successful turn
+    only"); the course-check calls, directive and one-shot question dropped with the course check (D9, D14); (b) a
+    closed fact is never re-created from older evidence → `database/user-facts.repository` (AC-FL-3 cases) and the new
+    agent case below; (d) was an `it.todo` (not implemented, owner ruling 2026-09-21).
+  - review-memory-delete (AC-RRP-6): a deleted fact invisible in prompt, hard guard and listing (both modes) →
+    `database/user-facts.repository` ("a forgotten fact is invisible EVERYWHERE …", "retract vs forget in the archived
+    listing …"); the facts job input excludes archived facts → `agent/facts-job`; old evidence cannot bring it back →
+    repository ("… older evidence is refused") and the new agent case below; "the row remains" → repository ("forget
+    ARCHIVES as user_deleted … never removed"). Compaction and summaries are gone (D9, D13).
+  - set-error-recovery (BUG-034): the per-run tool-error budget of the graph tool policy — budgets are deleted with
+    the graph (plan scope); a failing item and the clean write that follows → `workout-tools` ("a failing item
+    reports …", "the stored state is not shifted by a failed item …").
+  - Gap found and covered: no agent-level test proved that the facts job (D13) cannot restore a deleted or closed fact
+    from a quote older than the closure. New case in `agent/facts-job.integration.test.ts`: "a deleted or closed fact
+    is not restored from a quote older than its closure; a newer statement is applied" (green on the current code:
+    the repository guard already holds).
+  - Also deleted, unused after the above: `tests/integration/scenarios/{scripted-model,personas,fact-placeholders}.ts`.
+    `evals/lib/run-scenario.ts` is left untouched (no remaining test needs it); after T8c it cannot run (no graph in
+    the composition root), so `npm run evals` / `smoke` are broken until T10a — it belongs on T13a's deletion list.
+- Moved, not lost: the DI case of `chat.routes` ("run port wired with a checkpointer") is in composition-root.
+
+### T8b — done (implementer 2026-12-06)
+
+- Green (no test edited): route units `chat-compact`, `voice` and the api / middleware / user-route integration suites;
+  bot `npx jest` 8/8 suites (75 tests).
+- `IUserService.findByProvider` (delegates to the repository). `app/routes/telegram-user.ts`: `telegramIdField`
+  (positive integer) and `resolveTelegramUser(app, telegramId)` → internal id or `UserNotFoundError`; the one lookup
+  of `/chat`, `/chat/clear-context`, `/chat/compact` and `/voice/transcribe`. Bodies are strict objects (`userId`
+  → 400). `/chat/clear-context` maps errors like `/chat` and `/chat/compact` (code-only body, 404 included); the voice
+  status map gains `USER_NOT_FOUND`. `POST /api/bot/user` → `{data: {languageCode}}` (`null` when unset).
+- Bot: `registerSender(msg)` upserts once per sender and caches only the profile language (a response without a
+  string-or-null `languageCode` throws); every call sends `telegramId`; a 404 clears the cache, sends the
+  `USER_NOT_FOUND` text and does not retry (D31). `errorTextFor('LIMIT_REACHED')` has its own ru / en text.

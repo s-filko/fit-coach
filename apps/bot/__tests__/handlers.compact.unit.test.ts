@@ -33,7 +33,7 @@ describe('bot /compact handler (unit)', () => {
 
     it('compacts successfully and replies in Russian when languageCode is ru', async () => {
         // First call: registerOrGetUser -> POST /api/bot/user
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u1' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         // Second call: POST /api/bot/chat/compact
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'compacted' } } });
 
@@ -50,12 +50,12 @@ describe('bot /compact handler (unit)', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
 
         expect(mockPost).toHaveBeenCalledWith('/api/bot/user', expect.any(Object));
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat/compact', { userId: 'u1' });
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat/compact', { telegramId: 100 });
         expect(bot.sendMessage).toHaveBeenCalledWith(100, 'Разговор сохранён в память.');
     });
 
     it('compacts successfully and replies in English when languageCode is en', async () => {
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u2' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'compacted' } } });
 
         const msg: TelegramBot.Message = {
@@ -69,12 +69,12 @@ describe('bot /compact handler (unit)', () => {
         bot.emit('message', msg);
         await new Promise((resolve) => setTimeout(resolve, 50));
 
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat/compact', { userId: 'u2' });
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat/compact', { telegramId: 200 });
         expect(bot.sendMessage).toHaveBeenCalledWith(200, 'The conversation so far has been folded into memory.');
     });
 
     it('replies honestly when nothing to compact (ru and en)', async () => {
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u3' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'nothing_to_compact' } } });
 
         const msgRu: TelegramBot.Message = {
@@ -90,7 +90,7 @@ describe('bot /compact handler (unit)', () => {
 
         expect(bot.sendMessage).toHaveBeenCalledWith(300, 'Пока нечего сохранять в память.');
 
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u4' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'nothing_to_compact' } } });
 
         const msgEn: TelegramBot.Message = {
@@ -108,7 +108,7 @@ describe('bot /compact handler (unit)', () => {
     });
 
     it('handles typed error responses with errorTextFor', async () => {
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u5' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         const axiosError = new axios.AxiosError('Busy', '409', undefined, undefined, {
             status: 409,
             data: { error: { code: 'THREAD_BUSY' } },
@@ -136,7 +136,7 @@ describe('bot /compact handler (unit)', () => {
         // /api/bot/user now additively returns the profile language (ru) even
         // though this message's own Telegram language_code is 'en' — the
         // owner's case exactly (a profile switched away from what Telegram says).
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u7', languageCode: 'ru' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: 'ru' } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'compacted' } } });
 
         const msg: TelegramBot.Message = {
@@ -171,9 +171,9 @@ describe('bot /compact handler (unit)', () => {
         );
     });
 
-    it('clears cached userId on 404', async () => {
-        // First /compact call caches userId
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u6' } } });
+    it('clears the cached sender on 404; the next command re-registers (T8b)', async () => {
+        // First /compact call caches the sender's language
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'compacted' } } });
 
         const msg: TelegramBot.Message = {
@@ -199,13 +199,20 @@ describe('bot /compact handler (unit)', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
 
         // Third call should re-register user because 404 cleared the cache
-        mockPost.mockResolvedValueOnce({ data: { data: { id: 'u6-new' } } });
+        mockPost.mockResolvedValueOnce({ data: { data: { languageCode: null } } });
         mockPost.mockResolvedValueOnce({ data: { data: { outcome: 'compacted' } } });
 
         bot.emit('message', msg);
         await new Promise((resolve) => setTimeout(resolve, 50));
 
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/user', expect.any(Object));
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat/compact', { userId: 'u6-new' });
+        const urls = mockPost.mock.calls.map(c => c[0]);
+        expect(urls).toEqual([
+            '/api/bot/user',
+            '/api/bot/chat/compact',
+            '/api/bot/chat/compact',
+            '/api/bot/user',
+            '/api/bot/chat/compact',
+        ]);
+        expect(mockPost).toHaveBeenLastCalledWith('/api/bot/chat/compact', { telegramId: 600 });
     });
 });

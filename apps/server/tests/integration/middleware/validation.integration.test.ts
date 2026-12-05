@@ -222,7 +222,7 @@ describe('Input Validation Middleware – integration', () => {
   });
 
   describe('Chat endpoint validation', () => {
-    it('should handle missing userId in chat request', async () => {
+    it('should handle missing telegramId in chat request', async () => {
       const res = await app.inject({
         method: 'POST',
         url: '/api/bot/chat',
@@ -231,7 +231,7 @@ describe('Input Validation Middleware – integration', () => {
         },
         payload: {
           message: 'Hello!',
-          // Missing userId
+          // Missing telegramId (claude-runtime-r1 T8b)
         },
       });
 
@@ -248,7 +248,7 @@ describe('Input Validation Middleware – integration', () => {
           'x-api-key': validApiKey,
         },
         payload: {
-          userId: 'test-user',
+          telegramId: 4242,
           // Missing message
         },
       });
@@ -266,7 +266,7 @@ describe('Input Validation Middleware – integration', () => {
           'x-api-key': validApiKey,
         },
         payload: {
-          userId: 'test-user',
+          telegramId: 4242,
           message: '',
         },
       });

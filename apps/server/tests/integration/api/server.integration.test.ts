@@ -155,8 +155,9 @@ describe('Server Basic Functionality – integration', () => {
       const { schema } = chatPost.requestBody.content['application/json'];
       expect(schema).toHaveProperty('properties');
 
+      // claude-runtime-r1 T8b (D10): the sender is named by telegramId; userId is gone from the body.
       const props = Object.keys(schema.properties);
-      expect(props).toEqual(expect.arrayContaining(['userId', 'message']));
+      expect(props.sort()).toEqual(['message', 'telegramId']);
     });
   });
 

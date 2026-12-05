@@ -1,11 +1,10 @@
 import { buildServer } from '../../../src/app/server';
-import { db } from '../../../src/infra/db/drizzle';
+import { DrizzleUserRepository } from '../../../src/infra/db/repositories/user.repository';
 import { getGlobalContainer, registerInfraServices } from '../../../src/main/register-infra-services';
 import { createTestApiKey, createTestUserData } from '../../shared/test-factories';
 
 describe('POST /api/bot/user – integration', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
-  let tx: any; // Transaction context
 
   beforeAll(async () => {
     const container = getGlobalContainer();
@@ -34,93 +33,106 @@ describe('POST /api/bot/user – integration', () => {
   // Note: For API integration tests, we don't use transactions as they test the full stack
   // Data cleanup is handled by the test data factories with unique IDs
 
+  /** The internal id stored for a provider account (the route no longer returns it, T8b). */
+  async function storedUserId(provider: string, providerUserId: string): Promise<string> {
+    const user = await new DrizzleUserRepository().findByProvider(provider, providerUserId);
+    if (!user) {
+      throw new Error(`no user stored for ${provider}:${providerUserId}`);
+    }
+    return user.id;
+  }
+
   describe('successful user creation', () => {
-    it('should create new user and return user id', async () => {
-      const payload = createTestUserData();
-      const validKey = createTestApiKey();
+    // claude-runtime-r1 T8b (D10, FI-API-01): the bot names users by Telegram id, so the response carries the
+    // profile language only — no internal id.
+    it('T8b: creates the user and answers { data: { languageCode } } only', async () => {
+      const payload = createTestUserData({ languageCode: 'en' });
 
       const res = await app.inject({
         method: 'POST',
         url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
+        headers: { 'x-api-key': createTestApiKey() },
         payload,
       });
 
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toContain('application/json');
-
-      const json = res.json();
-      expect(json).toHaveProperty('data.id');
-      expect(typeof json.data.id).toBe('string');
-      expect(json.data.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+      expect(res.json()).toEqual({ data: { languageCode: 'en' } });
+      // The user row exists under the provider account.
+      expect(await storedUserId(payload.provider, payload.providerUserId)).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
     });
 
-    // BUG-036 + owner language rule (R3): languageCode is additive on this
-    // response — the bot reads the profile language from here, not from
+    // BUG-036 + owner language rule (R3): the bot reads the profile language from here, not from
     // msg.from.language_code.
-    it('should return the seeded languageCode in the response (BUG-036, R3)', async () => {
+    it('returns the stored profile language (BUG-036, R3), not the one sent on a later upsert', async () => {
       const payload = createTestUserData({ languageCode: 'ru' });
-      const validKey = createTestApiKey();
+      const post = (body: unknown) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/bot/user',
+          headers: { 'x-api-key': createTestApiKey() },
+          payload: body as never,
+        });
+
+      const first = await post(payload);
+      expect(first.statusCode).toBe(200);
+      expect(first.json()).toEqual({ data: { languageCode: 'ru' } });
+
+      // The same account comes back with another Telegram language: the stored profile language answers.
+      const second = await post({ ...payload, languageCode: 'en' });
+      expect(second.statusCode).toBe(200);
+      expect(second.json()).toEqual({ data: { languageCode: 'ru' } });
+    });
+
+    it('T8b: a user without a language answers languageCode null', async () => {
+      const { languageCode: _omitted, ...payload } = createTestUserData();
 
       const res = await app.inject({
         method: 'POST',
         url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
+        headers: { 'x-api-key': createTestApiKey() },
         payload,
       });
 
       expect(res.statusCode).toBe(200);
-      expect(res.json().data.languageCode).toBe('ru');
+      expect(res.json()).toEqual({ data: { languageCode: null } });
     });
 
-    it('should return same user id for same provider account (upsert behavior)', async () => {
+    it('upsert: the same provider account maps to one stored user', async () => {
       const payload = createTestUserData();
-      const validKey = createTestApiKey();
+      const post = () =>
+        app.inject({
+          method: 'POST',
+          url: '/api/bot/user',
+          headers: { 'x-api-key': createTestApiKey() },
+          payload,
+        });
 
-      // First request
-      const res1 = await app.inject({
-        method: 'POST',
-        url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
-        payload,
-      });
-      expect(res1.statusCode).toBe(200);
-      const id1 = res1.json().data.id;
-
-      // Second request with same data
-      const res2 = await app.inject({
-        method: 'POST',
-        url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
-        payload,
-      });
-      expect(res2.statusCode).toBe(200);
-      const id2 = res2.json().data.id;
+      expect((await post()).statusCode).toBe(200);
+      const id1 = await storedUserId(payload.provider, payload.providerUserId);
+      expect((await post()).statusCode).toBe(200);
+      const id2 = await storedUserId(payload.provider, payload.providerUserId);
 
       expect(id2).toBe(id1);
     });
 
-    it('should create user with different providers independently', async () => {
-      const payload1 = createTestUserData({ provider: 'telegram' });
-      const payload2 = createTestUserData({ provider: 'discord' });
-      const validKey = createTestApiKey();
+    it('creates users of different providers independently', async () => {
+      const providerUserId = `shared_${Date.now()}`;
+      const payload1 = createTestUserData({ provider: 'telegram', providerUserId });
+      const payload2 = createTestUserData({ provider: 'discord', providerUserId });
+      const post = (payload: unknown) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/bot/user',
+          headers: { 'x-api-key': createTestApiKey() },
+          payload: payload as never,
+        });
 
-      const res1 = await app.inject({
-        method: 'POST',
-        url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
-        payload: payload1,
-      });
-      const res2 = await app.inject({
-        method: 'POST',
-        url: '/api/bot/user',
-        headers: { 'x-api-key': validKey },
-        payload: payload2,
-      });
-
-      expect(res1.statusCode).toBe(200);
-      expect(res2.statusCode).toBe(200);
-      expect(res1.json().data.id).not.toBe(res2.json().data.id);
+      expect((await post(payload1)).statusCode).toBe(200);
+      expect((await post(payload2)).statusCode).toBe(200);
+      expect(await storedUserId('telegram', providerUserId)).not.toBe(await storedUserId('discord', providerUserId));
     });
   });
 
@@ -151,7 +163,6 @@ describe('POST /api/bot/user – integration', () => {
 
 describe('GET /api/bot/user/{id} – integration', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
-  let tx: any;
 
   beforeAll(async () => {
     const container = getGlobalContainer();
@@ -192,7 +203,11 @@ describe('GET /api/bot/user/{id} – integration', () => {
       payload: createPayload,
     });
     expect(createRes.statusCode).toBe(200);
-    const userId = createRes.json().data.id;
+    const stored = await new DrizzleUserRepository().findByProvider(
+      createPayload.provider,
+      createPayload.providerUserId,
+    );
+    const userId = stored!.id;
 
     // Then get the user
     const getRes = await app.inject({

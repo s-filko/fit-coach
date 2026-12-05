@@ -203,15 +203,14 @@ describe('API Key Authentication Middleware – integration', () => {
         const res = await app.inject({
           method,
           url,
+          // A body valid for the endpoint, so the key check (a preHandler, after validation) is what answers.
+          // claude-runtime-r1 T8b: /chat names the sender by telegramId.
           payload:
-            method === 'POST'
-              ? {
-                  provider: 'telegram',
-                  providerUserId: `test_${Date.now()}_${Math.random()}`,
-                  userId: '550e8400-e29b-41d4-a716-446655440000',
-                  message: 'test message',
-                }
-              : undefined,
+            method !== 'POST'
+              ? undefined
+              : url === '/api/bot/chat'
+                ? { telegramId: 4242, message: 'test message' }
+                : { provider: 'telegram', providerUserId: `test_${Date.now()}_${Math.random()}` },
         });
 
         // Should require authentication

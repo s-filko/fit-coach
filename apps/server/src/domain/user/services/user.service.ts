@@ -43,6 +43,10 @@ export class UserService implements IUserService {
     return this.repo.getById(userId);
   }
 
+  async findByProvider(provider: string, providerUserId: string): Promise<User | null> {
+    return this.repo.findByProvider(provider, providerUserId);
+  }
+
   async updateProfileData(userId: string, data: Partial<User>): Promise<User | null> {
     return this.repo.updateProfileData(userId, data);
   }

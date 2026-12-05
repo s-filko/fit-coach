@@ -9,8 +9,13 @@
  * AC-RRP-4: the bot serves PRIVATE chats only (owner decision 2026-09-21). In any other chat it
  * makes no API call at all and answers once per chat, so one sender's words can never be sent
  * under another sender's internal userId. The identity cache is keyed by the sender, not the chat.
- * Controls: private chats stay valid, and a real-shaped 404 clears the cache so the next message
- * re-upserts (no auto-retry of the failed message).
+ * Controls: private chats stay valid.
+ *
+ * claude-runtime-r1 T8b (D10, FI-BOT-03): the server resolves the user from the Telegram id, so every
+ * server call carries `telegramId` (the sender's `from.id`) and never an internal id; `/api/bot/user`
+ * answers `{ languageCode }` only and the sender cache holds that language. A chat 404 (no user for this
+ * Telegram id) keeps AC-RRP-5 exactly (D31): the cache is cleared, the user gets the USER_NOT_FOUND text,
+ * the failed message is not retried, and the next message re-registers.
  */
 import { EventEmitter } from 'events';
 
@@ -36,8 +41,7 @@ jest.mock('../logger', () => ({
 }));
 
 interface ChatCall {
-    userId: string;
-    message: string;
+    body: Record<string, unknown>;
 }
 
 interface Harness {
@@ -45,27 +49,29 @@ interface Harness {
     deliver(msg: TelegramBot.Message): Promise<void>;
     userUpserts: string[];
     chatCalls: ChatCall[];
+    otherCalls: { url: string; body: Record<string, unknown> }[];
 }
 
-let userSeq = 0;
-
-/** Fresh module state per test: handlers.ts keeps its userId cache at module level. */
-function setup(overrides: { chat?: (body: ChatCall) => unknown } = {}): Harness {
+/** Fresh module state per test: handlers.ts keeps its sender cache at module level. */
+function setup(overrides: { chat?: (call: ChatCall) => unknown; languageCode?: string } = {}): Harness {
     mockPost.mockReset();
-    userSeq = 0;
     const userUpserts: string[] = [];
     const chatCalls: ChatCall[] = [];
+    const otherCalls: { url: string; body: Record<string, unknown> }[] = [];
 
-    mockPost.mockImplementation(async (url: string, body: Record<string, string>) => {
+    mockPost.mockImplementation(async (url: string, body: Record<string, unknown>) => {
         if (url === '/api/bot/user') {
-            userUpserts.push(body.providerUserId);
-            // Deterministic internal id per (provider user, upsert count) — distinguishable in assertions.
-            userSeq += 1;
-            return { data: { data: { id: `internal-${body.providerUserId}-${userSeq}` } } };
+            userUpserts.push(String(body.providerUserId));
+            // T8b: the server answers with the profile language only — no internal id.
+            return { data: { data: { languageCode: overrides.languageCode ?? null } } };
         }
         if (url === '/api/bot/chat') {
-            chatCalls.push({ userId: body.userId, message: body.message });
-            return overrides.chat?.({ userId: body.userId, message: body.message }) ?? { data: { data: { content: 'ok' } } };
+            chatCalls.push({ body });
+            return overrides.chat?.({ body }) ?? { data: { data: { content: 'ok' } } };
+        }
+        if (url === '/api/bot/chat/clear-context') {
+            otherCalls.push({ url, body });
+            return { data: { data: { ok: true } } };
         }
         throw new Error(`unexpected request ${url}`);
     });
@@ -89,6 +95,7 @@ function setup(overrides: { chat?: (body: ChatCall) => unknown } = {}): Harness 
         },
         userUpserts,
         chatCalls,
+        otherCalls,
     };
 }
 
@@ -150,7 +157,7 @@ describe('bot identity and stale-user recovery (AC-RRP-4, AC-RRP-5 bot half)', (
             await h.deliver(message({ chatId: -100, type: 'group', fromId: 111, text: 'in group' }));
             await h.deliver(message({ chatId: 111, type: 'private', fromId: 111, text: 'in private' }));
 
-            expect(h.chatCalls).toEqual([{ userId: 'internal-111-1', message: 'in private' }]);
+            expect(h.chatCalls).toEqual([{ body: { telegramId: 111, message: 'in private' } }]);
         });
     });
 
@@ -162,7 +169,10 @@ describe('bot identity and stale-user recovery (AC-RRP-4, AC-RRP-5 bot half)', (
             await h.deliver(message({ chatId: 500, type: 'private', fromId: 111, text: 'two' }));
 
             expect(h.userUpserts).toEqual(['111']);
-            expect(h.chatCalls.map((c) => c.userId)).toEqual(['internal-111-1', 'internal-111-1']);
+            expect(h.chatCalls.map((c) => c.body)).toEqual([
+                { telegramId: 111, message: 'one' },
+                { telegramId: 111, message: 'two' },
+            ]);
             expect(h.bot.sendMessage).toHaveBeenCalledTimes(2);
         });
 
@@ -172,7 +182,7 @@ describe('bot identity and stale-user recovery (AC-RRP-4, AC-RRP-5 bot half)', (
             await h.deliver(message({ chatId: 500, type: 'private', fromId: 111, text: 'from A' }));
             await h.deliver(message({ chatId: 600, type: 'private', fromId: 222, text: 'from B' }));
 
-            expect(h.chatCalls.map((c) => c.userId)).toEqual(['internal-111-1', 'internal-222-2']);
+            expect(h.chatCalls.map((c) => c.body.telegramId)).toEqual([111, 222]);
         });
 
         it('the identity cache follows the SENDER, not the chat id', async () => {
@@ -184,10 +194,10 @@ describe('bot identity and stale-user recovery (AC-RRP-4, AC-RRP-5 bot half)', (
             await h.deliver(message({ chatId: 501, type: 'private', fromId: 111, text: 'two' }));
 
             expect(h.userUpserts).toEqual(['111']);
-            expect(h.chatCalls.map((c) => c.userId)).toEqual(['internal-111-1', 'internal-111-1']);
+            expect(h.chatCalls.map((c) => c.body.telegramId)).toEqual([111, 111]);
         });
 
-        it('a real-shaped chat 404 clears the cache; the next message re-upserts; the failed message is not retried', async () => {
+        it('AC-RRP-5 (D31): a chat 404 clears the cache; the failed message is not retried; the next message re-registers', async () => {
             let fail = true;
             const h = setup({
                 chat: () => {
@@ -200,16 +210,51 @@ describe('bot identity and stale-user recovery (AC-RRP-4, AC-RRP-5 bot half)', (
             });
 
             await h.deliver(message({ chatId: 500, type: 'private', fromId: 111, text: 'first' }));
-            // The first chat request hit the 404: user was upserted once, no second attempt was made.
+            // The first chat request hit the 404: registered once, no second attempt.
             expect(h.userUpserts).toEqual(['111']);
-            expect(h.chatCalls).toEqual([{ userId: 'internal-111-1', message: 'first' }]);
-            expect(h.bot.sendMessage).toHaveBeenCalledTimes(1); // the error text — the typed one, not the generic fallback
+            expect(h.chatCalls.map((c) => c.body)).toEqual([{ telegramId: 111, message: 'first' }]);
+            expect(h.bot.sendMessage).toHaveBeenCalledTimes(1);
             expect(h.bot.sendMessage).toHaveBeenCalledWith(500, expect.stringContaining('send your message again'));
 
             await h.deliver(message({ chatId: 500, type: 'private', fromId: 111, text: 'second' }));
 
             expect(h.userUpserts).toEqual(['111', '111']);
-            expect(h.chatCalls[1]).toEqual({ userId: 'internal-111-2', message: 'second' });
+            expect(h.chatCalls.map((c) => c.body)).toEqual([
+                { telegramId: 111, message: 'first' },
+                { telegramId: 111, message: 'second' },
+            ]);
+            expect(h.bot.sendMessage).toHaveBeenLastCalledWith(500, 'ok', expect.anything());
+        });
+
+        it('T8b: the cache holds the profile language from /api/bot/user, and it decides the error text', async () => {
+            const h = setup({
+                languageCode: 'ru',
+                chat: () => {
+                    throw new AxiosError('busy', 'ERR_BAD_REQUEST', undefined, undefined, {
+                        status: 409,
+                        statusText: 'Conflict',
+                        data: { error: { code: 'THREAD_BUSY' } },
+                        headers: {},
+                        config: {},
+                    } as AxiosResponse);
+                },
+            });
+
+            // Telegram says en; the profile (server) says ru — the profile wins.
+            await h.deliver({
+                ...message({ chatId: 500, type: 'private', fromId: 111, text: 'hello' }),
+                from: { id: 111, is_bot: false, first_name: 'Alex', language_code: 'en' },
+            } as TelegramBot.Message);
+
+            expect(h.bot.sendMessage).toHaveBeenCalledWith(500, expect.stringContaining('обрабатывается'));
+        });
+
+        it('T8b: /clear_context sends the Telegram id, not an internal id', async () => {
+            const h = setup();
+
+            await h.deliver(message({ chatId: 500, type: 'private', fromId: 111, text: '/clear_context' }));
+
+            expect(h.otherCalls).toEqual([{ url: '/api/bot/chat/clear-context', body: { telegramId: 111 } }]);
         });
     });
 });
