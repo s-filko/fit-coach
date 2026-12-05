@@ -1,4 +1,9 @@
-import { ActiveSessionExistsError, ExerciseNotFoundError, WeightRequiredError } from '@domain/training/errors';
+import {
+  ActiveSessionExistsError,
+  ExerciseNotFoundError,
+  SetNotFoundError,
+  WeightRequiredError,
+} from '@domain/training/errors';
 import { isValidExerciseId } from '@domain/training/plan-exercise-id';
 import type {
   AutoCompletedExercise,
@@ -12,6 +17,7 @@ import type {
   ITrainingService,
   IWorkoutPlanRepository,
   IWorkoutSessionRepository,
+  SetUpdates,
   UpdateSetResult,
 } from '@domain/training/ports';
 import { isLateStart, resolveCompletion, SESSION_TIMEOUT_MS } from '@domain/training/session-timing';
@@ -495,16 +501,7 @@ export class TrainingService implements ITrainingService {
   async updateLastSet(
     sessionId: string,
     exerciseId: string,
-    updates: {
-      rpe?: number;
-      feedback?: string;
-      weight?: number;
-      reps?: number;
-      durationSeconds?: number;
-      distanceKm?: number;
-      inclinePct?: number;
-      setKind?: SetKind;
-    },
+    updates: SetUpdates,
     opts?: { setNumber?: number },
   ): Promise<UpdateSetResult> {
     const session = await this.sessionRepo.findByIdWithDetails(sessionId);
@@ -518,20 +515,52 @@ export class TrainingService implements ITrainingService {
     }
 
     // AC-SSA-5: `edit_last_workout` may name the set; without a number it is the last one.
-    const lastSet =
-      opts?.setNumber != null
-        ? sessionExercise.sets.find(s => s.setNumber === opts.setNumber)
-        : sessionExercise.sets.reduce<(typeof sessionExercise.sets)[0] | null>(
-            (max, s) => (s.setNumber > (max?.setNumber ?? -Infinity) ? s : max),
-            null,
-          );
-
-    if (!lastSet) {
-      throw new Error(
-        opts?.setNumber != null
-          ? `Set ${opts.setNumber} not found for exercise ${exerciseId} in session ${sessionId}`
-          : `No sets found for exercise ${exerciseId} in session ${sessionId}`,
+    const targetNumber =
+      opts?.setNumber ??
+      sessionExercise.sets.reduce<number | null>(
+        (max, s) => (s.setNumber > (max ?? -Infinity) ? s.setNumber : max),
+        null,
       );
+    if (targetNumber == null) {
+      throw new SetNotFoundError(sessionId, exerciseId);
+    }
+    return this.applySetUpdate(sessionId, sessionExercise, targetNumber, updates);
+  }
+
+  /**
+   * claude-runtime-r1 T3 (AC-CR1-3, D4): update the set `setNumber` of an exercise in the given session with the
+   * same correction rules `updateLastSet` applies. The set is looked up only inside `sessionId`, so a set of any
+   * other session is unreachable.
+   */
+  async updateSet(
+    sessionId: string,
+    exerciseId: string,
+    setNumber: number,
+    updates: SetUpdates,
+  ): Promise<UpdateSetResult> {
+    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
+    if (!session) {
+      throw new Error('Session not found');
+    }
+
+    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
+    if (!sessionExercise) {
+      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
+    }
+    return this.applySetUpdate(sessionId, sessionExercise, setNumber, updates);
+  }
+
+  /** The shared correction rules of `updateSet` / `updateLastSet`. */
+  private async applySetUpdate(
+    sessionId: string,
+    sessionExercise: WorkoutSessionWithDetails['exercises'][number],
+    setNumber: number,
+    updates: SetUpdates,
+  ): Promise<UpdateSetResult> {
+    const { exerciseId } = sessionExercise;
+    const lastSet = sessionExercise.sets.find(s => s.setNumber === setNumber);
+    if (!lastSet) {
+      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
     }
 
     const before = {
@@ -604,7 +633,7 @@ export class TrainingService implements ITrainingService {
 
     const target = sessionExercise.sets.find(s => s.setNumber === setNumber);
     if (!target) {
-      throw new Error(`Set ${setNumber} not found for exercise ${exerciseId} in session ${sessionId}`);
+      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
     }
 
     await this.sessionSetRepo.deleteById(target.id);

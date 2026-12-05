@@ -63,6 +63,18 @@ export interface DeletedSetsResult {
 }
 
 /** Before/after diff returned by updateLastSet. */
+export interface SetUpdates {
+  rpe?: number;
+  feedback?: string;
+  weight?: number;
+  reps?: number;
+  durationSeconds?: number;
+  distanceKm?: number;
+  inclinePct?: number;
+  // set-kind plan Task 1 (D3, AC-SK-8)
+  setKind?: SetKind;
+}
+
 export interface UpdateSetResult {
   exerciseId: string;
   setNumber: number;
@@ -117,20 +129,12 @@ export interface ITrainingService {
   updateLastSet(
     sessionId: string,
     exerciseId: string,
-    updates: {
-      rpe?: number;
-      feedback?: string;
-      weight?: number;
-      reps?: number;
-      durationSeconds?: number;
-      distanceKm?: number;
-      inclinePct?: number;
-      // set-kind plan Task 1 (D3, AC-SK-8)
-      setKind?: SetKind;
-    },
+    updates: SetUpdates,
     // AC-SSA-5: names the set to update; absent = the exercise's last set.
     opts?: { setNumber?: number },
   ): Promise<UpdateSetResult>;
+  // claude-runtime-r1 T3: updates one numbered set of an exercise, same rules as updateLastSet.
+  updateSet(sessionId: string, exerciseId: string, setNumber: number, updates: SetUpdates): Promise<UpdateSetResult>;
   // AC-SSA-5: deletes one numbered set of an exercise.
   deleteSet(sessionId: string, exerciseId: string, setNumber: number): Promise<DeletedSetsResult>;
 

@@ -1,10 +1,14 @@
-# Claude Runtime R1 — the workout turn runs on the Claude Agent SDK
+# Claude Runtime — the whole coach runs on the Claude Agent SDK; LangGraph is deleted
 
 - Status: planned
 - Parent: `docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md` (§ 5 target, § 8 R1, § 11 probes).
   Branch `plan/claude-cli-rewrite`, local only until the owner says otherwise (owner 2026-12-05).
-- Scope: the turn of a user with an `in_progress` workout runs on a Claude Agent SDK runtime with in-process MCP
-  tools, behind a flag, inside the existing `/api/bot/chat` route. Every other turn stays on the LangGraph graph.
+- Scope (owner 2026-12-06: a full refactor, nothing of the old runtime left): every coach turn — onboarding, chat,
+  plan creation, workout — runs on a Claude Agent SDK runtime with in-process MCP tools inside the existing
+  `/api/bot/chat` route; the LangGraph graph, its checkpointer, compaction, budgets, course check, the LangChain/OpenAI
+  model layer and their knobs are deleted. No feature flag and no second runtime in the merged code. The branch is
+  built in the order below (workout first, as the riskiest turn); the graph serves the not-yet-ported modes only
+  inside the branch and is deleted (T13) before the branch is offered for merge.
   Server code is in `apps/server/src`; paths below are relative to it unless they start with `apps/` or `docs/`.
   Commands run from `apps/server`.
 
@@ -24,6 +28,25 @@
 - D7 The workout system prompt is the I0 coach prompt (`data/coach-simplification/i0/coach-prompt.md`, proven under
   `claude -p`) rewritten fully in English (its quoted Russian examples become English examples; the coach still
   answers in the user's language). Behaviour is judged by the T10 gate, not assumed.
+
+- D8 (owner 2026-12-06) No runtime flag. `COACH_WORKOUT_RUNTIME` from T2 is removed in T2b; the agent settings are
+  always required. The temporary routing to the graph for not-yet-ported modes (T8) is deleted in T13.
+- D9 Course check and its directive are deleted with the graph (proposal § 9 item 4; the owner asked for no old
+  leftovers). Facts extraction trigger after compaction is gone (§ 9 item 3) is asked when T12 starts.
+
+- D10 (owner 2026-12-06) Goal: simpler and more reliable, on the SDK. No backward compatibility: old tool names,
+  prompt versions, graph checkpoint state, the bot↔server API shape and DB columns may change freely (schema changes
+  still go through migrations). Functionality is preserved: the acceptance checklist is
+  `docs/superpowers/specs/2026-12-06-functionality-inventory.md` (every KEEP / REPLACED-BY row must work at T14).
+  With the API free to change, the identity fix (D5) is done in T11 instead of R4.
+- D11 (owner 2026-12-06) Primary testing is ours, behaviour testing is the owner's. Automated suites run without a
+  model; on top of them the implementer runs the real thing locally (local server + test DB + the personal
+  subscription token, through `/api/bot/chat`) across every inventory row reachable by chat — onboarding, plan,
+  workout with edits, finish, coach chat, facts — and fixes what breaks before the owner sees the build. The owner
+  then tests behaviour only (T14). Model runs for this primary testing are authorised by the owner's order of
+  2026-12-06 (local, subscription; no VPS).
+- D12 No temporary route to the graph: all modes are built on the new runtime first, then the coach turn service
+  replaces the graph runner in one step (T8 is wired only together with T11), then T13 deletes the graph.
 
 ## 1. Rules for whoever implements a task
 
@@ -65,6 +88,12 @@
   `COURSE_CHECK_ENABLED` / `TRANSITION_HANDOFF_TARGETS`.
 - AC-CR1-2: `loadConfig()` throws naming the missing variable when `agent` lacks the token or the dir; defaults hold
   when `graph`. Verify: `npm run test:unit -- config`.
+
+### T2b — No runtime flag (AC-CR1-2b)
+
+- Remove `COACH_WORKOUT_RUNTIME`; `CLAUDE_CODE_OAUTH_TOKEN` and `COACH_AGENT_CONFIG_DIR` are always required, the
+  optional model/effort/max-turns settings keep their defaults. Update the T2 tests and `.env.example`-style docs.
+- AC-CR1-2b: `loadConfig()` throws naming each missing variable. Verify: `npm run test:unit -- config`.
 
 ### T3 — Set edit by exercise + set number (AC-CR1-3)
 
@@ -115,22 +144,20 @@
 - AC-CR1-7: DB test with the fake runtime: first turn stores the id, second turn resumes it, missing session path
   starts a new one and logs `warn`. Verify: `npm run test:scenarios -- agent-session`.
 
-### T8 — Strangler runner (AC-CR1-8)
+### T8 — Coach turn service, workout mode (AC-CR1-8)
 
-- `infra/agent/workout-aware-runner.ts` implements `ConversationRunPort`, registered at
-  `CONVERSATION_RUN_PORT_TOKEN` inside `withRunMutex` (`main/register-infra-services.ts:160`). Flag `graph` → the
-  graph runner unchanged. Flag `agent`: `autoCloseTimedOutSessions(userId)`, then `getActiveSession(userId)`;
-  `in_progress` → agent turn; otherwise the graph runner.
+- `infra/agent/coach-turn.service.ts` implements `ConversationRunPort`, registered at
+  `CONVERSATION_RUN_PORT_TOKEN` inside `withRunMutex` (`main/register-infra-services.ts:160`):
+  `autoCloseTimedOutSessions(userId)`, then the mode is derived from the DB (`getActiveSession` `in_progress` →
+  workout). Built and tested for the workout mode here; registered at the port only when T11 adds the other modes
+  (D12) — until then the graph runner stays registered and no request reaches the new service.
 - Agent turn persistence, same tables as the graph: inbound human turn pre-saved (INV-LLM-009), assistant and tool
   turns via `DrizzleTranscriptService`, one `conversation_runs` row (phase `training`, model, tokens incl. cache,
   latency, tool calls, outcome or error), one `llm_calls` row per assistant message (request = system prompt hash
   + user message, response = content, usage). Failure → failed-run row, error re-thrown as today.
-- After `finish_workout` the graph checkpoint for the user is set to phase `chat` with no `activeSessionId`, so
-  the next graph turn does not see a finished training phase.
-- AC-CR1-8: DB tests through `runPort.run` with a fake `query`: flag `graph` never calls the runtime; flag `agent`
-  with an active workout calls it and writes turns/run/calls rows; without one calls the graph; finish → next turn
-  goes to the graph in `chat`; runtime error → failed-run row and 5xx as today. Verify:
-  `npm run test:scenarios -- workout-aware-runner`.
+- AC-CR1-8: DB tests through the service with a fake `query`: an active workout calls the runtime and writes
+  turns/run/calls rows; after `finish_workout` the derived mode is no longer workout; runtime error → failed-run
+  row and 5xx as today. Verify: `npm run test:scenarios -- coach-turn`.
 
 ### T9 — Image ships the agent binary (AC-CR1-9)
 
@@ -148,7 +175,38 @@
 - Run the training journey scenarios with the agent path on the scripted fake (deterministic) — DB end states equal
   to the graph path.
 - Owner judges blind pairs; jargon regex check from `rubric.md` passes.
-- Then, owner-gated: push, dev deploy with `COACH_WORKOUT_RUNTIME=agent`, one live workout (this is V1 on Linux).
+- No deploy at this point: the branch is deployed only after T13 (D8).
+
+### T11 — Coach and onboarding modes (AC-CR1-11)
+
+- One coach prompt for chat + plan creation + "what today" (merges chat / plan_creation / session_planning) and one
+  onboarding prompt; mode derived from the DB (profile incomplete → onboarding; active workout → workout; else
+  coach). Coach session rolls over after a gap or a finished workout (proposal § 5.3).
+- Tools (proposal § 5.5): `save_profile`, `complete_registration`, `manage_fact`, `list_facts`, `search_exercises`,
+  `save_plan`, `get_plan`, `start_workout` (only way to start; `planning` status and `request_transition` gone),
+  `log_sets`/`edit_set`/`delete_set` on a past workout, `get_history`. Validation reused from today's tools.
+- Detailed tasks are written into this plan when T10 passes.
+
+### T12 — Background jobs (AC-CR1-12)
+
+- After a workout finishes: a separate headless call (structured output, cheaper model) writes the note the next
+  coach session starts with; fact proposals only per the owner's answer to proposal § 9 item 3 (asked here).
+
+### T13 — Delete the old runtime (AC-CR1-13)
+
+- Delete `infra/ai/graph/**`, the checkpointer and its tables (migration; owner-gated destructive step), compaction
+  and summariser chains, budgets, cache-breakpoint/warmth code, token estimator, course check, prompt version chains,
+  `model.factory.ts`, structured-output modes, LangChain callback recorders, `model-prices.ts`, the `LLM_*` knobs that
+  only the graph read, deps `@langchain/*` and `openai`, the scripted-model test helper and graph-only tests. Docs
+  that describe the deleted parts are listed for the owner (durable specs are not edited silently).
+- AC-CR1-13: `grep -r "langchain\|langgraph" apps/server/src` is empty; full suites green; `node scripts/state.mjs
+  --check` OK.
+
+### T14 — Final gate — owner-gated
+
+- Eval replay across all modes and the journey scenarios; owner judges blind pairs.
+- Then, owner-gated: push, dev deploy, a live onboarding + plan + workout. Prod route decided by the owner at this
+  point (proposal § 9 item 6; any user other than the owner needs an API key).
 
 ## 3. Progress and evidence
 
@@ -181,3 +239,15 @@
 - `renderTodaySnapshot(session)` reuses `formatExerciseSets` from `set-format.ts` (the existing per-set renderer: `Set N`, `(w/u)`,
   RPE, per-hand, isometric, cardio via `formatSetData`); no formatter was added or exported. Exercise line:
   `Name [exercise id: <id>] — planned|in progress|done`. No times. `deriveExerciseStatuses` is exported for the tools.
+
+### T3 — done (AC-CR1-3)
+
+- Red: `training-service-update-set.unit.test.ts` — `TS2305: Module '@domain/training/errors' has no exported member 'SetNotFoundError'`
+  (and `Property 'updateSet' does not exist`); `set-edit.integration.test.ts` — `TS2339: Property 'updateSet' does not exist`.
+- Green: `type-check`, `lint` (0 errors), `test:unit` (199 suites, 2004 tests), `test:scenarios` (28 suites, 487 tests + 1 todo) green.
+- `updateLastSet` resolves its target set number (given or highest) and calls the private `applySetUpdate`, which `updateSet`
+  also calls; the rules were not duplicated. New `SetNotFoundError` (domain errors) is thrown by `updateSet`, `updateLastSet`
+  and `deleteSet` for an unknown set, with the former message texts. Shared `SetUpdates` type added to the port.
+- Scope: both methods look the set up only inside the given session's own `findByIdWithDetails` result; the DB test proves
+  session A's id cannot reach session B's set with the same exercise id and set number.
+- RPE rounding is not in the service (it is applied in the tool layer), so nothing to extract there.

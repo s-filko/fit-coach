@@ -41,3 +41,18 @@ export class WeightRequiredError extends Error {
     this.name = 'WeightRequiredError';
   }
 }
+
+/**
+ * claude-runtime-r1 T3: a set addressed by exercise id + set number does not exist in the session
+ * (or the exercise has no sets at all). The message is the fact the caller reads.
+ */
+export class SetNotFoundError extends Error {
+  constructor(sessionId: string, exerciseId: string, setNumber?: number) {
+    super(
+      setNumber != null
+        ? `Set ${setNumber} not found for exercise ${exerciseId} in session ${sessionId}`
+        : `No sets found for exercise ${exerciseId} in session ${sessionId}`,
+    );
+    this.name = 'SetNotFoundError';
+  }
+}
