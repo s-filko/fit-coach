@@ -132,9 +132,13 @@ export class TrainingService implements ITrainingService {
     // this check gives the ordinary case its readable refusal.
     await this.assertNoActiveSession(session.userId, sessionId);
 
+    // D30: beginning is activity. One begin time from the app clock (D29) for both columns, or a workout prepared
+    // more than the timeout before it is begun would be auto-closed as stale on the next turn.
+    const now = new Date();
     return this.sessionRepo.update(sessionId, {
       status: 'in_progress',
-      startedAt: new Date(),
+      startedAt: now,
+      lastActivityAt: now,
     });
   }
 

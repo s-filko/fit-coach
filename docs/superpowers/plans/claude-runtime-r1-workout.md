@@ -1138,3 +1138,12 @@ current code; no production bug was exposed.
 - Satisfiability: with `beginSession` setting `startedAt` and `lastActivityAt` to one `new Date()` (applied to a copy,
   then the file restored byte-identical), `test:scenarios` 57/57 (771 + 1 todo) green, including turn 2 of the coach-turn
   case.
+
+### T8a — D30 done (implementer 2026-12-06)
+
+- `TrainingService.beginSession` sets `started_at` and `last_activity_at` to one begin time from the service's app clock
+  (the clock D29 already uses for `startSession` / `create` / `updateActivity`). Its callers (`POST /session/:id/begin`,
+  the D26 path of `start_workout`) are unchanged: the tests call `beginSession(id)` with one argument, so a clock
+  parameter would be optional, a default value standing in for a missing one.
+- Green (no test edited): the three D30 cases; gate `type-check`, `lint` 0 errors, `format:check`, `test:unit` 206/206
+  suites (2119 tests), `test:scenarios` 57/57 suites (771 tests + 1 todo).

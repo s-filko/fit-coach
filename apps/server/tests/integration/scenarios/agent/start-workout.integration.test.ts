@@ -343,6 +343,24 @@ describe('start_workout (AC-CR1-11c)', () => {
       expect(result.text).toContain('# Today');
     });
 
+    it('D30: beginning a workout prepared days earlier stamps started_at and last_activity_at with one begin time', async () => {
+      const u = await newUser('prepared_long_ago');
+      const prepared = await prepare(u.userId);
+      const preparedAt = new Date('2026-11-01T08:00:00.000Z'); // before NOW and before any wall clock of the run
+      await db
+        .update(workoutSessions)
+        .set({ createdAt: preparedAt, updatedAt: preparedAt, lastActivityAt: preparedAt })
+        .where(eq(workoutSessions.id, prepared.id));
+
+      const result = await u.call({});
+
+      expect(result.isError).toBe(false);
+      const [row] = await u.sessions();
+      expect(row!.status).toBe('in_progress');
+      expect(row!.startedAt!.getTime()).toBeGreaterThan(preparedAt.getTime());
+      expect(row!.lastActivityAt.getTime()).toBe(row!.startedAt!.getTime());
+    });
+
     it('refuses exercises while a prepared workout exists; nothing changes', async () => {
       const u = await newUser('prepared_with_exercises');
       const prepared = await prepare(u.userId);
