@@ -1,3 +1,4 @@
+import type { CoachMode } from '../mode';
 import type { ConversationPhase } from '../phases';
 
 /**
@@ -15,20 +16,36 @@ export const TRANSCRIPT_PORT_TOKEN = Symbol('TranscriptPort');
 export type TranscriptMessage =
   | { kind: 'human'; text: string }
   | { kind: 'ai'; text: string; toolCalls?: Array<{ id: string; name: string; args: unknown }> }
+  /** A tool call on its own (the agent runtime: a call is not nested in a text message). */
+  | { kind: 'tool_call'; id: string; name: string; args: unknown }
   | { kind: 'tool_result'; toolCallId: string; text: string; status: 'ok' | 'error' };
 
-export interface AppendRunMessagesInput {
+/**
+ * What labels a transcript row: a graph run's phase (rows take the database clock), or an agent turn's coach mode with
+ * the run clock that stamps the rows (claude-runtime-r1 T8a, D29).
+ */
+export type TranscriptLabel =
+  | {
+      phase: ConversationPhase;
+      /** The episode the run belongs to (D-O: the runId that started the episode). */
+      episodeId: string;
+    }
+  | { mode: CoachMode; at: Date };
+
+export type AppendRunMessagesInput = {
   userId: string;
   runId: string;
-  phase: ConversationPhase;
-  /** The episode the run belongs to (D-O: the runId that started the episode). */
-  episodeId: string;
   messages: TranscriptMessage[];
-}
+} & TranscriptLabel;
+
+export type AppendSystemNoteInput = { userId: string; text: string } & (
+  | { phase: ConversationPhase }
+  | { mode: CoachMode; at: Date }
+);
 
 export interface TranscriptPort {
   /** Appends one row per message (plus one per tool call — D-K). Failure must not fail the reply (BR-CONV-007). */
   appendRunMessages(input: AppendRunMessagesInput): Promise<void>;
   /** Out-of-band note (clear-context, future app writes) — no run id. */
-  appendSystemNote(input: { userId: string; phase: ConversationPhase; text: string }): Promise<void>;
+  appendSystemNote(input: AppendSystemNoteInput): Promise<void>;
 }

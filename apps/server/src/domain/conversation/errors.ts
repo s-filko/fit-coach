@@ -5,7 +5,12 @@
  * (INV-LLM-006). Pure domain: no imports with runtime effect outside `node:`.
  */
 
-export type ConversationErrorCode = 'LLM_UNAVAILABLE' | 'THREAD_BUSY' | 'USER_NOT_FOUND' | 'CORE_ERROR';
+export type ConversationErrorCode =
+  | 'LLM_UNAVAILABLE'
+  | 'LIMIT_REACHED'
+  | 'THREAD_BUSY'
+  | 'USER_NOT_FOUND'
+  | 'CORE_ERROR';
 
 /**
  * The provider (or the network path to it) failed or timed out. Mapped to
@@ -19,6 +24,23 @@ export class LlmUnavailableError extends Error {
   constructor(message = 'LLM provider unavailable', cause?: unknown) {
     super(message);
     this.name = 'LlmUnavailableError';
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
+
+/**
+ * The subscription's usage limit stopped the turn (claude-runtime-r1 T8a): the agent runtime reported a rejected
+ * rate limit. Mapped to HTTP 429. The run row records `outcome: 'limit_reached'` with the rate-limit state.
+ */
+export class LimitReachedError extends Error {
+  readonly code: ConversationErrorCode = 'LIMIT_REACHED';
+  readonly cause?: unknown;
+
+  constructor(message = 'Model usage limit reached', cause?: unknown) {
+    super(message);
+    this.name = 'LimitReachedError';
     if (cause !== undefined) {
       this.cause = cause;
     }
@@ -76,7 +98,12 @@ export class CoreError extends Error {
   }
 }
 
-export type ConversationError = LlmUnavailableError | ThreadBusyError | UserNotFoundError | CoreError;
+export type ConversationError =
+  | LlmUnavailableError
+  | LimitReachedError
+  | ThreadBusyError
+  | UserNotFoundError
+  | CoreError;
 
 /**
  * Single source of truth for `code → HTTP status`, shared by the chat routes,
@@ -86,6 +113,7 @@ export type ConversationError = LlmUnavailableError | ThreadBusyError | UserNotF
  */
 export const HTTP_STATUS_BY_CODE = {
   LLM_UNAVAILABLE: 503,
+  LIMIT_REACHED: 429,
   THREAD_BUSY: 409,
   USER_NOT_FOUND: 404,
   CORE_ERROR: 500,

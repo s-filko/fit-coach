@@ -1,0 +1,536 @@
+/**
+ * A scripted stand-in for the Claude Agent SDK `query` function (claude-runtime-r1 T8a). It replaces only the model
+ * and the CLI process: the real `AgentSdkRuntime` consumes its stream, and every tool call it scripts runs the REAL
+ * tool handler of the in-process MCP server the runtime passed in `options.mcpServers.coach` — the arguments are
+ * validated against the tool's input schema first, as the MCP layer does (a violation comes back as an error result,
+ * the handler is not called), and the handler's real reply is fed back as the `tool_result`.
+ *
+ * Stream shape (modelled on the real captures in `src/infra/agent/__tests__/fixtures/sdk-turn-partial.json`, Agent
+ * SDK 0.3.337 with `includePartialMessages: true`): `system/init` with the tool list the server holds and the server
+ * `connected`; per API call `stream_event` `message_start` (snapshot usage with the 5 m / 1 h cache split), per
+ * content block `content_block_start` / a delta / the `assistant` frame / `content_block_stop`, then `message_delta`
+ * with the call's final usage and stop reason and `message_stop`; a `rate_limit_event` after the first call; one
+ * `user` message per tool result; finally a `result` whose usage is the sum of the calls. A scripted API failure is
+ * the CLI's synthetic assistant message (`error` set, model `<synthetic>`, no stream events) followed by an error
+ * result, as in the runtime's unit tests.
+ *
+ * Sessions: a query with `sessionId` creates that session (when `persistSession` is true), one with `resume` must name
+ * a stored one (the CLI fails otherwise). `getSessionInfo` answers from the same store, so the runtime's `hasSession`
+ * sees what the scripted CLI holds; `forgetSession` simulates a lost session file.
+ *
+ * No fallbacks: a query with no scripted turn left, a tool the turn does not offer, or a prompt without a session id
+ * throws — the test sees the gap instead of an invented answer. Every query is recorded (options, the prompt as
+ * received, the tool calls with their real replies) so tests can assert what the service sent.
+ */
+import { z } from 'zod';
+
+import type { AgentQueryFn, AgentSessionInfoFn } from '@infra/agent/agent-sdk.runtime';
+
+type Msg = Record<string, unknown>;
+
+/** A tool call of a scripted API call; `input` may be computed from the replies of the turn's earlier tool calls. */
+export interface ScriptedToolUse {
+  /** The tool name without the `mcp__coach__` prefix. */
+  tool: string;
+  input: Record<string, unknown> | ((turn: TurnSoFar) => Record<string, unknown> | Promise<Record<string, unknown>>);
+}
+
+/** The CLI's typed API failures (the assistant `error` values the runtime classifies). */
+export type ScriptedApiError =
+  | 'rate_limit'
+  | 'authentication_failed'
+  | 'billing_error'
+  | 'overloaded'
+  | 'server_error'
+  | 'invalid_request';
+
+export interface RateLimitInfo {
+  status: 'allowed' | 'allowed_warning' | 'rejected';
+  rateLimitType?: string;
+  resetsAt?: number;
+  utilization?: number;
+}
+
+/** One step of a scripted turn. */
+export type ScriptedCall =
+  /** An API call answering with text only (stop reason `end_turn`). */
+  | { say: string }
+  /** An API call with optional text first, then one or more tool uses (stop reason `tool_use`); the tools then run. */
+  | { say?: string; use: ScriptedToolUse | ScriptedToolUse[] }
+  /** The API call fails: the CLI's synthetic error message, then an error result. Ends the turn. */
+  | { apiError: ScriptedApiError; rateLimit?: RateLimitInfo }
+  /** The stream itself throws (the CLI process failed). Ends the turn. */
+  | { crash: Error }
+  /** Waits for `hold` to settle before the next step (concurrency tests). */
+  | { hold: Promise<void> };
+
+export interface ScriptedTurn {
+  calls: ScriptedCall[];
+  /** The rate-limit info streamed after the first API call; default: allowed, five-hour window, 25 % used. */
+  rateLimit?: RateLimitInfo;
+  /** `result.total_cost_usd`; default 0.0123. */
+  costUsd?: number;
+}
+
+/** A tool call the scripted model made and the real handler's reply. */
+export interface RecordedToolCall {
+  tool: string;
+  input: Record<string, unknown>;
+  text: string;
+  isError: boolean;
+  /** True when the input failed the tool's schema and the handler was not called. */
+  rejectedBySchema: boolean;
+}
+
+export interface TurnSoFar {
+  /** Tool calls of this turn so far, in order, with their replies. */
+  results: RecordedToolCall[];
+  /** The reply text of the last tool call. */
+  lastText: string;
+}
+
+export interface ScriptedUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens: number;
+  cacheCreationInputTokens: number;
+}
+
+/** One query the service made. */
+export interface QueryRecord {
+  options: Record<string, unknown>;
+  /** The prompt as given: the string, or the messages of the async iterable. */
+  prompt: { kind: 'string'; text: string } | { kind: 'messages'; messages: Msg[] };
+  /** The session the stream reported (`resume` or `sessionId`). */
+  sessionId: string;
+  toolCalls: RecordedToolCall[];
+  /** Model, usage totals and cost the scripted stream reported for this turn (null when it failed before a result). */
+  streamed: { model: string; usage: ScriptedUsage; costUsd: number; numTurns: number; rateLimit: RateLimitInfo } | null;
+}
+
+/** The model every scripted API call reports. */
+export const SCRIPTED_MODEL = 'claude-sonnet-5-5';
+
+const DEFAULT_RATE_LIMIT: RateLimitInfo = {
+  status: 'allowed',
+  rateLimitType: 'five_hour',
+  resetsAt: 1796514600,
+  utilization: 0.25,
+};
+const DEFAULT_COST_USD = 0.0123;
+/** Usage of the CLI's synthetic error message and its error result: nothing was billed. */
+const ZERO_USAGE: Msg = {
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_creation_input_tokens: 0,
+  cache_read_input_tokens: 0,
+  cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+};
+const MCP_PREFIX = 'mcp__coach__';
+
+interface ToolDefinitionLike {
+  name: string;
+  inputSchema: Record<string, unknown>;
+  handler: (
+    args: unknown,
+    extra: unknown,
+  ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>;
+}
+
+/** Final usage of the n-th call of a turn (0-based): deterministic, distinct per call. */
+function callUsage(n: number): ScriptedUsage & { cache5m: number; cache1h: number } {
+  return {
+    inputTokens: 3,
+    outputTokens: 40 + 10 * n,
+    cacheReadInputTokens: 2000 + 100 * n,
+    cacheCreationInputTokens: 150,
+    cache5m: 0,
+    cache1h: 150,
+  };
+}
+
+function wireUsage(u: ReturnType<typeof callUsage>, outputTokens: number): Msg {
+  return {
+    input_tokens: u.inputTokens,
+    output_tokens: outputTokens,
+    cache_creation_input_tokens: u.cacheCreationInputTokens,
+    cache_read_input_tokens: u.cacheReadInputTokens,
+    cache_creation: { ephemeral_5m_input_tokens: u.cache5m, ephemeral_1h_input_tokens: u.cache1h },
+  };
+}
+
+/** `message_delta` usage as the real stream carries it: totals on top, the cache split only per iteration. */
+function deltaUsage(u: ReturnType<typeof callUsage>): Msg {
+  const { cache_creation: split, ...totals } = wireUsage(u, u.outputTokens) as Msg & { cache_creation: unknown };
+  return { ...totals, iterations: [{ ...totals, cache_creation: split, type: 'message' }] };
+}
+
+async function readPrompt(prompt: unknown): Promise<QueryRecord['prompt']> {
+  if (typeof prompt === 'string') {
+    return { kind: 'string', text: prompt };
+  }
+  if (prompt !== null && typeof prompt === 'object' && Symbol.asyncIterator in prompt) {
+    const messages: Msg[] = [];
+    for await (const m of prompt as AsyncIterable<Msg>) {
+      messages.push(m);
+    }
+    return { kind: 'messages', messages };
+  }
+  throw new Error(`scripted query: unsupported prompt ${typeof prompt}`);
+}
+
+export interface ScriptedQuery {
+  /** The function to hand to `AgentSdkRuntime` as `query`. */
+  query: AgentQueryFn;
+  /** The function to hand to `AgentSdkRuntime` as `getSessionInfo`. */
+  getSessionInfo: AgentSessionInfoFn;
+  /** Queues the next turn (FIFO): a list of calls, or a full turn description. */
+  enqueue(turn: ScriptedCall[] | ScriptedTurn): void;
+  /** Every query made, in order. */
+  readonly queries: QueryRecord[];
+  /** Sessions the scripted CLI holds. */
+  readonly sessions: Set<string>;
+  /** Simulates a lost session file. */
+  forgetSession(id: string): void;
+  /** True when every queued turn was consumed. */
+  readonly exhausted: boolean;
+  /** Drops the queued turns and the recorded queries (stored sessions stay). */
+  reset(): void;
+  /** The last query; throws when none was made. */
+  last(): QueryRecord;
+}
+
+export function createScriptedQuery(): ScriptedQuery {
+  const turns: ScriptedTurn[] = [];
+  const queries: QueryRecord[] = [];
+  const sessions = new Set<string>();
+  let messageSeq = 0;
+
+  const query = ((params: { prompt: unknown; options?: Record<string, unknown> }) => {
+    const options = params.options ?? {};
+    return (async function* (): AsyncGenerator<Msg> {
+      const prompt = await readPrompt(params.prompt);
+      const resume = options.resume as string | undefined;
+      const newId = options.sessionId as string | undefined;
+      const sessionId = resume ?? newId;
+      if (sessionId === undefined) {
+        throw new Error('scripted query: the query names neither resume nor sessionId');
+      }
+      if (resume !== undefined && !sessions.has(resume)) {
+        throw new Error(`scripted query: No conversation found with session ID: ${resume}`);
+      }
+      const record: QueryRecord = { options, prompt, sessionId, toolCalls: [], streamed: null };
+      queries.push(record);
+      const turn = turns.shift();
+      if (!turn) {
+        throw new Error('scripted query: no scripted turn left for this query');
+      }
+      if (newId !== undefined && options.persistSession === true) {
+        sessions.add(newId);
+      }
+
+      const server = (options.mcpServers as Record<string, { instance?: { tools?: ToolDefinitionLike[] } }> | undefined)
+        ?.coach;
+      const serverTools = server?.instance?.tools ?? [];
+      const allowed = (options.allowedTools as string[] | undefined) ?? [];
+      const base = { session_id: sessionId, parent_tool_use_id: null };
+
+      yield {
+        type: 'system',
+        subtype: 'init',
+        cwd: options.cwd,
+        session_id: sessionId,
+        tools: serverTools.map(t => `${MCP_PREFIX}${t.name}`),
+        mcp_servers: server ? [{ name: 'coach', status: 'connected', source: 'sdk' }] : [],
+        model: SCRIPTED_MODEL,
+        permissionMode: options.permissionMode,
+        apiKeySource: 'none',
+      };
+
+      const rateLimit = turn.rateLimit ?? DEFAULT_RATE_LIMIT;
+      const totals: ScriptedUsage = {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+      };
+      let apiCalls = 0;
+      let lastSaid = '';
+
+      for (const step of turn.calls) {
+        if ('hold' in step) {
+          await step.hold;
+          continue;
+        }
+        if ('crash' in step) {
+          throw step.crash;
+        }
+        if ('apiError' in step) {
+          if (step.rateLimit) {
+            yield { type: 'rate_limit_event', rate_limit_info: step.rateLimit, ...base };
+          }
+          const message = `API Error: scripted ${step.apiError}`;
+          yield {
+            type: 'assistant',
+            message: {
+              id: `msg_synthetic_${(messageSeq += 1)}`,
+              type: 'message',
+              role: 'assistant',
+              model: '<synthetic>',
+              content: [{ type: 'text', text: message }],
+              stop_reason: 'stop_sequence',
+              usage: ZERO_USAGE,
+            },
+            error: step.apiError,
+            ...base,
+          };
+          yield {
+            type: 'result',
+            subtype: 'success',
+            is_error: true,
+            result: message,
+            num_turns: apiCalls + 1,
+            duration_ms: 900,
+            duration_api_ms: 700,
+            total_cost_usd: 0,
+            usage: ZERO_USAGE,
+            session_id: sessionId,
+          };
+          return;
+        }
+
+        // One API call.
+        const id = `msg_scripted_${(messageSeq += 1)}`;
+        const requestId = `req_scripted_${messageSeq}`;
+        const usage = callUsage(apiCalls);
+        const declared = 'use' in step ? step.use : [];
+        const uses = Array.isArray(declared) ? declared : [declared];
+        const text = step.say ?? '';
+        const resolved: { id: string; name: string; input: Record<string, unknown> }[] = [];
+        for (const [i, use] of uses.entries()) {
+          const name = `${MCP_PREFIX}${use.tool}`;
+          if (!allowed.includes(name)) {
+            throw new Error(
+              `scripted query: tool ${use.tool} is not offered in this turn (allowed: ${allowed.join(', ')})`,
+            );
+          }
+          const input =
+            typeof use.input === 'function'
+              ? await use.input({
+                  results: record.toolCalls,
+                  lastText: record.toolCalls[record.toolCalls.length - 1]?.text ?? '',
+                })
+              : use.input;
+          resolved.push({ id: `toolu_scripted_${messageSeq}_${i + 1}`, name, input });
+        }
+        const blocks: Msg[] = [
+          ...(text !== '' ? [{ type: 'text', text }] : []),
+          ...resolved.map(u => ({ type: 'tool_use', id: u.id, name: u.name, input: u.input })),
+        ];
+        const snapshot = wireUsage(usage, 1);
+        yield {
+          type: 'stream_event',
+          event: {
+            type: 'message_start',
+            message: {
+              id,
+              type: 'message',
+              role: 'assistant',
+              model: SCRIPTED_MODEL,
+              content: [],
+              stop_reason: null,
+              usage: snapshot,
+            },
+          },
+          ...base,
+        };
+        for (const [index, block] of blocks.entries()) {
+          const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
+          const delta =
+            block.type === 'tool_use'
+              ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
+              : { type: 'text_delta', text: block.text };
+          yield { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base };
+          yield { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base };
+          yield {
+            type: 'assistant',
+            message: {
+              id,
+              type: 'message',
+              role: 'assistant',
+              model: SCRIPTED_MODEL,
+              content: [block],
+              stop_reason: null,
+              usage: snapshot,
+            },
+            request_id: requestId,
+            ...base,
+          };
+          yield { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base };
+        }
+        yield {
+          type: 'stream_event',
+          event: {
+            type: 'message_delta',
+            delta: { stop_reason: resolved.length > 0 ? 'tool_use' : 'end_turn', stop_sequence: null },
+            usage: deltaUsage(usage),
+          },
+          ...base,
+        };
+        yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+        apiCalls += 1;
+        totals.inputTokens += usage.inputTokens;
+        totals.outputTokens += usage.outputTokens;
+        totals.cacheReadInputTokens += usage.cacheReadInputTokens;
+        totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
+        if (apiCalls === 1) {
+          yield { type: 'rate_limit_event', rate_limit_info: rateLimit, ...base };
+        }
+        if (text !== '') {
+          lastSaid = text;
+        }
+
+        // The tools run: the real handlers, behind the schema check the MCP layer does.
+        for (const use of resolved) {
+          const shortName = use.name.slice(MCP_PREFIX.length);
+          const def = serverTools.find(t => t.name === shortName);
+          if (!def) {
+            throw new Error(`scripted query: the MCP server has no tool ${shortName}`);
+          }
+          const call = await runTool(def, use.input);
+          record.toolCalls.push({ tool: shortName, input: use.input, ...call });
+          yield {
+            type: 'user',
+            message: {
+              role: 'user',
+              content: [
+                {
+                  type: 'tool_result',
+                  tool_use_id: use.id,
+                  content: [{ type: 'text', text: call.text }],
+                  is_error: call.isError,
+                },
+              ],
+            },
+            ...base,
+          };
+        }
+      }
+
+      const costUsd = turn.costUsd ?? DEFAULT_COST_USD;
+      record.streamed = { model: SCRIPTED_MODEL, usage: { ...totals }, costUsd, numTurns: apiCalls, rateLimit };
+      yield {
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: lastSaid,
+        num_turns: apiCalls,
+        duration_ms: 1500,
+        duration_api_ms: 1200,
+        total_cost_usd: costUsd,
+        usage: {
+          input_tokens: totals.inputTokens,
+          output_tokens: totals.outputTokens,
+          cache_read_input_tokens: totals.cacheReadInputTokens,
+          cache_creation_input_tokens: totals.cacheCreationInputTokens,
+          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: totals.cacheCreationInputTokens },
+        },
+        session_id: sessionId,
+      };
+    })();
+  }) as unknown as AgentQueryFn;
+
+  const getSessionInfo = (async (id: string) =>
+    sessions.has(id)
+      ? { sessionId: id, summary: 'scripted', lastModified: 0, fileSize: 1 }
+      : undefined) as unknown as AgentSessionInfoFn;
+
+  return {
+    query,
+    getSessionInfo,
+    enqueue(turn) {
+      turns.push(Array.isArray(turn) ? { calls: turn } : turn);
+    },
+    queries,
+    sessions,
+    forgetSession(id) {
+      sessions.delete(id);
+    },
+    get exhausted() {
+      return turns.length === 0;
+    },
+    reset() {
+      turns.length = 0;
+      queries.length = 0;
+    },
+    last() {
+      const q = queries[queries.length - 1];
+      if (!q) {
+        throw new Error('scripted query: no query was made');
+      }
+      return q;
+    },
+  };
+}
+
+async function runTool(
+  def: ToolDefinitionLike,
+  input: Record<string, unknown>,
+): Promise<{ text: string; isError: boolean; rejectedBySchema: boolean }> {
+  const parsed = z.object(def.inputSchema as z.ZodRawShape).safeParse(input);
+  if (!parsed.success) {
+    return { text: `Input validation error: ${parsed.error.message}`, isError: true, rejectedBySchema: true };
+  }
+  try {
+    const result = await def.handler(parsed.data, {});
+    return {
+      text: result.content.map(c => c.text ?? '').join('\n'),
+      isError: result.isError === true,
+      rejectedBySchema: false,
+    };
+  } catch (err) {
+    // The MCP layer reports a thrown handler to the model as an error result.
+    return { text: (err as Error).message, isError: true, rejectedBySchema: false };
+  }
+}
+
+/** The text blocks of the one user message of a streaming prompt; throws when the prompt has another shape. */
+export function promptBlocks(record: QueryRecord): string[] {
+  if (record.prompt.kind !== 'messages') {
+    throw new Error(
+      `expected the prompt as one SDK user message, got the string ${JSON.stringify(record.prompt.text).slice(0, 200)}`,
+    );
+  }
+  if (record.prompt.messages.length !== 1) {
+    throw new Error(`expected one prompt message, got ${record.prompt.messages.length}`);
+  }
+  const content = (record.prompt.messages[0]!.message as { content?: unknown } | undefined)?.content;
+  if (!Array.isArray(content)) {
+    throw new Error('expected the prompt message content as an array of blocks');
+  }
+  return content.map((b: { type?: string; text?: string }) => {
+    if (b.type !== 'text' || typeof b.text !== 'string') {
+      throw new Error(`expected text blocks only, got ${JSON.stringify(b)}`);
+    }
+    return b.text;
+  });
+}
+
+/** The `<context>` block of a query (the first of the two text blocks). */
+export function contextOf(record: QueryRecord): string {
+  return promptBlocks(record)[0] ?? '';
+}
+
+/** The client's text as sent (the second of the two text blocks). */
+export function userTextOf(record: QueryRecord): string {
+  return promptBlocks(record)[1] ?? '';
+}
+
+/** The workout id a `start_workout` reply names (`Workout started (id: <uuid>)` / the prepared-workout variant). */
+export function workoutIdIn(replyText: string): string {
+  const m = /\(id: ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/.exec(replyText);
+  if (!m) {
+    throw new Error(`no workout id in the reply: ${replyText.slice(0, 200)}`);
+  }
+  return m[1]!;
+}

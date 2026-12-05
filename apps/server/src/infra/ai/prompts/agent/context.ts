@@ -37,8 +37,6 @@ export interface TurnContextInput {
   gapMs: number | null;
   /** Facts to raise with the user now (`loadDueForReview`); empty for onboarding. */
   dueForReview: UserFact[];
-  /** The client's own message. */
-  userText: string;
 }
 
 export type OpeningContextInput = TurnContextInput &
@@ -96,9 +94,9 @@ function onboardingParts(user: User): string[] {
   return [nameContext, collectedSection, missingSection];
 }
 
-function withUserText(parts: string[], userText: string): string {
+function contextBlock(parts: string[]): string {
   const body = parts.filter(p => p !== '').join(SECTION_SEPARATOR);
-  return `<context>\n${body}\n</context>\n\n${userText}`;
+  return `<context>\n${body}\n</context>`;
 }
 
 function modeParts(input: OpeningContextInput): string[] {
@@ -112,12 +110,12 @@ function modeParts(input: OpeningContextInput): string[] {
   }
 }
 
-/** The first message of an agent session: the full context of its mode, then the client's text. */
+/** The context of the first message of an agent session: the full context of its mode. */
 export function renderOpeningContext(input: OpeningContextInput): string {
-  return withUserText([languageLine(input.user), ...modeParts(input), ...timeParts(input)], input.userText);
+  return contextBlock([languageLine(input.user), ...modeParts(input), ...timeParts(input)]);
 }
 
-/** Every later message of the session: the gap note and the NOW line only, then the client's text. */
+/** The context of every later message of the session: the due facts, the gap note and the NOW line only. */
 export function renderTurnContext(input: TurnContextInput): string {
-  return withUserText(timeParts(input), input.userText);
+  return contextBlock(timeParts(input));
 }

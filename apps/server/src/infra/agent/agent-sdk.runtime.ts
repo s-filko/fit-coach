@@ -59,6 +59,16 @@ export interface AgentSdkRuntimeDeps {
 export const AGENT_TURN_TIMEOUT_MS = 400_000;
 
 export const MCP_SERVER_NAME = 'coach';
+/** What the SDK puts before the name of a tool of the coach MCP server, e.g. `mcp__coach__log_sets`. */
+export const MCP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__`;
+
+/** The coach server's own name of a tool (`log_sets`); a name of another server is a bug and throws. */
+export function shortToolName(name: string): string {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) {
+    throw new Error(`Agent runtime: ${name} is not a tool of the ${MCP_SERVER_NAME} MCP server`);
+  }
+  return name.slice(MCP_TOOL_PREFIX.length);
+}
 /** The tool the SDK adds to answer with the `outputFormat` schema. */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 const STRIPPED_ENV = /^(CLAUDE_CODE_|ANTHROPIC_|CLAUDECODE$)/;
@@ -112,6 +122,24 @@ function mapUsage(u: SdkUsage, split: SdkCacheCreation): CoachUsage {
 }
 
 type SdkStreamEvent = SDKPartialAssistantMessage['event'];
+
+/**
+ * The turn as ONE SDK user message with two text blocks, the `<context>` and the client's text (T8a): a client text
+ * containing `</context>` stays inside its own block and cannot pose as context.
+ */
+async function* turnPrompt(turn: AgentTurn): AsyncGenerator<SDKUserMessage> {
+  yield {
+    type: 'user',
+    parent_tool_use_id: null,
+    message: {
+      role: 'user',
+      content: [
+        { type: 'text', text: turn.context },
+        { type: 'text', text: turn.userText },
+      ],
+    },
+  };
+}
 
 /** The API calls of one turn, in the order their `message_start` arrived. */
 interface CallTrace {
@@ -245,7 +273,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
 
   async run(turn: AgentTurn): Promise<CoachTurnResult> {
     return this.guarded(async (abortController, events) => {
-      const stream = this.deps.query({ prompt: turn.userMessage, options: this.buildOptions(turn, abortController) });
+      const stream = this.deps.query({ prompt: turnPrompt(turn), options: this.buildOptions(turn, abortController) });
       const { result, toolCalls, totalUsage, rateLimit } = await this.consume(
         stream,
         msg => this.checkInit(msg, turn),

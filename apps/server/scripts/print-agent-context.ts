@@ -64,7 +64,8 @@ async function main(): Promise<void> {
   if (!user) {
     throw new Error(`No user ${userId}`);
   }
-  const common = { user, now, gapMs: null, userText };
+  // No `Due for review` list: loading it archives expired facts, a write.
+  const common = { user, now, gapMs: null, dueForReview: [] };
   let opening: string;
   switch (mode as CoachMode) {
     case 'onboarding':
@@ -102,7 +103,8 @@ async function main(): Promise<void> {
 
   const system = AGENT_SYSTEM_PROMPTS[mode as CoachMode];
   console.log(`===== system prompt (${system.length} chars) =====\n${system}\n`);
-  console.log(`===== opening message (${opening.length} chars) =====\n${opening}`);
+  console.log(`===== opening context block (${opening.length} chars) =====\n${opening}\n`);
+  console.log(`===== client text block =====\n${userText}`);
   process.exit(0);
 }
 

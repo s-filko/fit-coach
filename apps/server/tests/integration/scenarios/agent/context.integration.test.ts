@@ -125,7 +125,6 @@ describe('agent context loaders (AC-CR1-6b)', () => {
       now: NOW,
       gapMs: null,
       dueForReview: [],
-      userText: 'what today?',
     });
     expect(out).toContain('Language: ru');
     expect(out).toContain('Left knee pain on deep squats (knee)');
@@ -135,7 +134,7 @@ describe('agent context loaders (AC-CR1-6b)', () => {
     expect(out).toContain(`workout id ${older}`);
     expect(out).not.toContain('empty');
     expect(out).toContain('coach (yesterday): Topics: shoulder soreness. Open items: ask about the shoulder.');
-    expect(out.endsWith('</context>\n\nwhat today?')).toBe(true);
+    expect(out.endsWith('</context>')).toBe(true);
   });
 
   it("coach: another user's workouts, plan and facts are not loaded", async () => {
@@ -194,7 +193,6 @@ describe('agent context loaders (AC-CR1-6b)', () => {
       now: NOW,
       gapMs: null,
       dueForReview: [],
-      userText: 'ready',
     });
     expect(out).toContain('# Profile\n- Alex, intermediate\n- Left knee pain on deep squats');
     expect(out).toContain('# Today (sets as reps×kg)');

@@ -2,7 +2,7 @@
  * Agent SDK runtime against a fake `query` stream: claude-runtime-r1 T1 (AC-CR1-1: options, loud failures, result
  * mapping) and T7c (AC-CR1-7c: fixed working directory, `hasSession`, ordered events per API call with the final
  * usage of that call from its `message_delta`, typed limit / unavailable errors carrying the partial events, 400 s
- * turn abort).
+ * turn abort) and T8a (the turn is one SDK user message with two text blocks: the `<context>` and the client's text).
  *
  * The SDK stream shape is taken from two real captures (Agent SDK 0.3.337, subscription auth, one turn = a
  * `log_sets` tool call, then a text reply), sanitised into `fixtures/`:
@@ -47,7 +47,8 @@ function turn(over: Partial<CoachTurn<typeof MCP>> = {}): CoachTurn<typeof MCP> 
     sessionId: SESSION_ID,
     resume: false,
     systemPrompt: 'SYS',
-    userMessage: 'hello',
+    context: '<context>\nNOW: Sunday 10:00\n</context>',
+    userText: 'hello',
     mcpServer: MCP,
     allowedTools: TOOLS,
     model: 'sonnet',
@@ -232,6 +233,25 @@ const timesOf = (messages: Msg[], id: string): { startedAt: Date; firstContentAt
 
 type Call = { prompt: unknown; options: Record<string, unknown> };
 
+/** The messages of a streaming-input prompt (an async iterable of SDK user messages); a string prompt fails. */
+async function promptMessages(prompt: unknown): Promise<unknown[]> {
+  if (
+    typeof prompt === 'string' ||
+    prompt === null ||
+    typeof prompt !== 'object' ||
+    !(Symbol.asyncIterator in prompt)
+  ) {
+    throw new Error(
+      `expected an async iterable prompt, got ${typeof prompt === 'string' ? `the string ${JSON.stringify(prompt)}` : typeof prompt}`,
+    );
+  }
+  const out: unknown[] = [];
+  for await (const m of prompt as AsyncIterable<unknown>) {
+    out.push(m);
+  }
+  return out;
+}
+
 describe('AgentSdkRuntime', () => {
   const dirs: string[] = [];
   afterAll(() => {
@@ -306,7 +326,21 @@ describe('AgentSdkRuntime', () => {
       });
       await rt.run(turn());
       expect(calls).toHaveLength(1);
-      expect(calls[0].prompt).toBe('hello');
+      // T8a: the turn is ONE SDK user message with two text blocks, the context and the client's text, so a client
+      // text containing `</context>` cannot pose as context.
+      expect(await promptMessages(calls[0].prompt)).toEqual([
+        expect.objectContaining({
+          type: 'user',
+          parent_tool_use_id: null,
+          message: {
+            role: 'user',
+            content: [
+              { type: 'text', text: '<context>\nNOW: Sunday 10:00\n</context>' },
+              { type: 'text', text: 'hello' },
+            ],
+          },
+        }),
+      ]);
       expect(calls[0].options).toEqual({
         systemPrompt: 'SYS',
         tools: [],

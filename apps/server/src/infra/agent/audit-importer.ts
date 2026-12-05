@@ -13,8 +13,11 @@ export interface ImportAgentCallsInput {
   /** Whether the call continued a stored agent session. */
   resume: boolean;
   systemPrompt: string;
-  /** The user message of the turn (or the job input): the input of the first call. */
-  userMessage: string;
+  /**
+   * The user message of the turn (or the job input): the input of the first call. A coach turn's message is its text
+   * blocks, the `<context>` and the client's text (T8a).
+   */
+  userMessage: string | readonly string[];
   /** The runtime's events: one assistant event per API call, tool results in between. */
   events: CoachTurnEvent[];
   /** Set for a background job's calls (D27); null on the rows of a coach turn. */
@@ -42,7 +45,8 @@ export async function importAgentCalls(input: ImportAgentCallsInput): Promise<vo
   const promptHash = await storePromptBlob(input.systemPrompt);
 
   const rows: (typeof llmCalls.$inferInsert)[] = [];
-  let delta: CallInput[] = [{ type: 'text', text: input.userMessage }];
+  const blocks = typeof input.userMessage === 'string' ? [input.userMessage] : input.userMessage;
+  let delta: CallInput[] = blocks.map(text => ({ type: 'text', text }));
   const row = (model: string, latencyMs: number) => ({
     runId,
     userId,

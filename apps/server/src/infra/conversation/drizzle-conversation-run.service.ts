@@ -1,4 +1,4 @@
-import type { ConversationRunRecord, IConversationRunService } from '@domain/conversation/ports';
+import type { AgentRunRecord, ConversationRunRecord, IConversationRunService } from '@domain/conversation/ports';
 
 export class DrizzleConversationRunService implements IConversationRunService {
   async recordRun(record: ConversationRunRecord): Promise<void> {
@@ -28,6 +28,17 @@ export class DrizzleConversationRunService implements IConversationRunService {
       // INV-LLM-009: null for an 'ok' run — the commit node never sets these (optional on the type).
       errorClass: record.errorClass ?? null,
       errorMessage: record.errorMessage ?? null,
+    });
+  }
+
+  /** One coach turn of the agent runtime (claude-runtime-r1 T8a); the graph's phase columns stay null. */
+  async recordAgentRun(record: AgentRunRecord): Promise<void> {
+    const { db } = await import('@infra/db/drizzle');
+    const { conversationRuns } = await import('@infra/db/schema');
+
+    await db.insert(conversationRuns).values({
+      ...record,
+      costUsd: record.costUsd === null ? null : String(record.costUsd),
     });
   }
 }

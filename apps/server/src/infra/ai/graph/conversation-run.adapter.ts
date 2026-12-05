@@ -147,7 +147,7 @@ export function buildConversationRunner(deps: ConversationRunnerDeps): Conversat
             callbacks: [metrics.handler(), ...(extraCallbacks ?? [])],
             recursionLimit: 50,
           },
-        )) as { phase: RunResult['phase']; messages: BaseMessage[] };
+        )) as { phase: ConversationPhase; messages: BaseMessage[] };
 
         return {
           // AC-CC-3 (chat-continuity Task 3): the reply is EVERY non-empty AI

@@ -157,10 +157,16 @@ export class WorkoutSessionRepository implements IWorkoutSessionRepository {
   }
 
   async create(userId: string, session: CreateSessionDto): Promise<WorkoutSession> {
+    // D29 (claude-runtime-r1): the app clock, as `update` and `updateActivity` use — stale detection compares
+    // `last_activity_at` with the app's now, so a database default would mix two clocks.
+    const now = new Date();
     const [created] = await db
       .insert(workoutSessions)
       .values({
         userId,
+        createdAt: now,
+        updatedAt: now,
+        lastActivityAt: now,
         planId: session.planId ?? null,
         sessionKey: session.sessionKey ?? null,
         userContextJson: session.userContext ?? null,
@@ -346,11 +352,17 @@ export class WorkoutSessionRepository implements IWorkoutSessionRepository {
     await db.update(workoutSessions).set({ lastActivityAt: new Date() }).where(eq(workoutSessions.id, sessionId));
   }
 
-  async findTimedOut(cutoffTime: Date): Promise<WorkoutSession[]> {
+  async findTimedOut(userId: string, cutoffTime: Date): Promise<WorkoutSession[]> {
     const sessions = await db
       .select()
       .from(workoutSessions)
-      .where(and(eq(workoutSessions.status, 'in_progress'), lt(workoutSessions.lastActivityAt, cutoffTime)));
+      .where(
+        and(
+          eq(workoutSessions.userId, userId),
+          eq(workoutSessions.status, 'in_progress'),
+          lt(workoutSessions.lastActivityAt, cutoffTime),
+        ),
+      );
 
     return sessions.map(s => ({
       ...s,

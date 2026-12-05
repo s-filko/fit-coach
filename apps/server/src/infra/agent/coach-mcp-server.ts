@@ -6,7 +6,9 @@
  */
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 
-import { MCP_SERVER_NAME } from '@infra/agent/agent-sdk.runtime';
+import type { CoachMode } from '@domain/conversation/mode';
+
+import { MCP_SERVER_NAME, MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
 import { buildFactTools } from '@infra/agent/tools/fact-tools';
 import { buildPlaceTools } from '@infra/agent/tools/place-tools';
 import { buildPlanTools, type PlanToolDeps } from '@infra/agent/tools/plan-tools';
@@ -15,8 +17,6 @@ import { buildSearchTools } from '@infra/agent/tools/search-tools';
 import { buildSetTools, type WorkoutScope } from '@infra/agent/tools/set-tools';
 import { buildStartWorkoutTools } from '@infra/agent/tools/start-workout-tools';
 import { buildWorkoutTools, type WorkoutToolDeps } from '@infra/agent/workout-tools';
-
-export type CoachMode = 'onboarding' | 'coach' | 'workout';
 
 export type CoachMcpDeps = WorkoutToolDeps & ProfileToolDeps & PlanToolDeps;
 
@@ -58,6 +58,6 @@ export function buildCoachMcpServer(mode: CoachMode, scope: WorkoutScope, deps: 
 
   return {
     server: createSdkMcpServer({ name: MCP_SERVER_NAME, tools }),
-    allowedTools: tools.map(t => `mcp__${MCP_SERVER_NAME}__${t.name}`),
+    allowedTools: tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`),
   };
 }

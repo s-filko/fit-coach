@@ -104,12 +104,13 @@ const COACH_DATA: CoachContextData = {
   ],
 };
 
-const base = { user: USER, now: NOW, gapMs: null, dueForReview: [] as UserFact[], userText: 'hi coach' };
+/** T8a: the renderers return the `<context>` block only; the client's text is a separate content block. */
+const base = { user: USER, now: NOW, gapMs: null, dueForReview: [] as UserFact[] };
 
 describe('renderTurnContext', () => {
-  it('carries only the NOW line, then the client text', () => {
+  it('carries only the NOW line, and nothing after the context block', () => {
     expect(renderTurnContext(base)).toBe(
-      "<context>\nNOW (user's local time): Sunday 2026-12-06 10:00 (UTC)\n</context>\n\nhi coach",
+      "<context>\nNOW (user's local time): Sunday 2026-12-06 10:00 (UTC)\n</context>",
     );
   });
 
@@ -149,7 +150,7 @@ describe('renderOpeningContext', () => {
     expect(out).toContain('ALREADY COLLECTED:\n  - name: Alex\n  - age: 30');
     expect(out).toContain('STILL MISSING:');
     expect(out).toContain('NOW (');
-    expect(out.endsWith('</context>\n\nhi coach')).toBe(true);
+    expect(out.endsWith('</context>')).toBe(true);
   });
 
   it('a user without a stored language is said to have none', () => {

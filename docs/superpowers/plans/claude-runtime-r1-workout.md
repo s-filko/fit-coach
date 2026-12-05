@@ -1004,3 +1004,137 @@ current code; no production bug was exposed.
   `knownFactLine` is exported from summarizer v7 and reused. Fact operations moved to
   `domain/user/services/fact-operations.ts`; compact.node imports it (context strings now say "closed conversation").
 - Evidence time of a kept operation = `createdAt` of the quoted user turn (newest holder of the quote).
+
+### T8a (red)
+
+- Test agent 2026-12-06, not committed. Tests (implementers run, never edit):
+  `src/domain/conversation/__tests__/mode.unit.test.ts` (5), `tests/integration/scenarios/agent/coach-turn.integration.test.ts`
+  (27), `tests/integration/scenarios/agent/scripted-query.integration.test.ts` (5, self-check of the helper against the
+  real runtime), `tests/integration/scenarios/agent/journeys/*.integration.test.ts` (13 files, 69); helpers
+  `tests/helpers/scripted-query.ts`, `tests/integration/scenarios/agent/coach-turn-harness.ts`, `journeys/journey-world.ts`.
+  Amended for the T8a contract: `agent-sdk.runtime.unit.test.ts` (prompt case), `prompts/agent/__tests__/context.unit.test.ts`
+  and `agent/context.integration.test.ts` (renderer output).
+- Scripted query: a fake SDK `query` playing per-turn scripts in the real stream shape of `fixtures/sdk-turn-partial.json`
+  (init with the server's tool list and `connected`, `message_start` / deltas / assistant frames / `message_delta` per
+  call with per-call usage summing to the result, `rate_limit_event`, user `tool_result`, `result`); a scripted tool call
+  validates the input against the tool's schema and runs the REAL handler of the MCP server in `options.mcpServers.coach`;
+  API failures are the CLI's synthetic error message + error result; sessions: `sessionId` creates, `resume` of an unknown
+  id fails, `getSessionInfo` reads the same store. No scripted turn left, a tool the turn does not offer, no session id →
+  throw. Every query is recorded (options, prompt, tool calls with replies, streamed usage/cost/rate limit).
+- Contract the tests fix:
+  - `deriveMode({needsRegistration, workoutInProgress})` in `domain/conversation/mode.ts`: registration first, then workout,
+    else coach.
+  - `CoachTurn` drops `userMessage` for `context` + `userText`; the runtime sends ONE SDK user message
+    (`{type:'user', parent_tool_use_id: null, message: {role:'user', content: [text context, text userText]}}`) as an
+    async-iterable prompt. `renderOpeningContext` / `renderTurnContext` return the `<context>…</context>` block only
+    (`userText` leaves `TurnContextInput`).
+  - `new CoachTurnService({runtime, sessions: AgentSessionService, episodeNotes, userService, trainingService,
+    exerciseRepository, workoutSessionRepo, workoutPlanRepository, embeddingService, userFactsService, settings: {model,
+    effort, maxTurns}, now, logger: {info, warn, error}})` in `infra/agent/coach-turn.service.ts`, a `ConversationRunPort`;
+    `run({userId, text})` → `{text, runId, mode}`.
+  - `run`: unknown user → `USER_NOT_FOUND`, no query, no row; the caller's stale workout is auto-closed (another user's is
+    not); mode per `deriveMode`; prompt / toolset (T11e) / settings per mode; workout scope = the active workout, coach =
+    `byId`. Session: new → `sessionId` + opening context of the mode; within the gap → `resume` + turn context, session
+    touched; rollover `gap` (> 3 h coach), `mode_change`, `workout_changed`, `missing` (warn `{userId, sessionId}`) with
+    the close jobs (note in the next opening context). Gap note = time since the user's previous human turn, ≥ 3 h.
+    `Due for review` in coach/workout turns; marked asked after a successful turn only.
+  - Persistence: the human turn before the runtime (kept once on any failure, linked to the failed run); then per event in
+    stream order `ai` (non-empty text, role assistant), `tool_call` (short tool name), `tool_result` (the reply), seq
+    1..n, `mode` on every row, rows stamped with `deps.now()`; one `conversation_runs` row (mode, agent session, model of
+    the calls, tokens in/out/cached/cache-write = the turn totals, `cost_usd`, `num_turns`, `rate_limit`, `tool_calls`
+    `[{name, isError}]` short names, outcome); `llm_calls` per call via the importer (first input holds the context and
+    the text). Reply = every non-empty assistant text joined by a blank line; none → catalog `empty_reply` (user language).
+  - Failures: `AgentLimitError` → `LIMIT_REACHED` (new, `HTTP_STATUS_BY_CODE.LIMIT_REACHED = 429`, outcome
+    `limit_reached`, rate limit stored); `AgentUnavailableError` → `LLM_UNAVAILABLE`; other → `CORE_ERROR`; partial
+    events persisted (rows, a call row + an error row in `llm_calls`), error class/message on the run row, an `error` log
+    with the run id; the next turn works.
+  - `compact` → closes `compact` with jobs → `compacted`; none open → `nothing_to_compact`; unknown user → `USER_NOT_FOUND`.
+    `clearContext` → closes `cleared` (no job) + `system_note` with `context_cleared`; the next turn opens a new session.
+    `withRunMutex(service)`: a second call within `waitMs` → `THREAD_BUSY`, no row; a longer wait serialises (resume).
+- D29 (orchestrator 2026-12-06): mixing the DB clock and the app clock is a latent bug (stale detection compares the
+  app `now` with DB-stamped times). The workout timestamps `start_workout` writes (`started_at`, `created_at`,
+  `last_activity_at`), and any other row the turn creates that stale / rollover logic reads, come from the injected run
+  clock, not a column default. The harness no longer re-stamps rows; new case `run clock (D29)` in coach-turn (27 cases
+  now) asserts the three columns lie within the fake clock of the turn. Against the throwaway (DB defaults) it fails, and
+  so do the cases that depend on it: coach-turn `mode_change` rollover and the 3 retro-timestamps cases (5 of 96); the
+  other 91 stay green.
+- Journeys ported (b-full-workout, c-catch-up-logging ×2 wordings, retro-timestamps, stale-session-autoclose, set-edit,
+  set-kind, isometric-hold, bug-042, t1-weight-logging i–m, review-training, failed-run-transcript, run-error-cause,
+  planning-set-logging), same DB end states with task-shaped tools. Not ported, by decision:
+  - phase / transition assertions (`request_transition`, `phaseIn/Out`, `transition.path`, same-run hand-off) — no phases
+    (D10, D12);
+  - "the previous turn verbatim in the next prompt" (AC-CC-1) — history lives in the SDK session (D2); resume is asserted;
+  - the next turn's `# Today` line / `Place:` (set-kind AC-SK-2, bug-042) — later turns carry no Today block (D23); asserted
+    on the write reply snapshot and the DB instead;
+  - BUG-052 "the reply does not claim it logged" — model behaviour (T10b); m asserts nothing can be stored;
+  - AC-RRP-3 (one in-progress workout under a race) and the T3 service cases stay in the service-level suites
+    `scenarios/review-training` and `scenarios/set-edit`, which do not use the graph; workout mode has no `start_workout`.
+- Red (real, unchanged code): `TS2307: Cannot find module '@infra/agent/coach-turn.service'` (harness → coach-turn + 13
+  journeys); `TS2305: Module '"../mode"' has no exported member 'deriveMode'`; `TS2353: … 'context' does not exist in type
+  'CoachTurn<…>'` (runtime unit, scripted-query self-check); `TS2345: … Property 'userText' is missing … 'TurnContextInput'`
+  (context unit 8×, context integration 2×); `TS2339: Property 'LIMIT_REACHED' does not exist on type …`. With type
+  diagnostics off: mode 5/5 fail (`deriveMode is not a function`); runtime unit 1 of 36 (`expected an async iterable
+  prompt, got undefined`); context unit 2 fail; context integration 1 fail; scripted-query self-check 5/5 (`scripted
+  query: unsupported prompt undefined`).
+- Other suites: `test:unit` 203 of 206 suites green (2070 tests), the three failing are mode, runtime, context;
+  `test:scenarios` 41 of 57 green (663 tests + 1 todo), the 16 failing are the new files and `agent/context`. Lint (0
+  errors) and prettier clean on every touched test file.
+- Satisfiability: 100/100 (coach-turn, journeys, self-check) green against a throwaway service + two-block runtime kept in
+  the scratchpad (outside the repository), except `HTTP_STATUS_BY_CODE.LIMIT_REACHED`, which the throwaway did not add
+  (the rest of that case green with the line removed).
+
+### T8a — done (implementer 2026-12-06)
+
+- Green (no test edited): `mode`, `agent-sdk.runtime` and `prompts/agent` context units 49/49, scenarios
+  `agent/**` 28 suites / 264 tests (coach-turn 27, journeys 69, scripted-query 5, `agent/context`). Gate: `type-check`,
+  `lint` (0 errors, 1374 warnings; no touched file gained one), `test:scenarios` 57 suites / 768 tests (+1 todo),
+  `tests/integration/api` + training repository/service suites green; `test:unit` 205 of 206 suites (2118 of 2119 tests).
+- `keyed-mutex.unit.test.ts:113` pinned the pre-T8a code set of `HTTP_STATUS_BY_CODE`; the test agent added
+  `LIMIT_REACHED`, after which `test:unit` is 206/206 suites (2119 tests).
+- `infra/agent/coach-turn.service.ts` (`CoachTurnService`, a `ConversationRunPort`): user → `getActiveSession` (stale
+  auto-close) → `deriveMode` (`domain/conversation/mode.ts`) → gap since the previous human turn → human turn stored →
+  `resolveForTurn` → `loadDueForReview` (coach/workout) → opening or turn context → `buildCoachMcpServer` → runtime →
+  transcript rows per event, `importAgentCalls`, `conversation_runs` row, `touch`, `markReviewAsked`. Failure: partial
+  events, the failed call row, a run row with outcome / error / rate limit, `error` log, typed `LimitReachedError` (new,
+  429) / `LlmUnavailableError` / `CoreError`. `compact` / `clearContext` per D15 (the note is in the derived mode).
+  Not wired (T8c). Every failure after the user is found leaves the human row and a run row (the session may be null).
+- `CoachTurn` has `context` + `userText`; the runtime sends one SDK user message with two text blocks. The renderers
+  return the `<context>` block only; `print-context` prints the two blocks. The importer takes the text blocks.
+- Reused, extended instead of copied: the transcript service (`TranscriptLabel`: a graph phase, or an agent mode with
+  the run clock that stamps the rows; a standalone `tool_call` message; `lastHumanTurnAt`), the run service
+  (`recordAgentRun` with `AgentRunRecord`), `eventsOfFailure` next to `callsOfFailure`, `shortToolName` /
+  `MCP_TOOL_PREFIX` (the MCP server builder uses them; its private `CoachMode` copy is gone). `RunResult` carries an
+  optional `phase` (graph) or `mode` (agent) until T13.
+- D29: `WorkoutSessionRepository.create` stamps `created_at` / `updated_at` / `last_activity_at` with the app clock
+  (as `update` / `updateActivity` already did) and `startSession` sets `started_at` to that `created_at`; agent turn
+  rows, run rows and agent sessions take the run clock. `findTimedOut(userId, cutoff)` filters by user in SQL.
+- Finding: `TrainingService.beginSession` left `last_activity_at` at the preparation time; fixed as D30 below.
+
+### T8a — D30 (red)
+
+- D30 (orchestrator 2026-12-06): beginning a prepared workout is activity. `TrainingService.beginSession` (callers:
+  the web app route `POST /session/:id/begin` in `app/routes/app/session.routes.ts` and the D26 path in
+  `agent/ops/start-workout.op.ts`) stamps `started_at` and `last_activity_at` with one begin time from the run clock
+  (D29). Before the fix it set `started_at` only, so a workout prepared more than 2 h before it is begun was auto-closed
+  as stale on the next turn.
+- Test agent 2026-12-06, not committed. New cases (implementers run, never edit):
+  - `tests/integration/scenarios/review-training.integration.test.ts` › `D30 — beginning a prepared workout is activity`
+    (service over the real DB): a `planning` row backdated 3 h; after `beginSession` both columns lie within the call;
+    `getActiveSession` returns it `in_progress`, `autoCloseReason` null.
+  - `tests/integration/scenarios/agent/start-workout.integration.test.ts` › D26 block, `D30: …` (tool level): prepared
+    row backdated to 2026-11-01; `start_workout {}` → `in_progress`, `last_activity_at` = `started_at` > the preparation.
+  - `tests/integration/scenarios/agent/coach-turn.integration.test.ts` › `a workout prepared in the app hours earlier is
+    begun (D26, D30)`: `planning` seeded 3 h back; turn 1 `start_workout {}` begins it (both columns within the turn);
+    5 min later turn 2 `log_sets` runs in `workout` mode, the workout stays `in_progress` (not auto-closed), the set is
+    stored.
+- Also: `src/infra/conversation/__tests__/keyed-mutex.unit.test.ts` — the exact key set of `HTTP_STATUS_BY_CODE` now
+  includes `LIMIT_REACHED` (T8a contract); green.
+- Red (real, current T8a working tree): all three fail on `last_activity_at` left at the preparation time —
+  review-training `Expected: >= 1796509862118 / Received: 1796499062117` (3 h earlier); start-workout
+  `expect(lastActivityAt).toBe(startedAt)` `Expected: 1796509849739 / Received: 1793520000000`; coach-turn
+  `Expected: >= 1797066000260 / Received: 1797055200260` (3 h earlier).
+- Gate: `type-check` clean; `lint` 0 errors (1374 warnings, unchanged); `test:unit` 206/206 suites (2119 tests) green;
+  `test:scenarios` 54 of 57 suites (768 passed + 1 todo), the 3 failing are exactly these cases.
+- Satisfiability: with `beginSession` setting `startedAt` and `lastActivityAt` to one `new Date()` (applied to a copy,
+  then the file restored byte-identical), `test:scenarios` 57/57 (771 + 1 todo) green, including turn 2 of the coach-turn
+  case.

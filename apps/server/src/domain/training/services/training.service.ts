@@ -111,9 +111,10 @@ export class TrainingService implements ITrainingService {
       return session;
     }
 
+    // D29: started at the moment the row was created (one clock for both).
     return this.sessionRepo.update(session.id, {
       status: 'in_progress',
-      startedAt: new Date(),
+      startedAt: session.createdAt,
     });
   }
 
@@ -713,11 +714,8 @@ export class TrainingService implements ITrainingService {
     const cutoffTime = new Date(Date.now() - SESSION_TIMEOUT_MS);
     // set-kind plan Task 2 (D7): a timed-out session reconciles through the SAME path as an
     // explicit finish — reconcile before the repo marks the sessions completed.
-    const timedOut = await this.sessionRepo.findTimedOut(cutoffTime);
+    const timedOut = await this.sessionRepo.findTimedOut(userId, cutoffTime);
     for (const session of timedOut) {
-      if (session.userId !== userId) {
-        continue;
-      }
       const details = await this.sessionRepo.findByIdWithDetails(session.id);
       if (details) {
         await this.reconcilePlanItems(details);

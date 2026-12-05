@@ -11,7 +11,10 @@ export interface CoachTurn<TMcpServer = unknown> {
   sessionId: string;
   resume: boolean;
   systemPrompt: string;
-  userMessage: string;
+  /** The `<context>` block; sent with `userText` as two text blocks of one user message. */
+  context: string;
+  /** The client's text, verbatim. */
+  userText: string;
   mcpServer: TMcpServer;
   /** Exact tool names the agent may call, e.g. `mcp__coach__log_sets`. */
   allowedTools: string[];
@@ -164,8 +167,13 @@ export class AgentJobError extends Error {
   }
 }
 
+/** What a failed runtime call streamed before it failed (empty when the error carries none). */
+export function eventsOfFailure(err: unknown): CoachTurnEvent[] {
+  const events = (err as { events?: unknown } | null)?.events;
+  return Array.isArray(events) ? (events as CoachTurnEvent[]) : [];
+}
+
 /** The model calls a failed runtime call made before it failed (empty when the error carries none). */
 export function callsOfFailure(err: unknown): CoachAssistantEvent[] {
-  const events = (err as { events?: unknown } | null)?.events;
-  return Array.isArray(events) ? (events as CoachTurnEvent[]).filter(e => e.kind === 'assistant') : [];
+  return eventsOfFailure(err).filter((e): e is CoachAssistantEvent => e.kind === 'assistant');
 }
