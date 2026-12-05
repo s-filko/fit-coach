@@ -251,3 +251,15 @@
 - Scope: both methods look the set up only inside the given session's own `findByIdWithDetails` result; the DB test proves
   session A's id cannot reach session B's set with the same exercise id and set number.
 - RPE rounding is not in the service (it is applied in the tool layer), so nothing to extract there.
+
+### T2b — done (AC-CR1-2b)
+
+- Red: `coach-agent-config.unit.test.ts` rewritten for the no-flag contract — 5 of 8 failed (`has no runtime flag`,
+  missing token, missing dir, relative dir, `loadConfig` naming the variable; the flag still existed and the variables
+  were optional).
+- Green: `npm run test:unit -- config` 8 pass; `type-check`, `lint` (0 errors), `test:unit` (199 suites, 2004 tests),
+  `test:scenarios` (28 suites, 487 tests + 1 todo) green.
+- `COACH_WORKOUT_RUNTIME` and the superRefine are gone; `CLAUDE_CODE_OAUTH_TOKEN` is required, `COACH_AGENT_CONFIG_DIR`
+  is required and must be absolute (zod `refine`, message names the variable). `EnvSchema` is the plain object schema.
+- Test setup: `BASE_ENV` fixture gained both variables; `src/app/test/setup-env.ts` sets dummy values with `??=` after
+  loading `.env.test` (a real value in the file wins), so `.env.test` was NOT changed. `.env.example` documents both.

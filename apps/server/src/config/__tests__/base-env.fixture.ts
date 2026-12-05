@@ -14,4 +14,6 @@ export const BASE_ENV: Record<string, string> = {
   LLM_API_KEY: 'k',
   LLM_MODEL: 'm',
   LLM_TEMPERATURE: '0.7',
+  CLAUDE_CODE_OAUTH_TOKEN: 'test-token',
+  COACH_AGENT_CONFIG_DIR: '/tmp/coach-agent-test',
 };
