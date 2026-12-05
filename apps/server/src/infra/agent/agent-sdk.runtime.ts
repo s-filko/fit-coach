@@ -1,7 +1,15 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import type { getSessionInfo, McpSdkServerConfigWithInstance, Options, query } from '@anthropic-ai/claude-agent-sdk';
+import type {
+  getSessionInfo,
+  McpSdkServerConfigWithInstance,
+  Options,
+  query,
+  SDKAssistantMessage,
+  SDKPartialAssistantMessage,
+  SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk';
 
 import {
   AgentLimitError,
@@ -56,19 +64,67 @@ const UNAVAILABLE_REASONS: Record<string, AgentUnavailableReason> = {
 };
 
 interface SdkUsage {
-  input_tokens?: number;
-  output_tokens?: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
   cache_read_input_tokens?: number | null;
 }
 
-function mapUsage(u: SdkUsage | undefined): CoachUsage {
+/** The cache-write split by TTL, as `message_start` and the result carry it. */
+interface SdkCacheCreation {
+  ephemeral_5m_input_tokens: number;
+  ephemeral_1h_input_tokens: number;
+}
+
+const USAGE_FIELDS = [
+  'inputTokens',
+  'outputTokens',
+  'cacheCreationInputTokens',
+  'cacheReadInputTokens',
+  'cacheCreation5mInputTokens',
+  'cacheCreation1hInputTokens',
+] as const satisfies readonly (keyof CoachUsage)[];
+
+function requireCacheCreation(source: string, split: SdkCacheCreation | null | undefined): SdkCacheCreation {
+  if (!split) {
+    throw new Error(`Agent runtime: ${source} carries no cache_creation split`);
+  }
+  return split;
+}
+
+function mapUsage(u: SdkUsage, split: SdkCacheCreation): CoachUsage {
   return {
-    inputTokens: u?.input_tokens ?? 0,
-    outputTokens: u?.output_tokens ?? 0,
-    cacheCreationInputTokens: u?.cache_creation_input_tokens ?? 0,
-    cacheReadInputTokens: u?.cache_read_input_tokens ?? 0,
+    inputTokens: u.input_tokens ?? 0,
+    outputTokens: u.output_tokens ?? 0,
+    cacheCreationInputTokens: u.cache_creation_input_tokens ?? 0,
+    cacheReadInputTokens: u.cache_read_input_tokens ?? 0,
+    cacheCreation5mInputTokens: split.ephemeral_5m_input_tokens,
+    cacheCreation1hInputTokens: split.ephemeral_1h_input_tokens,
   };
+}
+
+type SdkStreamEvent = SDKPartialAssistantMessage['event'];
+
+/** The API calls of one turn, in the order their `message_start` arrived. */
+interface CallTrace {
+  calls: Map<string, CallState>;
+  /** The call whose `message_start` came last: the `message_delta` and content deltas that follow belong to it. */
+  current: CallState | null;
+  /** Ids of assistant messages that arrived without a `message_start`. */
+  unstartedIds: string[];
+}
+
+/** One API call while its frames arrive; it becomes an event at its `message_delta`. */
+interface CallState {
+  id: string;
+  startedAt: Date;
+  firstContentAt: Date | null;
+  cacheCreation: SdkCacheCreation;
+  requestId: string | null;
+  model: string;
+  text: string;
+  toolUses: { id: string; name: string; input: unknown }[];
+  completed: boolean;
 }
 
 function toolResultText(content: unknown): string {
@@ -131,6 +187,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       allowedTools: turn.allowedTools,
       permissionMode: 'dontAsk',
       persistSession: true,
+      includePartialMessages: true,
       model: turn.model,
       effort: turn.effort,
       maxTurns: turn.maxTurns,
@@ -187,7 +244,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
 
     let sawInit = false;
     const toolCalls: CoachToolCall[] = [];
-    const assistantEvents = new Map<string, CoachAssistantEvent>();
+    const trace: CallTrace = { calls: new Map(), current: null, unstartedIds: [] };
     let assistantError: string | null = null;
     let rateLimit: CoachRateLimit | null = null;
 
@@ -199,66 +256,18 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
             sawInit = true;
           }
           break;
-        case 'assistant': {
-          const { message } = msg;
-          let event = assistantEvents.get(message.id);
-          if (!event) {
-            event = {
-              kind: 'assistant',
-              messageId: message.id,
-              requestId: msg.request_id ?? null,
-              model: message.model,
-              text: '',
-              toolUses: [],
-              usage: mapUsage(message.usage),
-              stopReason: null,
-              receivedAt: this.deps.now(),
-            };
-            assistantEvents.set(message.id, event);
-            events.push(event);
-          }
-          for (const block of message.content) {
-            if (block.type === 'text') {
-              event.text += block.text;
-            } else if (block.type === 'tool_use') {
-              event.toolUses.push({ id: block.id, name: block.name, input: block.input });
-              toolCalls.push({ id: block.id, name: block.name, input: block.input, result: '', isError: false });
-            }
-          }
-          event.usage = mapUsage(message.usage);
-          event.stopReason = message.stop_reason;
-          event.receivedAt = this.deps.now();
+        case 'stream_event':
+          this.onStreamEvent(msg.event, trace, events);
+          break;
+        case 'assistant':
+          this.onAssistant(msg, trace, toolCalls);
           if (msg.error !== undefined) {
             assistantError = msg.error;
           }
           break;
-        }
-        case 'user': {
-          const { content } = msg.message;
-          if (!Array.isArray(content)) {
-            break;
-          }
-          for (const block of content) {
-            if (block.type !== 'tool_result') {
-              continue;
-            }
-            const call = toolCalls.find(c => c.id === block.tool_use_id);
-            if (!call) {
-              throw new Error(`Agent runtime: tool_result for unknown tool_use id ${block.tool_use_id}`);
-            }
-            call.result = toolResultText(block.content);
-            call.isError = block.is_error === true;
-            events.push({
-              kind: 'tool_result',
-              toolUseId: call.id,
-              toolName: call.name,
-              result: call.result,
-              isError: call.isError,
-              receivedAt: this.deps.now(),
-            });
-          }
+        case 'user':
+          this.collectToolResults(msg.message.content, toolCalls, events);
           break;
-        }
         case 'rate_limit_event': {
           const i = msg.rate_limit_info;
           rateLimit = {
@@ -274,29 +283,16 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
             throw new Error('Agent runtime: result arrived without an init message');
           }
           if (msg.subtype !== 'success' || msg.is_error) {
-            const errors = 'errors' in msg ? msg.errors : [];
-            let detail = '(no details)';
-            if (errors.length > 0) {
-              detail = errors.join('; ');
-            } else if (msg.subtype === 'success') {
-              detail = msg.result;
-            }
-            const message = `Agent runtime: turn failed (${msg.subtype}): ${detail}`;
-            if (rateLimit?.status === 'rejected' || assistantError === 'rate_limit') {
-              throw new AgentLimitError(message, events, rateLimit);
-            }
-            const reason = assistantError === null ? undefined : UNAVAILABLE_REASONS[assistantError];
-            if (reason !== undefined) {
-              throw new AgentUnavailableError(message, reason, events);
-            }
-            throw new Error(message);
+            throw this.failure(msg, events, assistantError, rateLimit);
           }
+          const totalUsage = mapUsage(msg.usage, requireCacheCreation('result usage', msg.usage.cache_creation));
+          this.checkCalls(trace, events, totalUsage);
           return {
             sessionId: msg.session_id,
             replyText: msg.result,
             toolCalls,
             events,
-            totalUsage: mapUsage(msg.usage),
+            totalUsage,
             costUsd: msg.total_cost_usd,
             durationMs: msg.duration_ms,
             durationApiMs: msg.duration_api_ms,
@@ -313,5 +309,166 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
         ? 'Agent runtime: stream ended without a result message'
         : 'Agent runtime: stream ended without an init message',
     );
+  }
+
+  private onStreamEvent(ev: SdkStreamEvent, trace: CallTrace, events: CoachTurnEvent[]): void {
+    if (ev.type === 'message_start') {
+      trace.current = this.startCall(ev.message);
+      trace.calls.set(trace.current.id, trace.current);
+    } else if (ev.type === 'content_block_delta' && trace.current && trace.current.firstContentAt === null) {
+      trace.current.firstContentAt = this.deps.now();
+    } else if (ev.type === 'message_delta') {
+      if (!trace.current) {
+        throw new Error('Agent runtime: message_delta arrived before any message_start');
+      }
+      events.push(this.completeCall(trace.current, ev));
+    }
+  }
+
+  private onAssistant(msg: SDKAssistantMessage, trace: CallTrace, toolCalls: CoachToolCall[]): void {
+    const call = trace.calls.get(msg.message.id);
+    const blocks = this.readBlocks(msg.message.content);
+    for (const use of blocks.toolUses) {
+      toolCalls.push({ ...use, result: '', isError: false });
+    }
+    if (call) {
+      call.requestId = msg.request_id ?? null;
+      call.text += blocks.text;
+      call.toolUses.push(...blocks.toolUses);
+    } else {
+      trace.unstartedIds.push(msg.message.id);
+    }
+  }
+
+  private startCall(message: {
+    id: string;
+    model: string;
+    usage: { cache_creation?: SdkCacheCreation | null };
+  }): CallState {
+    return {
+      id: message.id,
+      startedAt: this.deps.now(),
+      firstContentAt: null,
+      cacheCreation: requireCacheCreation(`message_start of ${message.id}`, message.usage.cache_creation),
+      requestId: null,
+      model: message.model,
+      text: '',
+      toolUses: [],
+      completed: false,
+    };
+  }
+
+  private readBlocks(content: unknown[]): { text: string; toolUses: CallState['toolUses'] } {
+    let text = '';
+    const toolUses: CallState['toolUses'] = [];
+    for (const block of content as { type: string; text?: string; id?: string; name?: string; input?: unknown }[]) {
+      if (block.type === 'text') {
+        text += block.text;
+      } else if (block.type === 'tool_use') {
+        toolUses.push({ id: block.id as string, name: block.name as string, input: block.input });
+      }
+    }
+    return { text, toolUses };
+  }
+
+  /** The call's `message_delta` carries its final usage and stop reason; the call is complete here. */
+  private completeCall(
+    call: CallState,
+    ev: { delta: { stop_reason: string | null }; usage: SdkUsage },
+  ): CoachAssistantEvent {
+    call.completed = true;
+    return {
+      kind: 'assistant',
+      messageId: call.id,
+      requestId: call.requestId,
+      model: call.model,
+      text: call.text,
+      toolUses: call.toolUses,
+      usage: mapUsage(ev.usage, call.cacheCreation),
+      stopReason: ev.delta.stop_reason,
+      startedAt: call.startedAt,
+      firstContentAt: call.firstContentAt,
+      completedAt: this.deps.now(),
+    };
+  }
+
+  private collectToolResults(
+    content: SDKUserMessage['message']['content'],
+    toolCalls: CoachToolCall[],
+    events: CoachTurnEvent[],
+  ): void {
+    if (!Array.isArray(content)) {
+      return;
+    }
+    for (const block of content) {
+      if (block.type !== 'tool_result') {
+        continue;
+      }
+      const call = toolCalls.find(c => c.id === block.tool_use_id);
+      if (!call) {
+        throw new Error(`Agent runtime: tool_result for unknown tool_use id ${block.tool_use_id}`);
+      }
+      call.result = toolResultText(block.content);
+      call.isError = block.is_error === true;
+      events.push({
+        kind: 'tool_result',
+        toolUseId: call.id,
+        toolName: call.name,
+        result: call.result,
+        isError: call.isError,
+        receivedAt: this.deps.now(),
+      });
+    }
+  }
+
+  /** On a success result every call must be complete and the per-call usages must add up to the result's. */
+  private checkCalls(trace: CallTrace, events: CoachTurnEvent[], totalUsage: CoachUsage): void {
+    if (trace.unstartedIds.length > 0) {
+      throw new Error(
+        `Agent runtime: assistant message ${trace.unstartedIds[0]} has no message_start (partial messages are not streamed)`,
+      );
+    }
+    for (const call of trace.calls.values()) {
+      if (!call.completed) {
+        throw new Error(`Agent runtime: API call ${call.id} has no message_delta`);
+      }
+    }
+    const sum = Object.fromEntries(USAGE_FIELDS.map(f => [f, 0])) as unknown as CoachUsage;
+    for (const e of events) {
+      if (e.kind === 'assistant') {
+        for (const f of USAGE_FIELDS) {
+          sum[f] += e.usage[f];
+        }
+      }
+    }
+    const differing = USAGE_FIELDS.filter(f => sum[f] !== totalUsage[f]);
+    if (differing.length > 0) {
+      const detail = differing.map(f => `${f}: calls ${sum[f]}, result ${totalUsage[f]}`).join('; ');
+      throw new Error(`Agent runtime: per-call usage does not add up to the result usage (${detail})`);
+    }
+  }
+
+  private failure(
+    msg: { subtype: string; is_error: boolean; result?: string; errors?: string[] },
+    events: CoachTurnEvent[],
+    assistantError: string | null,
+    rateLimit: CoachRateLimit | null,
+  ): Error {
+    const errors = msg.errors ?? [];
+    let detail = '(no details)';
+    if (errors.length > 0) {
+      detail = errors.join('; ');
+    } else if (msg.subtype === 'success' && msg.result !== undefined) {
+      detail = msg.result;
+    }
+    const message = `Agent runtime: turn failed (${msg.subtype}): ${detail}`;
+    if (rateLimit?.status === 'rejected' || assistantError === 'rate_limit') {
+      return new AgentLimitError(message, events, rateLimit);
+    }
+    const reason = assistantError === null ? undefined : UNAVAILABLE_REASONS[assistantError];
+    if (reason !== undefined) {
+      return new AgentUnavailableError(message, reason, events);
+    }
+    return new Error(message);
   }
 }

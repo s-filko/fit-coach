@@ -1,7 +1,17 @@
 /**
  * Agent SDK runtime against a fake `query` stream: claude-runtime-r1 T1 (AC-CR1-1: options, loud failures, result
- * mapping) and T7c (AC-CR1-7c: fixed working directory, `hasSession`, ordered events grouped by API message with the
- * usage of the last frame, typed limit / unavailable errors carrying the partial events, 400 s turn abort).
+ * mapping) and T7c (AC-CR1-7c: fixed working directory, `hasSession`, ordered events per API call with the final
+ * usage of that call from its `message_delta`, typed limit / unavailable errors carrying the partial events, 400 s
+ * turn abort).
+ *
+ * The SDK stream shape is taken from two real captures (Agent SDK 0.3.337, subscription auth, one turn = a
+ * `log_sets` tool call, then a text reply), sanitised into `fixtures/`:
+ * - `sdk-turn-partial.json` — `includePartialMessages: true`, what the runtime runs with;
+ * - `sdk-turn.json` — the same turn without partial messages.
+ * Facts the captures show: the `usage` on an `assistant` message is the `message_start` snapshot (its
+ * `output_tokens` is not final: 24 there, 103 final); the final usage of a call arrives only in the `stream_event`
+ * `message_delta`, which carries no message id and belongs to the preceding `message_start`; the per-call final
+ * usages sum to `result.usage`; cache writes are split into 5 m and 1 h TTL.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -12,6 +22,7 @@ import {
   AgentUnavailableError,
   type CoachTurn,
   type CoachTurnEvent,
+  type CoachUsage,
 } from '@domain/conversation/ports';
 
 import {
@@ -27,6 +38,9 @@ type Msg = Record<string, unknown>;
 const MCP = { type: 'sdk', name: 'coach', instance: {} } as unknown as CoachTurn<never>['mcpServer'];
 const TOOLS = ['mcp__coach__log_sets', 'mcp__coach__get_today'];
 const SESSION_ID = '11111111-1111-4111-8111-111111111111';
+
+const loadFixture = (name: string): Msg[] =>
+  JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')) as Msg[];
 
 function turn(over: Partial<CoachTurn<typeof MCP>> = {}): CoachTurn<typeof MCP> {
   return {
@@ -55,11 +69,36 @@ const init = (over: Msg = {}): Msg => ({
   ...over,
 });
 
-const usage = (input: number, output: number, cacheCreation = 0, cacheRead = 0): Msg => ({
-  input_tokens: input,
-  output_tokens: output,
-  cache_creation_input_tokens: cacheCreation,
-  cache_read_input_tokens: cacheRead,
+interface Tokens {
+  input: number;
+  output: number;
+  cache5m?: number;
+  cache1h?: number;
+  cacheRead?: number;
+}
+
+/** Usage as `message_start`, the assistant snapshot and the result carry it: totals plus the cache-write split. */
+const usage = (t: Tokens): Msg => ({
+  input_tokens: t.input,
+  output_tokens: t.output,
+  cache_creation_input_tokens: (t.cache5m ?? 0) + (t.cache1h ?? 0),
+  cache_read_input_tokens: t.cacheRead ?? 0,
+  cache_creation: { ephemeral_5m_input_tokens: t.cache5m ?? 0, ephemeral_1h_input_tokens: t.cache1h ?? 0 },
+});
+
+/** Final usage of a call as `message_delta` carries it (real shape): totals on top, the split only per iteration. */
+const deltaUsage = (t: Tokens): Msg => {
+  const { cache_creation: split, ...totals } = usage(t);
+  return { ...totals, iterations: [{ ...totals, cache_creation: split, type: 'message' }] };
+};
+
+let streamEventSeq = 0;
+const streamEvent = (event: Msg): Msg => ({
+  type: 'stream_event',
+  event,
+  session_id: SESSION_ID,
+  parent_tool_use_id: null,
+  uuid: `uuid-stream-${(streamEventSeq += 1)}`,
 });
 
 /** One streamed assistant frame: one content block of API message `id`, as the SDK delivers it. */
@@ -88,6 +127,60 @@ const frame = (
 
 const text = (t: string): Msg => ({ type: 'text', text: t });
 const toolUse = (id: string, name: string, input: unknown): Msg => ({ type: 'tool_use', id, name, input });
+
+/**
+ * One API call as the SDK streams it with `includePartialMessages: true`: `message_start` (snapshot usage with a
+ * provisional output count), per content block `content_block_start` / one delta / the assistant frame (snapshot
+ * usage, `stop_reason: null`) / `content_block_stop`, then `message_delta` with the final usage and the stop reason,
+ * then `message_stop`. `withDelta: false` leaves the `message_delta` out.
+ */
+const apiCall = (
+  id: string,
+  blocks: Msg[],
+  final: Tokens,
+  opts: { stopReason?: string; requestId?: string; snapshotOutput?: number; withDelta?: boolean } = {},
+): Msg[] => {
+  const snapshot = usage({ ...final, output: opts.snapshotOutput ?? 1 });
+  const out: Msg[] = [
+    streamEvent({
+      type: 'message_start',
+      message: {
+        id,
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-sonnet',
+        content: [],
+        stop_reason: null,
+        usage: snapshot,
+      },
+    }),
+  ];
+  blocks.forEach((block, index) => {
+    const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
+    const delta =
+      block.type === 'tool_use'
+        ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
+        : { type: 'text_delta', text: block.text };
+    out.push(
+      streamEvent({ type: 'content_block_start', index, content_block: start }),
+      streamEvent({ type: 'content_block_delta', index, delta }),
+      frame(id, block, snapshot, { requestId: opts.requestId }),
+      streamEvent({ type: 'content_block_stop', index }),
+    );
+  });
+  if (opts.withDelta !== false) {
+    out.push(
+      streamEvent({
+        type: 'message_delta',
+        delta: { stop_reason: opts.stopReason ?? 'end_turn', stop_sequence: null },
+        usage: deltaUsage(final),
+      }),
+    );
+  }
+  out.push(streamEvent({ type: 'message_stop' }));
+  return out;
+};
+
 const toolResult = (toolUseId: string, content: unknown, isError = false): Msg => ({
   type: 'user',
   message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: isError }] },
@@ -105,7 +198,7 @@ const success = (over: Msg = {}): Msg => ({
   duration_ms: 1500,
   duration_api_ms: 1200,
   total_cost_usd: 0.0123,
-  usage: { input_tokens: 30, output_tokens: 9, cache_creation_input_tokens: 4, cache_read_input_tokens: 21 },
+  usage: usage({ input: 0, output: 0 }),
   session_id: SESSION_ID,
   ...over,
 });
@@ -113,6 +206,29 @@ const success = (over: Msg = {}): Msg => ({
 /** The fake clock: message i of a scripted stream arrives at T0 + (i + 1) s. */
 const T0 = Date.parse('2026-12-06T10:00:00.000Z');
 const arrival = (index: number): Date => new Date(T0 + (index + 1) * 1000);
+
+const isEvent = (m: Msg, type: string): boolean =>
+  m.type === 'stream_event' && (m.event as { type?: string }).type === type;
+/** Index of the first scripted message at or after `from` that matches. */
+const indexOf = (messages: Msg[], match: (m: Msg) => boolean, from = 0): number => {
+  const i = messages.findIndex((m, idx) => idx >= from && match(m));
+  if (i < 0) {
+    throw new Error('test setup: no such message in the script');
+  }
+  return i;
+};
+/** `message_start`, first content delta and `message_delta` arrival times of call `id` in a scripted stream. */
+const timesOf = (messages: Msg[], id: string): { startedAt: Date; firstContentAt: Date; completedAt: Date } => {
+  const s = indexOf(
+    messages,
+    m => isEvent(m, 'message_start') && (m.event as { message: { id: string } }).message.id === id,
+  );
+  return {
+    startedAt: arrival(s),
+    firstContentAt: arrival(indexOf(messages, m => isEvent(m, 'content_block_delta'), s)),
+    completedAt: arrival(indexOf(messages, m => isEvent(m, 'message_delta'), s)),
+  };
+};
 
 type Call = { prompt: unknown; options: Record<string, unknown> };
 
@@ -200,6 +316,7 @@ describe('AgentSdkRuntime', () => {
         allowedTools: TOOLS,
         permissionMode: 'dontAsk',
         persistSession: true,
+        includePartialMessages: true,
         model: 'sonnet',
         effort: 'low',
         maxTurns: 8,
@@ -327,26 +444,138 @@ describe('AgentSdkRuntime', () => {
     });
   });
 
+  describe('a real turn (captured SDK stream)', () => {
+    const REAL_TOOLS = ['mcp__coach__log_sets'];
+    const REPLY = 'I logged both bench press sets:\n- 80 kg × 8\n- 85 kg × 6';
+    const TOOL_REPLY = '# Today\nSet 1: 8 reps @ 80 kg — Bench press\nSet 2: 6 reps @ 85 kg — Bench press';
+    const SETS_INPUT = {
+      sets: [
+        { exercise: 'Bench press', weight: 80, reps: 8 },
+        { exercise: 'Bench press', weight: 85, reps: 6 },
+      ],
+    };
+
+    it('maps the captured partial-message stream: one event per API call, final usage from its message_delta', async () => {
+      const { rt } = build(loadFixture('sdk-turn-partial.json'));
+
+      const r = await rt.run(turn({ allowedTools: REAL_TOOLS }));
+
+      // Stream indices in the fixture: message_start 2 / 20, first content_block_delta 4 / 22, message_delta 15 / 32,
+      // tool result 18.
+      const expectedEvents: CoachTurnEvent[] = [
+        {
+          kind: 'assistant',
+          messageId: 'msg_011ChjAsgVhkPaj5jdpAXjAX',
+          requestId: 'req_011ChjAsgN28SJmj9gXCRzaS',
+          model: 'claude-sonnet-5-5',
+          text: '',
+          toolUses: [{ id: 'toolu_014bM2BkapJd2dx6Ltwkfkh9', name: 'mcp__coach__log_sets', input: SETS_INPUT }],
+          // The assistant frame says output_tokens 24 (the message_start snapshot); 103 is the final count.
+          usage: {
+            inputTokens: 2,
+            outputTokens: 103,
+            cacheCreationInputTokens: 406,
+            cacheReadInputTokens: 671,
+            cacheCreation5mInputTokens: 0,
+            cacheCreation1hInputTokens: 406,
+          },
+          stopReason: 'tool_use',
+          startedAt: arrival(2),
+          firstContentAt: arrival(4),
+          completedAt: arrival(15),
+        },
+        {
+          kind: 'tool_result',
+          toolUseId: 'toolu_014bM2BkapJd2dx6Ltwkfkh9',
+          toolName: 'mcp__coach__log_sets',
+          result: TOOL_REPLY,
+          isError: false,
+          receivedAt: arrival(18),
+        },
+        {
+          kind: 'assistant',
+          messageId: 'msg_011ChjAsmyc4EpJBo4JuEHSM',
+          requestId: 'req_011ChjAsmqft7kz9HjVdqT2W',
+          model: 'claude-sonnet-5-5',
+          text: REPLY,
+          toolUses: [],
+          usage: {
+            inputTokens: 2,
+            outputTokens: 32,
+            cacheCreationInputTokens: 164,
+            cacheReadInputTokens: 1077,
+            cacheCreation5mInputTokens: 0,
+            cacheCreation1hInputTokens: 164,
+          },
+          stopReason: 'end_turn',
+          startedAt: arrival(20),
+          firstContentAt: arrival(22),
+          completedAt: arrival(32),
+        },
+      ];
+      expect(r).toEqual({
+        sessionId: 'a62a1f98-2f78-4131-b420-cae7b4bd406d',
+        replyText: REPLY,
+        toolCalls: [
+          {
+            id: 'toolu_014bM2BkapJd2dx6Ltwkfkh9',
+            name: 'mcp__coach__log_sets',
+            input: SETS_INPUT,
+            result: TOOL_REPLY,
+            isError: false,
+          },
+        ],
+        events: expectedEvents,
+        totalUsage: {
+          inputTokens: 4,
+          outputTokens: 135,
+          cacheCreationInputTokens: 570,
+          cacheReadInputTokens: 1748,
+          cacheCreation5mInputTokens: 0,
+          cacheCreation1hInputTokens: 570,
+        },
+        costUsd: 0.0039389,
+        durationMs: 2876,
+        durationApiMs: 3175,
+        numTurns: 2,
+        rateLimit: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 1796514600 },
+      });
+    });
+
+    it('a stream without partial messages (no message_start / message_delta) fails loudly, naming the call', async () => {
+      const { rt } = build(loadFixture('sdk-turn.json'));
+
+      await expect(rt.run(turn({ allowedTools: REAL_TOOLS }))).rejects.toThrow(/msg_011ChjArjWW2vFBJ4c8G3Tbv/);
+    });
+  });
+
   describe('result mapping', () => {
-    it('maps a streamed turn: events in stream order, one per API message, usage of its last frame', async () => {
+    it('maps a scripted turn: events in stream order, frames merged per call, usage and stop reason of message_delta', async () => {
       const messages = [
         init(),
-        frame('msg_1', text('Logging your sets.'), usage(1200, 3, 0, 1100), { requestId: 'req_1' }),
-        frame('msg_1', toolUse('tu1', 'mcp__coach__log_sets', { sets: [{ reps: 8 }] }), usage(1200, 3, 0, 1100), {
-          requestId: 'req_1',
-        }),
-        frame('msg_1', toolUse('tu2', 'mcp__coach__get_today', {}), usage(1200, 87, 0, 1100), {
-          requestId: 'req_1',
-          stopReason: 'tool_use',
-        }),
+        ...apiCall(
+          'msg_1',
+          [
+            text('Logging your sets.'),
+            toolUse('tu1', 'mcp__coach__log_sets', { sets: [{ reps: 8 }] }),
+            toolUse('tu2', 'mcp__coach__get_today', {}),
+          ],
+          { input: 1200, output: 87, cacheRead: 1100 },
+          { requestId: 'req_1', stopReason: 'tool_use' },
+        ),
         toolResult('tu1', [{ type: 'text', text: 'Set 1 logged' }]),
         toolResult('tu2', 'boom', true),
         rateLimit({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.1 }),
         rateLimit({ status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.9 }),
-        frame('msg_2', text('Done: '), usage(1500, 2, 300, 1200), { requestId: 'req_2' }),
-        frame('msg_2', text('4 sets.'), usage(1500, 20, 300, 1200), { requestId: 'req_2', stopReason: 'end_turn' }),
-        success(),
+        ...apiCall(
+          'msg_2',
+          [text('Done: '), text('4 sets.')],
+          { input: 1500, output: 20, cache5m: 300, cacheRead: 1200 },
+          { requestId: 'req_2', stopReason: 'end_turn' },
+        ),
+        success({ usage: usage({ input: 2700, output: 107, cache5m: 300, cacheRead: 2300 }) }),
       ];
+      const firstResult = indexOf(messages, m => m.type === 'user');
       const { rt } = build(messages);
 
       const r = await rt.run(turn());
@@ -362,9 +591,16 @@ describe('AgentSdkRuntime', () => {
             { id: 'tu1', name: 'mcp__coach__log_sets', input: { sets: [{ reps: 8 }] } },
             { id: 'tu2', name: 'mcp__coach__get_today', input: {} },
           ],
-          usage: { inputTokens: 1200, outputTokens: 87, cacheCreationInputTokens: 0, cacheReadInputTokens: 1100 },
+          usage: {
+            inputTokens: 1200,
+            outputTokens: 87,
+            cacheCreationInputTokens: 0,
+            cacheReadInputTokens: 1100,
+            cacheCreation5mInputTokens: 0,
+            cacheCreation1hInputTokens: 0,
+          },
           stopReason: 'tool_use',
-          receivedAt: arrival(3),
+          ...timesOf(messages, 'msg_1'),
         },
         {
           kind: 'tool_result',
@@ -372,7 +608,7 @@ describe('AgentSdkRuntime', () => {
           toolName: 'mcp__coach__log_sets',
           result: 'Set 1 logged',
           isError: false,
-          receivedAt: arrival(4),
+          receivedAt: arrival(firstResult),
         },
         {
           kind: 'tool_result',
@@ -380,7 +616,7 @@ describe('AgentSdkRuntime', () => {
           toolName: 'mcp__coach__get_today',
           result: 'boom',
           isError: true,
-          receivedAt: arrival(5),
+          receivedAt: arrival(firstResult + 1),
         },
         {
           kind: 'assistant',
@@ -389,11 +625,26 @@ describe('AgentSdkRuntime', () => {
           model: 'claude-sonnet',
           text: 'Done: 4 sets.',
           toolUses: [],
-          usage: { inputTokens: 1500, outputTokens: 20, cacheCreationInputTokens: 300, cacheReadInputTokens: 1200 },
+          usage: {
+            inputTokens: 1500,
+            outputTokens: 20,
+            cacheCreationInputTokens: 300,
+            cacheReadInputTokens: 1200,
+            cacheCreation5mInputTokens: 300,
+            cacheCreation1hInputTokens: 0,
+          },
           stopReason: 'end_turn',
-          receivedAt: arrival(9),
+          ...timesOf(messages, 'msg_2'),
         },
       ];
+      const expectedTotal: CoachUsage = {
+        inputTokens: 2700,
+        outputTokens: 107,
+        cacheCreationInputTokens: 300,
+        cacheReadInputTokens: 2300,
+        cacheCreation5mInputTokens: 300,
+        cacheCreation1hInputTokens: 0,
+      };
       expect(r).toEqual({
         sessionId: SESSION_ID,
         replyText: 'final reply',
@@ -408,7 +659,7 @@ describe('AgentSdkRuntime', () => {
           { id: 'tu2', name: 'mcp__coach__get_today', input: {}, result: 'boom', isError: true },
         ],
         events: expectedEvents,
-        totalUsage: { inputTokens: 30, outputTokens: 9, cacheCreationInputTokens: 4, cacheReadInputTokens: 21 },
+        totalUsage: expectedTotal,
         costUsd: 0.0123,
         durationMs: 1500,
         durationApiMs: 1200,
@@ -417,12 +668,12 @@ describe('AgentSdkRuntime', () => {
       });
     });
 
-    it('never sums usage over the frames of one message, even when a later frame reports fewer tokens', async () => {
+    it('the usage of a call is its message_delta usage, not the assistant snapshot, even when the snapshot is larger', async () => {
+      const final: Tokens = { input: 900, output: 12, cache1h: 10, cacheRead: 800 };
       const { rt } = build([
         init(),
-        frame('msg_1', text('Hi'), usage(900, 50, 10, 800)),
-        frame('msg_1', text(' there'), usage(900, 12, 10, 800), { stopReason: 'end_turn' }),
-        success(),
+        ...apiCall('msg_1', [text('Hi'), text(' there')], final, { snapshotOutput: 50 }),
+        success({ usage: usage(final) }),
       ]);
 
       const r = await rt.run(turn());
@@ -431,13 +682,86 @@ describe('AgentSdkRuntime', () => {
       expect(r.events[0]).toMatchObject({
         kind: 'assistant',
         text: 'Hi there',
-        usage: { inputTokens: 900, outputTokens: 12, cacheCreationInputTokens: 10, cacheReadInputTokens: 800 },
+        usage: {
+          inputTokens: 900,
+          outputTokens: 12,
+          cacheCreationInputTokens: 10,
+          cacheReadInputTokens: 800,
+          cacheCreation5mInputTokens: 0,
+          cacheCreation1hInputTokens: 10,
+        },
       });
     });
 
     it('a turn without rate-limit events reports none', async () => {
-      const { rt } = build([init(), frame('msg_1', text('Hello'), usage(10, 2)), success()]);
+      const { rt } = build([
+        init(),
+        ...apiCall('msg_1', [text('Hello')], { input: 10, output: 2 }),
+        success({ usage: usage({ input: 10, output: 2 }) }),
+      ]);
       expect((await rt.run(turn())).rateLimit).toBeNull();
+    });
+  });
+
+  describe('usage accounting fails loudly', () => {
+    const twoCalls = [
+      init(),
+      ...apiCall(
+        'msg_1',
+        [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
+        { input: 3, output: 40, cache1h: 500, cacheRead: 100 },
+        { stopReason: 'tool_use' },
+      ),
+      toolResult('tu1', 'Set 1 logged'),
+      ...apiCall('msg_2', [text('Logged.')], { input: 2, output: 9, cache1h: 60, cacheRead: 600 }),
+    ];
+    const matching: Tokens = { input: 5, output: 49, cache1h: 560, cacheRead: 700 };
+
+    it('the scripted two-call turn with a matching result succeeds (control for the cases below)', async () => {
+      const { rt } = build([...twoCalls, success({ usage: usage(matching) })]);
+
+      const r = await rt.run(turn());
+
+      expect(r.totalUsage).toEqual({
+        inputTokens: 5,
+        outputTokens: 49,
+        cacheCreationInputTokens: 560,
+        cacheReadInputTokens: 700,
+        cacheCreation5mInputTokens: 0,
+        cacheCreation1hInputTokens: 560,
+      });
+    });
+
+    it.each([
+      ['output', { ...matching, output: 50 }],
+      ['input', { ...matching, input: 6 }],
+      ['cache read', { ...matching, cacheRead: 699 }],
+      ['cache write', { ...matching, cache1h: 561 }],
+    ] as const)(
+      'a result whose %s tokens differ from the sum of the per-call usages throws',
+      async (_field, tokens) => {
+        const { rt } = build([...twoCalls, success({ usage: usage(tokens) })]);
+
+        await expect(rt.run(turn())).rejects.toThrow(/usage/i);
+      },
+    );
+
+    it('a call that never got its message_delta throws, naming the call', async () => {
+      const { rt } = build([
+        init(),
+        ...apiCall(
+          'msg_1',
+          [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
+          { input: 3, output: 40 },
+          { stopReason: 'tool_use', withDelta: false },
+        ),
+        toolResult('tu1', 'Set 1 logged'),
+        ...apiCall('msg_2', [text('Logged.')], { input: 2, output: 9 }),
+        // Equal to the sum with msg_1's snapshot usage (output 1), so only the missing message_delta can fail it.
+        success({ usage: usage({ input: 5, output: 10 }) }),
+      ]);
+
+      await expect(rt.run(turn())).rejects.toThrow(/msg_1/);
     });
   });
 
@@ -445,10 +769,12 @@ describe('AgentSdkRuntime', () => {
     /** A first API call that logged a set, then a failing second call. */
     const before = [
       init(),
-      frame('msg_1', toolUse('tu1', 'mcp__coach__log_sets', { sets: [] }), usage(1000, 40), {
-        requestId: 'req_1',
-        stopReason: 'tool_use',
-      }),
+      ...apiCall(
+        'msg_1',
+        [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
+        { input: 1000, output: 40 },
+        { requestId: 'req_1', stopReason: 'tool_use' },
+      ),
       toolResult('tu1', 'Set 1 logged'),
     ];
     const partial: CoachTurnEvent[] = [
@@ -459,9 +785,16 @@ describe('AgentSdkRuntime', () => {
         model: 'claude-sonnet',
         text: '',
         toolUses: [{ id: 'tu1', name: 'mcp__coach__log_sets', input: { sets: [] } }],
-        usage: { inputTokens: 1000, outputTokens: 40, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 },
+        usage: {
+          inputTokens: 1000,
+          outputTokens: 40,
+          cacheCreationInputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreation5mInputTokens: 0,
+          cacheCreation1hInputTokens: 0,
+        },
         stopReason: 'tool_use',
-        receivedAt: arrival(1),
+        ...timesOf(before, 'msg_1'),
       },
       {
         kind: 'tool_result',
@@ -469,12 +802,12 @@ describe('AgentSdkRuntime', () => {
         toolName: 'mcp__coach__log_sets',
         result: 'Set 1 logged',
         isError: false,
-        receivedAt: arrival(2),
+        receivedAt: arrival(before.length - 1),
       },
     ];
-    /** The CLI's synthetic message for a failed API call, then the error result. */
+    /** The CLI's synthetic message for a failed API call (no stream events around it), then the error result. */
     const apiError = (error: string, message: string): Msg[] => [
-      frame('msg_err', text(`API Error: ${message}`), usage(0, 0), {
+      frame('msg_err', text(`API Error: ${message}`), usage({ input: 0, output: 0 }), {
         error,
         model: '<synthetic>',
         stopReason: 'stop_sequence',
@@ -549,9 +882,12 @@ describe('AgentSdkRuntime', () => {
         const controller = params.options.abortController as AbortController;
         return (async function* () {
           yield init();
-          yield frame('msg_1', toolUse('tu1', 'mcp__coach__log_sets', { sets: [] }), usage(1000, 40), {
-            stopReason: 'tool_use',
-          });
+          yield* apiCall(
+            'msg_1',
+            [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
+            { input: 1000, output: 40 },
+            { stopReason: 'tool_use' },
+          );
           yield toolResult('tu1', 'Set 1 logged');
           await new Promise<never>((_resolve, reject) => {
             controller.signal.addEventListener('abort', () =>
@@ -600,7 +936,11 @@ describe('AgentSdkRuntime', () => {
 
     it('a turn that finished in time is never aborted afterwards', async () => {
       jest.useFakeTimers();
-      const { rt, calls } = build([init(), frame('msg_1', text('Hello'), usage(10, 2)), success()]);
+      const { rt, calls } = build([
+        init(),
+        ...apiCall('msg_1', [text('Hello')], { input: 10, output: 2 }),
+        success({ usage: usage({ input: 10, output: 2 }) }),
+      ]);
 
       await rt.run(turn());
       await jest.advanceTimersByTimeAsync(AGENT_TURN_TIMEOUT_MS * 2);

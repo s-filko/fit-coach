@@ -720,3 +720,39 @@ current code; no production bug was exposed.
   and local `getSessionInfo` probe (T10a live harness).
 - Gate: `type-check`, `lint` (0 errors), `format:check`, `test:unit` (203 suites, 2077 tests), `test:scenarios` (33
   suites, 534 tests + 1 todo) green.
+
+### T7c-fix (red)
+
+- Test agent 2026-12-06, not committed. Cause: a real SDK stream (Agent SDK 0.3.337, subscription auth, one turn =
+  a `log_sets` call, then a text reply) shows the T7c rule "usage from the last assistant frame" is wrong. The
+  `usage` on an `assistant` message is the `message_start` snapshot (output 24 there, 103 final); the final per-call
+  usage arrives only in the `stream_event` `message_delta` (no message id; it belongs to the preceding
+  `message_start`, whose id equals the assistant messages' `message.id`); the per-call final usages sum to
+  `result.usage` (output 103 + 32 = 135); cache writes are split into 5 m / 1 h TTL.
+- Fixtures (sanitised captures, paths replaced by `/srv/coach-agent/...`):
+  `src/infra/agent/__tests__/fixtures/sdk-turn-partial.json` (`includePartialMessages: true`) and `sdk-turn.json`
+  (without partial messages).
+- Contract the tests fix (`agent-sdk.runtime.unit.test.ts`, 36 tests, every earlier case kept):
+  - Options gain `includePartialMessages: true`.
+  - Events are grouped per API call by the `message_start` id. `CoachAssistantEvent`: `usage` = that call's
+    `message_delta` usage; `stopReason` = `message_delta.delta.stop_reason` (assistant frames carry `null`);
+    `receivedAt` is replaced by `startedAt` (`message_start`), `firstContentAt: Date | null` (first
+    `content_block_delta`, time to first token) and `completedAt` (`message_delta`); `requestId` from the assistant
+    frames. Text and tool uses still come from the assistant frames.
+  - `CoachUsage` gains `cacheCreation5mInputTokens` and `cacheCreation1hInputTokens` (per call and in `totalUsage`;
+    `message_delta` carries the split only per iteration, `message_start` and `result.usage` carry `cache_creation`).
+  - On a success result: a call without `message_delta` throws naming the call; the per-call sum differing from
+    `result.usage` in any field throws (message matches `/usage/i`); an assistant message with no `message_start`
+    (a stream without partial messages) throws naming the message id. The CLI's synthetic error message (assistant
+    `error` set, no stream events) still classifies the typed failures.
+- Red (real, on the unchanged code): `TS2561: Object literal may only specify known properties, but
+  'cacheCreation5mInputTokens' does not exist in type 'CoachUsage'` (test lines 479, 507, 599, 633, 645, 793). With
+  type diagnostics off: 17 failed, 19 passed — e.g. the real fixture: `- "outputTokens": 103` / `+ "outputTokens":
+  24`, `- "stopReason": "tool_use"` / `+ "stopReason": null`, `- "startedAt": …` / `+ "receivedAt": …`; options:
+  missing `includePartialMessages`; the usage-mismatch, missing-`message_delta` and no-partial-stream cases:
+  `Received promise resolved instead of rejected`.
+- Other suites: `test:unit` 202 of 203 suites green (2049 tests); the only failing suite is this file.
+- Satisfiability: 36/36 green against a throwaway runtime kept outside the repository.
+- Green (implementer 2026-12-06): `agent-sdk.runtime` unit 36/36 (no test edited); gate `type-check`, `lint` (0 errors,
+  1355 warnings, unchanged), `format:check`, `test:unit` (203 suites, 2085 tests), `test:scenarios` (33 suites, 534
+  tests + 1 todo) green.

@@ -23,6 +23,10 @@ export interface CoachUsage {
   outputTokens: number;
   cacheCreationInputTokens: number;
   cacheReadInputTokens: number;
+  /** Part of `cacheCreationInputTokens` written with the 5-minute TTL. */
+  cacheCreation5mInputTokens: number;
+  /** Part of `cacheCreationInputTokens` written with the 1-hour TTL. */
+  cacheCreation1hInputTokens: number;
 }
 
 export interface CoachToolCall {
@@ -41,7 +45,7 @@ export interface CoachRateLimit {
   utilization?: number;
 }
 
-/** One model call of the turn; frames of one API message are merged, usage is that of the last frame (never summed). */
+/** One model call: text and tool uses merged from its frames, usage and stop reason from its `message_delta`. */
 export interface CoachAssistantEvent {
   kind: 'assistant';
   /** API message id, the grouping key of the streamed frames. */
@@ -54,8 +58,12 @@ export interface CoachAssistantEvent {
   toolUses: { id: string; name: string; input: unknown }[];
   usage: CoachUsage;
   stopReason: string | null;
-  /** Arrival time of the call's last frame. */
-  receivedAt: Date;
+  /** Arrival of the call's `message_start`. */
+  startedAt: Date;
+  /** Arrival of the first content delta (time to first token), null when the call streamed none. */
+  firstContentAt: Date | null;
+  /** Arrival of the call's `message_delta`. */
+  completedAt: Date;
 }
 
 export interface CoachToolResultEvent {
