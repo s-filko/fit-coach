@@ -249,7 +249,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       ...this.baseOptions(job.model, [], abortController),
       systemPrompt: job.systemPrompt,
       persistSession: false,
-      outputFormat: { type: 'json_schema', schema: z.toJSONSchema(job.schema) },
+      outputFormat: { type: 'json_schema', schema: z.toJSONSchema(job.schema, { target: 'draft-7' }) },
     };
   }
 

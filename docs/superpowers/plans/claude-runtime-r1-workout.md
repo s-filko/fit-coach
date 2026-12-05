@@ -1281,3 +1281,32 @@ current code; no production bug was exposed.
 - `AgentSdkRuntime` creates `<configDir>/workdir` at construction (boot) and checks both directories are writable
   (`EACCES` at boot, not on the first turn).
 - D32 deletions committed with this task, as listed under "T8b–T8c (red)".
+
+### T12a-fix (red)
+
+- Bug (orchestrator, live local run 2026-12-06, real CLI): every session-close job fails with `Claude Code process
+  exited with code 1. stderr: Error: --json-schema is not a valid JSON Schema: no schema with key or ref
+  "https://json-schema.org/draft/2020-12/schema"`. `runJob` sends `z.toJSONSchema(job.schema)`, whose default target
+  writes the draft 2020-12 `$schema` URI; the CLI's validator knows draft-07 only. The unit fake never validated the
+  schema, so T12a went green with it.
+- Probe (test agent 2026-12-06, scratch script outside the repo, real CLI through SDK 0.3.337, zod 4.3.6, model
+  `haiku`, fresh empty `CLAUDE_CONFIG_DIR`, env = PATH, HOME, OAuth token, config dir only). Inputs: the episode note
+  schema and the facts schema (`FactOperationSchema` from `domain/conversation/episode.ts` extended as in
+  `facts.job.ts`: nested array of strict objects, optional fields, enums, `format: uuid` with `pattern`, `minLength`).
+  | variant | note | facts |
+  |---|---|---|
+  | `z.toJSONSchema(s)` (2020-12 URI) | exit 1, the error above | exit 1, the error above |
+  | `z.toJSONSchema(s, {target: 'draft-7'})` | `success`, output parses | `success`, output parses |
+  | default output without `$schema` | `success`, output parses | `success`, output parses |
+  For both schemas the draft-7 output and the stripped default output differ only in the `$schema` line.
+- Tests (`src/infra/agent/__tests__/agent-sdk.runtime.job.unit.test.ts`, now 15): for the test schema, the real
+  `EpisodeNoteOutputSchema` and the real `FactsJobOutputSchema`, `outputFormat.schema.$schema` is absent or
+  `http://json-schema.org/draft-07/schema#` and no post-draft-07 keyword (`$defs`, `prefixItems`, `unevaluated*`,
+  `dependent*`, ...) appears anywhere (3 cases); the facts schema keeps its nested / optional / enum structure
+  (`required` of an operation = `op`, `evidence`; `factId` `format: uuid`; `additionalProperties: false` at both
+  levels) — a guard for the fix, green today.
+- Red (real, on the unchanged code): 3 failed, 12 passed in the suite, each `expect(received).toContain(expected)` —
+  `Expected value: "https://json-schema.org/draft/2020-12/schema"`, `Received array: [undefined,
+  "http://json-schema.org/draft-07/schema#"]`. The rest of `test:unit` green (206 of 207 suites). Type-check clean;
+  lint 0 errors; prettier clean.
+- Green (2026-12-06): `runJob` uses `z.toJSONSchema(job.schema, { target: 'draft-7' })`; type-check, lint, test:unit, test:scenarios green.

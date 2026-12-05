@@ -13,6 +13,9 @@ import { z } from 'zod';
 
 import { AgentLimitError, type CoachJob } from '@domain/conversation/ports';
 
+import { EpisodeNoteOutputSchema } from '@infra/agent/jobs/episode-note.job';
+import { FactsJobOutputSchema } from '@infra/agent/jobs/facts.job';
+
 import { type AgentQueryFn, AgentSdkRuntime, type AgentSessionInfoFn } from '../agent-sdk.runtime';
 
 type Msg = Record<string, unknown>;
@@ -233,6 +236,89 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
       required: expect.arrayContaining(['topics', 'openItems']),
       additionalProperties: false,
     });
+  });
+
+  /**
+   * T12a-fix: the CLI validates `--json-schema` against draft-07 and rejects the draft 2020-12 dialect URI that
+   * `z.toJSONSchema` emits by default ("no schema with key or ref https://json-schema.org/draft/2020-12/schema").
+   * Probed 2026-12-06 with the real CLI (SDK 0.3.337, haiku) on both job schemas: no `$schema` key and the draft-07
+   * URI are accepted; the 2020-12 URI fails the process with exit code 1.
+   */
+  const CLI_DIALECTS = [undefined, 'http://json-schema.org/draft-07/schema#'];
+  /** Keywords that exist only from draft 2019-09 / 2020-12 on; a draft-07 validator does not know them. */
+  const POST_DRAFT7_KEYWORDS = [
+    '$defs',
+    '$dynamicRef',
+    '$dynamicAnchor',
+    '$anchor',
+    'prefixItems',
+    'unevaluatedProperties',
+    'unevaluatedItems',
+    'dependentRequired',
+    'dependentSchemas',
+    'minContains',
+    'maxContains',
+  ];
+  const keysDeep = (node: unknown): string[] =>
+    node && typeof node === 'object'
+      ? Object.entries(node as Record<string, unknown>).flatMap(([k, v]) => [k, ...keysDeep(v)])
+      : [];
+
+  const sentSchema = async <T>(schema: z.ZodType<T>, output: T): Promise<Record<string, unknown>> => {
+    const { rt, calls } = build([init(), ...structuredCall(output), success({ structured_output: output })]);
+    await rt.runJob(job({ schema } as unknown as Partial<CoachJob<z.infer<typeof NoteSchema>>>));
+    return (calls[0]!.options.outputFormat as { schema: Record<string, unknown> }).schema;
+  };
+
+  const noteOutput = { topics: ['squats'], decisions: [], userState: [], trainingFeedback: [], openItems: [] };
+  const factsOutput = {
+    operations: [
+      {
+        op: 'add' as const,
+        category: 'physical_constraint' as const,
+        fact: 'Bad left knee.',
+        evidence: 'bad left knee',
+      },
+    ],
+  };
+
+  it.each([
+    ['the test schema', NoteSchema as z.ZodType<unknown>, { topics: [], openItems: [] }],
+    ['the episode note schema', EpisodeNoteOutputSchema as z.ZodType<unknown>, noteOutput],
+    ['the facts schema', FactsJobOutputSchema as z.ZodType<unknown>, factsOutput],
+  ])('sends %s in a JSON Schema dialect the CLI accepts (draft-07, not 2020-12)', async (_name, schema, output) => {
+    const sent = await sentSchema(schema, output);
+
+    expect(CLI_DIALECTS).toContain(sent.$schema);
+    expect(keysDeep(sent).filter(k => POST_DRAFT7_KEYWORDS.includes(k))).toEqual([]);
+  });
+
+  it('keeps the nested, optional and enum structure of the facts schema in the sent schema', async () => {
+    const sent = await sentSchema(FactsJobOutputSchema as z.ZodType<unknown>, factsOutput);
+
+    expect(sent).toMatchObject({
+      type: 'object',
+      required: ['operations'],
+      additionalProperties: false,
+      properties: {
+        operations: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              op: { enum: ['add', 'confirm', 'update', 'retract'] },
+              factId: { type: 'string', format: 'uuid' },
+              evidence: { type: 'string', minLength: 1 },
+              ttlDays: { type: 'integer' },
+              explicitPermanent: { type: 'boolean' },
+            },
+          },
+        },
+      },
+    });
+    const item = (sent.properties as { operations: { items: { required: string[] } } }).operations.items;
+    expect([...item.required].sort()).toEqual(['evidence', 'op']);
   });
 
   it('runs on the model the job names', async () => {
