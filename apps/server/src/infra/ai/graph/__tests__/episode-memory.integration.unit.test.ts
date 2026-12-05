@@ -5,13 +5,14 @@
  * the reducer assigned an id to every persisted message (compaction removes
  * by id). MemorySaver + a mocked model — no provider involved.
  */
-import { AIMessage, HumanMessage, type BaseMessage, ToolMessage } from '@langchain/core/messages';
+import { AIMessage, type BaseMessage, HumanMessage, ToolMessage } from '@langchain/core/messages';
 import { MemorySaver } from '@langchain/langgraph';
 
 import type { ConversationRunRecord } from '@domain/conversation/ports';
 
 import { buildConversationGraph, type ConversationGraphDeps } from '../conversation.graph';
-import { USER, ctxConfig } from './graph-test-support';
+
+import { ctxConfig, USER } from './graph-test-support';
 
 /** Run 1 calls save_timezone; run 2 replies with plain text. */
 jest.mock('@infra/ai/model.factory', () => {
@@ -54,7 +55,8 @@ function makeDeps(): ConversationGraphDeps {
     embeddingService: { embed: jest.fn().mockResolvedValue(new Array(384).fill(0)) } as never,
     userService: {
       getUser: jest.fn().mockResolvedValue(USER),
-      updateProfileData: jest.fn(),
+      // The real service returns the updated user row; save_timezone reads it.
+      updateProfileData: jest.fn(async (_userId: string, data: object) => ({ ...USER, ...data })),
       isRegistrationComplete: jest.fn().mockReturnValue(true),
       needsRegistration: jest.fn().mockReturnValue(false),
       upsertUser: jest.fn(),

@@ -81,6 +81,16 @@ export const FIELD_LABELS: Record<ProfileDataKey, string> = {
   fitnessGoal: 'training goal',
 };
 
+/** The profile fields that must be stored before registration can be completed. */
+export const REQUIRED_FIELDS: readonly ProfileDataKey[] = [
+  'age',
+  'gender',
+  'height',
+  'weight',
+  'fitnessLevel',
+  'fitnessGoal',
+];
+
 /** Short validation hints for invalid fields (e.g. "age: 10–120 years"). */
 export const FIELD_HINTS: Record<ProfileDataKey, string> = {
   age: '10–120 years',

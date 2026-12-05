@@ -12,8 +12,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { ok, userError } from '@domain/conversation/tool-outcome';
+import { userError } from '@domain/conversation/tool-outcome';
 import type { IUserService } from '@domain/user/ports';
+
+import { saveProfileOp } from '@infra/agent/ops/profile.op';
 
 import { userIdOf } from './format-exercise-summary';
 
@@ -31,8 +33,7 @@ export function buildSetLanguageTool(deps: SetLanguageToolDeps) {
         return userError('Error: could not identify user. Please try again.');
       }
 
-      await userService.updateProfileData(userId, { languageCode: input.language });
-      return ok(`Language switched to ${input.language}.`);
+      return saveProfileOp({ userService }, { userId }, { language: input.language });
     },
     {
       name: 'set_language',

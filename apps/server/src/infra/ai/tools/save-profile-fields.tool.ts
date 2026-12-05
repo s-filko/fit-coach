@@ -1,13 +1,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { ok, userError } from '@domain/conversation/tool-outcome';
+import { userError } from '@domain/conversation/tool-outcome';
 import type { IUserService } from '@domain/user/ports';
-import {
-  FIELD_LABELS,
-  type ProfileDataKey,
-  validateExtractedFields,
-} from '@domain/user/services/registration.validation';
+
+import { saveProfileOp } from '@infra/agent/ops/profile.op';
 
 import { userIdOf } from './format-exercise-summary';
 
@@ -33,26 +30,7 @@ export function buildSaveProfileFieldsTool(deps: SaveProfileFieldsToolDeps) {
         return userError('Error: could not identify user. Please try again.');
       }
 
-      // Reuse strict validators from registration.validation.ts
-      const validated = validateExtractedFields(input as Record<string, unknown>);
-      const fieldsToSave = Object.fromEntries(Object.entries(validated).filter(([, v]) => v !== undefined));
-
-      // Save firstName separately if provided
-      if (typeof input.firstName === 'string' && input.firstName.trim()) {
-        fieldsToSave.firstName = input.firstName.trim();
-      }
-
-      if (Object.keys(fieldsToSave).length === 0) {
-        return userError('No valid fields to save. Please provide at least one profile field.');
-      }
-
-      await userService.updateProfileData(userId, fieldsToSave);
-
-      const saved = Object.keys(fieldsToSave)
-        .map(k => FIELD_LABELS[k as ProfileDataKey] ?? k)
-        .join(', ');
-
-      return ok(`Saved: ${saved}`);
+      return saveProfileOp({ userService }, { userId }, input);
     },
     {
       name: 'save_profile_fields',

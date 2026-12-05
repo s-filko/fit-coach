@@ -9,7 +9,7 @@
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
-import { llmError, systemError, type ToolOutcome } from '@domain/conversation/tool-outcome';
+import { llmError, systemError } from '@domain/conversation/tool-outcome';
 import type {
   IEmbeddingService,
   IExerciseRepository,
@@ -25,8 +25,14 @@ import { listFactsOp } from '@infra/agent/ops/list-facts.op';
 import { type LogSetInput, logSetOp } from '@infra/agent/ops/log-set.op';
 import { manageFactOp } from '@infra/agent/ops/manage-fact.op';
 import { CATEGORIES, EQUIPMENT, MUSCLE_GROUPS, searchExercisesOp } from '@infra/agent/ops/search-exercises.op';
+import {
+  guarded as guardedTool,
+  outcomeText,
+  reply,
+  todaySnapshot,
+  type ToolReply,
+} from '@infra/agent/tools/tool-support';
 import { formatSetData } from '@infra/ai/prompts/blocks/set-format';
-import { renderTodaySnapshot } from '@infra/ai/prompts/blocks/today-snapshot';
 
 import { createLogger } from '@shared/logger';
 import { isDatabaseFailure } from '@shared/pg-error-cause';
@@ -66,27 +72,9 @@ export interface WorkoutToolsParams {
   deps: WorkoutToolDeps;
 }
 
-interface ToolReply {
-  [key: string]: unknown;
-  content: { type: 'text'; text: string }[];
-  isError?: boolean;
-}
-
 const MAX_SETS_PER_CALL = 20;
 const MAX_INCLINE_PCT = 30;
 const MAX_RPE = 10;
-
-const reply = (text: string, isError = false): ToolReply => ({
-  content: [{ type: 'text', text }],
-  ...(isError && { isError: true }),
-});
-
-function outcomeText(outcome: ToolOutcome): string {
-  if (outcome.ok) {
-    return outcome.summary;
-  }
-  return outcome.hint === undefined ? outcome.message : `${outcome.message} ${outcome.hint}`;
-}
 
 const logSetItem = z.object({
   exerciseId: z.string().uuid().optional().describe('Exercise UUID from the snapshot or a search result.'),
@@ -137,27 +125,15 @@ function invalidItem(item: LogSetInput): string | null {
 export function buildWorkoutTools({ userId, sessionId, deps }: WorkoutToolsParams) {
   const { trainingService } = deps;
 
-  async function snapshot(): Promise<string> {
-    const session = await trainingService.getSessionDetails(sessionId);
-    if (!session) {
-      throw new Error(`Workout session ${sessionId} not found while rendering the snapshot`);
-    }
-    return renderTodaySnapshot(session);
-  }
+  const snapshot = (): Promise<string> => todaySnapshot(trainingService, sessionId);
 
   /** A write's reply: what the call did, then the stored state. */
   async function writeReply(text: string, isError: boolean): Promise<ToolReply> {
     return reply(`${text}\n\n${await snapshot()}`, isError);
   }
 
-  async function guarded(name: string, fn: () => Promise<ToolReply>): Promise<ToolReply> {
-    try {
-      return await fn();
-    } catch (err) {
-      log.error({ err, sessionId, tool: name }, 'workout tool failed');
-      throw err;
-    }
-  }
+  const guarded = (name: string, fn: () => Promise<ToolReply>): Promise<ToolReply> =>
+    guardedTool(log, { sessionId }, name, fn);
 
   const logSets = tool(
     'log_sets',
@@ -175,7 +151,7 @@ export function buildWorkoutTools({ userId, sessionId, deps }: WorkoutToolsParam
         const stored: string[] = [];
         for (const [i, item] of args.sets.entries()) {
           // Sequential on purpose: set numbers and retro timing depend on the previous item being stored.
-          // eslint-disable-next-line no-await-in-loop
+
           const outcome = await logSetOp(deps, { userId, sessionId }, item);
           if (!outcome.ok) {
             const notTried = args.sets.length - i - 1;

@@ -1,10 +1,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { ok, userError } from '@domain/conversation/tool-outcome';
+import { userError } from '@domain/conversation/tool-outcome';
 import type { IUserService } from '@domain/user/ports';
 
-import { isValidTimezone } from '@shared/date-utils';
+import { saveProfileOp } from '@infra/agent/ops/profile.op';
 
 import { userIdOf } from './format-exercise-summary';
 
@@ -26,14 +26,7 @@ export function buildSaveTimezoneTool(deps: TimezoneToolDeps) {
         return userError('Error: could not identify user. Please try again.');
       }
 
-      if (!isValidTimezone(input.timezone)) {
-        return userError(
-          `Invalid timezone: "${input.timezone}". Please provide a valid IANA timezone like "Europe/Berlin" or "America/New_York".`,
-        );
-      }
-
-      await userService.updateProfileData(userId, { timezone: input.timezone });
-      return ok(`Timezone saved: ${input.timezone}`);
+      return saveProfileOp({ userService }, { userId }, { timezone: input.timezone });
     },
     {
       name: 'save_timezone',
