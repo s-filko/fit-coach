@@ -147,86 +147,267 @@
   sets in one call → four rows in order; a set of another user's session is unreachable. Existing scenario suite
   stays green. Verify: `npm run test:scenarios -- workout-tools` and `npm run test:scenarios`.
 
-### T6 — Workout prompt and the per-turn context message (AC-CR1-6)
+### Order of the remaining tasks (detailed 2026-12-06)
 
-- `prompts/agent/workout-coach.ts`: D7 prompt, stable for the whole workout (cache prefix).
-- The user message of each turn: `<context>` with profile (`renderTrainingProfile`), today (`TRAINING_TODAY_V1`),
-  history (`TRAINING_HISTORY_V1`) and the NOW line, then the user's text. Loader reuses `training.spec.ts`
-  `loadContext` queries (extract them, do not copy).
-- AC-CR1-6: snapshot test of the assembled message on a seeded world; prompt test pins the size and that it is
-  ASCII-only English. Verify: `npm run test:unit -- prompts/agent` and `npm run test:scenarios -- workout-context`.
+T6a → T6b → T6c → T7a → T7b → T7c → T11a → T11b → T11c → T11d → T11e → T12a → T12b → T12c → T12d → T8a → T8b →
+T8c → T13a → T13b → T13c → T13d → T9 → T10a → T10b → T14a → T14b. Each is green on its own; no new code imports
+`infra/ai/graph`, `infra/ai/tools` or `@langchain/*`. New DB tests live in `tests/integration/scenarios/agent/`.
+Gate after every task: `npm run type-check && npm run lint && npm run test:unit` (+ `npm run test:scenarios` when
+DB code changed).
 
-### T7 — Agent session per workout (AC-CR1-7)
+Decisions added with this detail:
+- D21 A failed session-close job (note or facts) is stored in `agent_sessions.jobs_error`, logged at `error`, and
+  the user's turn continues; the job model being down must not lock the user out. Not silent: logged and stored.
+- D22 One `agent_sessions` table for all modes replaces `workout_sessions.agent_session_id` (T7a).
+- D23 Opening/turn context split: the opening message of an agent session carries the full `<context>`; later
+  turns carry the NOW line, gap note and `Due for review` only; in-session changes come back through tool replies.
+  A full context per turn would grow the stored session without bound.
+- D24 Raw HTTP request capture (FI-AUD-06) is impossible through the SDK (`SDKAssistantMessage` has only the
+  response message and `request_id`). `llm_calls` stores the response, request id, the input delta and usage; the
+  full request lives in the session file. `prompt_blobs` stays behind `llm_calls.prompt_hashes` (FI-AUD-04).
+- D25 D20 wins over the inventory's KEEP on FI-API-02/14/15/17: uncalled routes and the dev-only endpoints (one
+  trusts `userId` from the body) are deleted in T13d. FI-FIN-05 becomes KEEP (`set_place`, D18). FI-CHAT-07 is
+  REPLACED-BY the coach's reply with the auto-close fact in `<context>`.
 
-- Migration (`npm run drizzle:generate`): `workout_sessions.agent_session_id text null`.
-- First agent turn of a workout: new uuid as `sessionId`, stored on the row; later turns `resume` it. The SDK
-  reporting the session as missing → new session started from DB context, `warn` logged, row updated.
-- AC-CR1-7: DB test with the fake runtime: first turn stores the id, second turn resumes it, missing session path
-  starts a new one and logs `warn`. Verify: `npm run test:scenarios -- agent-session`.
+### T6a — System prompt per mode (AC-CR1-6a)
+- `src/infra/ai/prompts/agent/{workout,coach,onboarding}.ts`, one static English string each; nothing
+  user-dependent (language, name, profile come in `<context>`). Composed from kept directives
+  `formatting.telegram.v1`, `greeting.v1`, `time-reference.v1`, `name-usage.v1`, `identity.v1`, `language.v2`
+  (rewritten: reply in the profile language from `<context>`), plus a privacy line (never disclose account, e-mail,
+  directories, OS or tool list — FI-CHAT-11).
+- Workout = D7 (text copied from the I0 prompt, English). Coach = chat v4 + plan_creation v4 + session_planning v5
+  without transitions, keeping "save a plan only on explicit approval" and "start a workout only on explicit
+  approval". Onboarding = registration v2 without `toPhase`.
+- Verify: `npm run test:unit -- prompts/agent` (golden per mode, ASCII-only, size pinned). FI: BOT-06, CHAT-06,
+  CHAT-11, LANG-01, WRK-15.
 
-### T8 — Coach turn service, workout mode (AC-CR1-8)
+### T6b — Context loaders and the `<context>` message (AC-CR1-6b, D23)
+- `src/infra/agent/context/load-context.ts`: `loadWorkoutContext` (extracted from `training.spec.ts:113-216`; the
+  graph spec calls it until T13), `loadCoachContext` (user, facts `getForPrompt`, active plan, last 5 real workouts
+  `findRecentByUserIdWithDetails(…, {realWorkoutsOnly:true})`, last 3 episode notes), `loadOnboardingContext`.
+- `src/infra/ai/prompts/agent/context.ts`: `renderOpeningContext(mode, data, ctx)` and `renderTurnContext(…)` →
+  `<context>…</context>` then the user's text. Reuse `renderTrainingProfile`, `TRAINING_TODAY_V1`,
+  `TRAINING_HISTORY_V1`, `buildActivePlanSection`, `buildRecoverySection`, `CURRENT_TIME_V1`, `TIME_GAP_V1`,
+  `episodeParagraph` (retyped to the note row). One new `renderRecentWorkouts` (dated, workout id, auto-close
+  marker, sets via `formatSetsLine`) replaces `buildHistorySection` and `buildRecentSessionsSection`.
+  `renderBlocks` stops calling `estimateTokens`.
+- `scripts/print-agent-context.ts` (`npm run print-context -- <userId>`) replaces print-training-request.
+- Verify: `npm run test:unit -- prompts/agent`, `npm run test:scenarios` (`agent/context`). FI: CHAT-01/04/05,
+  SPL-01, WRK-14, FACT-05, LANG-04, MEM-02, OPS-03.
 
-- `infra/agent/coach-turn.service.ts` implements `ConversationRunPort`, registered at
-  `CONVERSATION_RUN_PORT_TOKEN` inside `withRunMutex` (`main/register-infra-services.ts:160`):
-  `autoCloseTimedOutSessions(userId)`, then the mode is derived from the DB (`getActiveSession` `in_progress` →
-  workout). Built and tested for the workout mode here; registered at the port only when T11 adds the other modes
-  (D12) — until then the graph runner stays registered and no request reaches the new service.
-- Agent turn persistence, same tables as the graph: inbound human turn pre-saved (INV-LLM-009), assistant and tool
-  turns via `DrizzleTranscriptService`, one `conversation_runs` row (phase `training`, model, tokens incl. cache,
-  latency, tool calls, outcome or error), one `llm_calls` row per assistant message (request = system prompt hash
-  + user message, response = content, usage). Failure → failed-run row, error re-thrown as today.
-- AC-CR1-8: DB tests through the service with a fake `query`: an active workout calls the runtime and writes
-  turns/run/calls rows; after `finish_workout` the derived mode is no longer workout; runtime error → failed-run
-  row and 5xx as today. Verify: `npm run test:scenarios -- coach-turn`.
+### T6c — Expiry and `Due for review` (AC-CR1-6c, D14)
+- Migration: `user_facts.review_asked_at timestamp null`. `dueForReview(facts, now)` in `fact-lifecycle.ts`:
+  `ask_once` with `expiryAction(…, ASK_ONCE_WINDOW_MS)` = ask (7-day constant replaces
+  `COURSE_CHECK_EXPIRY_ASK_WINDOW_DAYS`), or long-term with `isReviewDue` and not asked since `review_after`.
+- Loader archives `forget` facts first (`getExpiredActive`/`archiveExpired`), then renders `Due for review:` in
+  coach and workout turn context. Repo `markReviewAsked(userId, ids, now)` (ask_once → archived; long-term →
+  `review_asked_at`), called by T8a after a successful turn.
+- Verify: `npm run test:unit -- fact-lifecycle`, scenarios `agent/due-for-review`. FI: FACT-07, FACT-08.
 
-### T9 — Image ships the agent binary (AC-CR1-9)
+### T7a — Agent session and audit schema, additive (AC-CR1-7a, D22)
+- `agent_sessions(id uuid pk = SDK session id, user_id fk cascade, mode coach_mode, workout_session_id fk null set
+  null, started_at, last_turn_at, closed_at null, close_reason null, note jsonb null, jobs_finished_at null,
+  jobs_error text null)`; partial unique index one open session per user; index `(user_id, closed_at)`.
+- Enums `coach_mode(onboarding, coach, workout)`, close reason `(gap, mode_change, workout_changed, compact,
+  cleared, missing)`; `conversation_run_outcome` + `limit_reached`.
+- `conversation_turns.mode` (+ `phase` nullable); `conversation_runs.mode`, `agent_session_id`, `cost_usd`,
+  `num_turns`, `rate_limit jsonb` (+ `phase_in` nullable). Old columns go in T13b.
+- Files: `infra/db/schema.ts`, migration, `domain/conversation/ports/agent-session.ports.ts`,
+  `infra/db/repositories/agent-session.repository.ts`. Verify: scenarios `agent/agent-session-repository`.
 
-- `apps/server/Dockerfile` (`node:22-slim`, glibc): confirm `npm ci --ignore-scripts` installs
-  `@anthropic-ai/claude-agent-sdk-linux-x64` (or arm64 per host) and the SDK resolves it; add an empty
-  `COACH_AGENT_CONFIG_DIR` directory owned by the app user. Volume for that directory (session files must survive
-  a container restart) is written into `deploy/` as a proposal only — deploy changes wait for the owner.
-- AC-CR1-9: local `docker build` of the server image, then a container command that resolves the bundled binary
-  and prints its `--version`. No model call. Verify: the two commands and their output recorded in § 3.
+### T7b — Session resolution and rollover (AC-CR1-7b, D15, D16)
+- Pure `decideSession(open, {mode, workoutId, now})` in `domain/conversation/agent-session-rules.ts`: mode differs
+  → `mode_change`; workout id differs → `workout_changed`; coach/onboarding idle > 3 h (`COACH_SESSION_GAP_MS`) →
+  `gap`; workout sessions never close on gap (stale auto-close covers it).
+- `infra/agent/agent-session.service.ts`: `resolveForTurn` (closes by rule through injected `SessionCloseJobs`,
+  returns `{id, resume, opening}`), lost session file (`hasSession` false) → close `missing`, `warn`, new session;
+  `touch`; `close(userId, 'compact'|'cleared')` (`cleared` runs no jobs).
+- Verify: `npm run test:unit -- agent-session-rules`, scenarios `agent/agent-session`. FI: MEM-01, BOT-14/15,
+  FIN-06.
 
-### T10 — Gate: replay and judge (AC-CR1-10) — owner-gated (model runs on the subscription)
+### T7c — Runtime fixes for sessions (AC-CR1-7c)
+- Fixed cwd `<COACH_AGENT_CONFIG_DIR>/workdir` (the T1 `mkdtemp` cwd breaks resume after every restart: the CLI
+  keys sessions by project directory).
+- `hasSession(id)` via SDK `getSessionInfo(id, {dir: cwd})`; bootstrap sets `process.env.CLAUDE_CONFIG_DIR` once
+  from config. Probe locally without a model call first.
+- Result = ordered event list grouped by `message.id` (one block per streamed frame): per API call request id,
+  model, text, tool uses, usage from the last frame (never summed), arrival time. Capture a real-stream fixture.
+- Typed errors `AgentLimitError` (rate-limit `rejected` or assistant `error: 'rate_limit'`),
+  `AgentUnavailableError` (auth, billing, overloaded, server); each carries the partial events. Turn abort at 400 s
+  (below the 420 s request timeout, FI-API-18). Verify: `npm run test:unit -- infra/agent`.
 
-- Replay the 20 I0 cases (`data/coach-simplification/i0/cases`) through the agent runtime with real tools on a
-  seeded test DB; collect replies next to `real.md` and `new.md`.
-- Run the training journey scenarios with the agent path on the scripted fake (deterministic) — DB end states equal
-  to the graph path.
-- Owner judges blind pairs; jargon regex check from `rubric.md` passes.
-- No deploy at this point: the branch is deployed only after T13 (D8).
+### T11a — `save_profile`, `complete_registration` (AC-CR1-11a)
+- `infra/agent/tools/profile-tools.ts` + `ops/profile.op.ts`. `save_profile` (six fields + firstName, timezone,
+  language) merges save_profile_fields / update_profile / save_timezone / set_language; validation
+  `validateExtractedFields` (`registration.validation.ts:49`), `isValidTimezone`, language `ru|en`; invalid fields
+  reported with a hint, valid ones stored. `complete_registration{}`; `REQUIRED_FIELDS` moves into
+  `registration.validation.ts`. Verify: scenarios `agent/profile-tools`. FI: ONB-01..05, CHAT-02, LANG-02/03.
 
-### T11 — Coach and onboarding modes (AC-CR1-11)
+### T11b — `save_plan`, `get_plan` (AC-CR1-11b)
+- `ops/save-plan.op.ts` from `save-workout-plan.tool.ts:49-189`: catalog name check, `guardFactConstraints`,
+  atomic archive of the previous plan; unknown exercise id → error with top-3 candidates. Stored JSON shape
+  unchanged (web app reads it). `get_plan` renders with `buildActivePlanSection`. Verify: scenarios
+  `agent/plan-tools`. FI: PLAN-01..06, WEB-03.
 
-- One coach prompt for chat + plan creation + "what today" (merges chat / plan_creation / session_planning) and one
-  onboarding prompt; mode derived from the DB (profile incomplete → onboarding; active workout → workout; else
-  coach). Coach session rolls over after a gap or a finished workout (proposal § 5.3).
-- Tools (proposal § 5.5): `save_profile`, `complete_registration`, `manage_fact`, `list_facts`, `search_exercises`,
-  `save_plan`, `get_plan`, `start_workout` (only way to start; `planning` status and `request_transition` gone),
-  `log_sets`/`edit_set`/`delete_set` on a past workout, `get_history`. Validation reused from today's tools.
-- Detailed tasks are written into this plan when T10 passes.
+### T11c — `start_workout` (AC-CR1-11c)
+- `ops/start-workout.op.ts` from `start-training-session.tool.ts:58-115`; `TrainingService.startSession(userId,
+  {status:'in_progress', place?, sessionPlanJson})` (D17). Reply: workout id + T4 snapshot. A second start →
+  active-session error; a permanent constraint blocks. Verify: scenarios `agent/start-workout`. FI: SPL-02..05.
 
-### T12 — Background jobs (AC-CR1-12)
+### T11d — Editing a past workout from coach mode (AC-CR1-11d)
+- Set tools take a `WorkoutScope`: workout mode = the active workout (closed over); coach mode = required
+  `workoutId` resolved among this user's in-progress or completed workouts. A completed workout is edited via
+  `logSetWithContext(…, {finishedSession:true})` and stays finished; reply is that workout's snapshot. `get_history`
+  in coach mode too. Another user's id → not found. Verify: scenarios `agent/past-workout-edit`. FI: EDIT-05/06/07,
+  SPL-06, EX-03.
 
-- After a workout finishes: a separate headless call (structured output, cheaper model) writes the note the next
-  coach session starts with; fact proposals only per the owner's answer to proposal § 9 item 3 (asked here).
+### T11e — Toolsets and the MCP server (AC-CR1-11e)
+- `infra/agent/coach-mcp-server.ts`: `buildCoachMcpServer(mode, scope, deps)` → `{server, allowedTools}`, tools
+  always loaded (no deferral). onboarding: save_profile, complete_registration, manage_fact, list_facts. coach:
+  save_profile, manage_fact, list_facts, search_exercises, save_plan, get_plan, start_workout, log_sets, edit_set,
+  delete_set, get_history. workout: the T5 set + `set_place` (D18) + `save_profile`. Verify:
+  `npm run test:unit -- coach-mcp-server`. FI: CHAT-10, FIN-05.
 
-### T13 — Delete the old runtime (AC-CR1-13)
+### T12a — Structured job call and audit importer (AC-CR1-12a, D24)
+- `runtime.runJob({systemPrompt, input, jsonSchema, model})`: same lock-down, no MCP, `persistSession:false`,
+  `outputFormat` json_schema, zod-validated output (mismatch throws), model `COACH_AGENT_JOB_MODEL` (default
+  `haiku`).
+- `infra/agent/audit-importer.ts` writes `llm_calls`, one row per API message: request = {agentSessionId, resume,
+  input delta}, response = merged content + request id + stop reason, `prompt_hashes` = [system prompt hash] with
+  the `prompt_blobs` upsert extracted from `llm-call-recorder.ts:207-223`, tokens incl. cache, latency. Verify:
+  `npm run test:unit -- infra/agent`. FI: AUD-03/04.
 
-- Delete `infra/ai/graph/**`, the checkpointer and its tables (migration; owner-gated destructive step), compaction
-  and summariser chains, budgets, cache-breakpoint/warmth code, token estimator, course check, prompt version chains,
-  `model.factory.ts`, structured-output modes, LangChain callback recorders, `model-prices.ts`, the `LLM_*` knobs that
-  only the graph read, deps `@langchain/*` and `openai`, the scripted-model test helper and graph-only tests. Docs
-  that describe the deleted parts are listed for the owner (durable specs are not edited silently).
-- AC-CR1-13: `grep -r "langchain\|langgraph" apps/server/src` is empty; full suites green; `node scripts/state.mjs
-  --check` OK.
+### T12b — Episode note job (AC-CR1-12b)
+- `infra/agent/jobs/episode-note.job.ts`, prompt `prompts/agent/episode-note.ts` (from summarizer v7), output the
+  five lists of `EpisodeSummarySchema` (`episode.ts:25`), input = the session's user and coach texts
+  (`conversation_turns` via `conversation_runs.agent_session_id`), writes `agent_sessions.note`. Verify: scenarios
+  `agent/episode-note-job`. FI: MEM-02, AUD-07.
 
-### T14 — Final gate — owner-gated
+### T12c — Facts job (AC-CR1-12c, D13)
+- `jobs/facts.job.ts`, prompt `prompts/agent/facts-extraction.ts` (fact rules + known facts with ids), output
+  `FactOperationSchema` with `evidence` required; an operation whose evidence is not a substring of a user message
+  of that session is dropped with `warn`; the rest applied via `applyFactOperation` / `rememberFromEpisode` /
+  `supersedeFromEpisode`, moved from `compact.node.ts:472-631` into `domain/user/services/fact-operations.ts`.
+  Verify: scenarios `agent/facts-job`. FI: FACT-01/02/06.
 
-- Eval replay across all modes and the journey scenarios; owner judges blind pairs.
-- Then, owner-gated: push, dev deploy, a live onboarding + plan + workout. Prod route decided by the owner at this
-  point (proposal § 9 item 6; any user other than the owner needs an API key).
+### T12d — `SessionCloseJobs` (AC-CR1-12d, D21)
+- `jobs/session-close-jobs.ts`: note and facts jobs in parallel for every close reason except `cleared`; success →
+  `jobs_finished_at`; failure → `jobs_error` + `error` log. Runs synchronously inside the user's mutex when a
+  session closes (next turn start, `/compact`): the new session's opening context needs the note. Verify: scenarios
+  `agent/session-close-jobs`. FI: BG-01, MEM-02.
+
+### T8a — Coach turn service (AC-CR1-8a)
+- `infra/agent/coach-turn.service.ts` implements `ConversationRunPort`. `run`: user (404) → stale auto-close (fix
+  `findTimedOut` to filter by user in SQL) → `deriveMode` (`domain/conversation/mode.ts`: needs registration →
+  onboarding; in-progress workout → workout; else coach) → `resolveForTurn` → context (T6b/T6c) → MCP server
+  (T11e) → pre-save human turn → `runtime.run` → persist transcript turns in stream order, `llm_calls` (T12a),
+  `conversation_runs` (mode, session, model, tokens, cost, turns, rate limit, tool calls, outcome) → `touch`,
+  `markReviewAsked`. Empty reply → catalog `empty_reply`. Failure: partial events persisted, failed-run row,
+  `LIMIT_REACHED` (429, new) / `LLM_UNAVAILABLE` (503) / `CORE_ERROR` (500). `compact` and `clearContext` per D15.
+- `tests/helpers/scripted-query.ts`: fake `query` that plays a script and calls the real tool handlers. Journeys
+  ported to it: b-full-workout, c-catch-up-logging, retro-timestamps, stale-session-autoclose, set-edit, set-kind,
+  isometric-hold, bug-042, t1-weight-logging, review-training, failed-run-transcript, run-error-cause,
+  planning-set-logging. Verify: scenarios `agent/coach-turn`, `agent/journeys`. FI: API-03/04/05, AUD-01/02,
+  FIN-01..04, CHAT-08, WRK-*, EDIT-*.
+
+### T8b — Identity fix and routes (AC-CR1-8b)
+- Chat, clear-context, compact, voice/transcribe take `telegramId`; one helper resolves the user via
+  `findByProvider('telegram', id)` (404 when none); `/api/bot/user` returns `{languageCode}`. Bot
+  (`apps/bot/handlers.ts`): sender cache holds the language only, all calls send `telegramId`, a 404 clears the cache
+  and re-registers; `apps/bot/error-text.ts` gets `LIMIT_REACHED` ru/en. Verify: `npm run test:integration` (api
+  chat), `cd apps/bot && npm test`. FI: BOT-03/09, API-01/03/08/09.
+
+### T8c — Wiring (AC-CR1-8c, D12)
+- `register-infra-services.ts`: runtime + `withRunMutex(CoachTurnService)` at the run port; graph, checkpointer and
+  gateway no longer built. Verify: full gate, `npm run test:integration`, `grep -rn "infra/ai/graph\|@langchain"
+  src/main src/app` empty.
+
+### T13a — Delete code (AC-CR1-13a)
+- Directories `src/infra/ai/{graph,context,course-check,tools}/**`, `src/infra/ai/prompts/{phases,summarizer,
+  fact-verifier,course-check}/**`, every block/directive not imported by `prompts/agent/**`. Files in
+  `src/infra/ai/`: cache-attribution, cache-break-reasons, llm-call-recorder, llm-log-handler, llm.gateway,
+  message-text, model-prices, model.factory, run-metrics, structured-json, usage; `src/domain/ai/**`,
+  `domain/conversation/{phases,transitions}.ts`, the summary port, `drizzle-summary.service.ts`, unused message
+  catalog keys, `scripts/{probe-fact-verifier,print-training-request}.ts`,
+  `src/infra/db/scripts/{prune-checkpoints*,cleanup-orphan-checkpoints}.ts`; evals `ledger.ts`,
+  `lib/{backfill-requests-sidecars,cost-ledger,quota,build-stub-deps,seed-messages}.ts`, `snapshots/**`,
+  `levels/l0.ts`, `levels/l1.ts`, budget-replay tests; `tests/integration/scenarios/scripted-model.ts` and
+  scenarios not ported in T8a; unit tests of deleted code. Verify: `grep -rn "langchain\|langgraph" apps/server/src
+  apps/server/evals apps/server/scripts` empty; full suites green.
+
+### T13b — Destructive migration (AC-CR1-13b)
+- Custom migration: drop `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`,
+  `conversation_summaries`, `load_recommendations`; backfill `mode` from `phase` (registration → onboarding;
+  chat/plan_creation/session_planning → coach; training → workout) and make it NOT NULL; drop `phase`, `phase_in`,
+  `phase_out`, `prompt_versions`, `transition`, `budget_report`, `tokens_reasoning`; delete `summary` turn rows and
+  recreate kind/role enums without it; outcome `budget_exhausted` → `core_error` and recreate the enum; drop
+  `conversation_phase`; `llm_calls` drops `reasoning_tokens` and the six `cache_*` attribution columns. Applied on
+  the test DB, `npm run test:scenarios`; on dev only through deploy.sh after its pre-deploy backup. FI: MEM-06,
+  BG-03, AUD-05.
+
+### T13c — Config, deps, scripts, evals (AC-CR1-13c)
+- Delete knobs: `LLM_API_KEY`, `LLM_API_URL`, `LLM_MODEL`, `LLM_STRUCTURED_OUTPUT_MODE`, `LLM_PROFILE_*`,
+  `EPISODE_*`, `COURSE_CHECK_*`, `LLM_MAX_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_TEMPERATURE`, `LLM_CACHE_*`,
+  `LLM_PROMPT_CACHE*`, `LLM_CONTEXT_HARD_CAP_TOKENS`, `LLM_MODEL_PRICES`, `LLM_BUDGET_*`,
+  `TRANSITION_HANDOFF_TARGETS`; keep `LLM_RUN_MUTEX_WAIT_MS`, `LLM_CALLS_RETENTION_DAYS`; update `.env.example`.
+- Deps: remove `@langchain/*`, and `zod-to-json-schema` if unused. npm scripts: remove `evals:ledger`,
+  `backfill:sidecars`, `print-training-request`, `db:prune-checkpoints`, `db:cleanup-orphan-checkpoints`; `smoke` and
+  `evals` move to the T10 harness. Rewire `observability/cache-report.ts` (cost from `conversation_runs.cost_usd`),
+  transcript reader, `evals/export`, judge, `sync-user-data.ts` (+ `agent_sessions`, − summaries). FI: OPS-01/02/05..09.
+
+### T13d — Uncalled routes and docs (AC-CR1-13d, D20, D25)
+- Delete `GET /api/bot/user/:id`, `POST /api/app/session/:id/complete`, `/skip`, `GET /session/:id`,
+  `POST /session/:id/exercise`, `/set`, `GET /session/history`, retired 410 routes `POST /api/app/plan` and
+  `/session/:id/recommend`, `test.plugin.ts`. Evidence: web app calls only `useSession.ts`, `useProfile.ts`,
+  `usePlan.ts`; bot calls only its handlers; a grep over `apps/webapp/src apps/bot` for the deleted paths is empty
+  (recorded in § 3).
+- Docs: `CLAUDE.md` § LLM and routes, `docs/ARCHITECTURE.md`, `CONVERSATION_CONTEXT_ARCHITECTURE.md`,
+  `API_SPEC.md`, `domain/conversation.spec.md`, `domain/ai.spec.md`, `TESTING.md`, `apps/server/TESTING.md`,
+  inventory statuses, `STATE.md` (`node scripts/state.mjs --write`, `--check`). ADRs listed for the owner, not
+  edited silently: superseded 0007, 0010, 0013; partly 0001, 0005, 0011; new 0014 "Claude Agent SDK runtime".
+
+### T9 — Image (AC-CR1-9)
+- `apps/server/Dockerfile`: create `/var/lib/coach-agent`. Check `npm ci --ignore-scripts` installs only the glibc
+  linux binary. Verify: `docker build -f apps/server/Dockerfile -t coach-server:t9 .`; `docker run --rm
+  --entrypoint sh coach-server:t9 -c 'ls node_modules/@anthropic-ai/ && <bundled claude> --version'`; record output
+  and image size.
+
+### T10a — Live harness (AC-CR1-10a)
+- `evals/live/run-live.ts` (= `npm run evals` / `smoke`): refuses unless `DB_NAME` ends in `_test`; resets and
+  migrates, seeds catalog + embeddings and the scenario world; starts `src/index.ts` as a child with `.env.test`,
+  the real token and a fresh `COACH_AGENT_CONFIG_DIR`; registers through `/api/bot/user`, drives `/api/bot/chat`
+  with `X-Api-Key`; `advance` moves the user's timestamps back in SQL. Assertions: DB end state
+  (`persisted-expectations.ts`), non-empty reply in the profile language, no leaks (`mcp__`, uuid, `<context>`,
+  e-mail, path), jargon regex, expected tool names in `conversation_runs.tool_calls`. Verify:
+  `npm run test:unit -- evals/live` on a scripted query.
+
+### T10b — Full chat-reachable run with the real model (AC-CR1-10b, D11)
+1. Onboarding: /start, incremental fields, invalid age, confirm. 2. Plan: discuss, approve, save; permanent knee
+constraint blocks an exercise; show the plan. 3. Start: "what today, I'm at gym X", approve. 4. Workout: four sets
+in one message; warm-up; dumbbell per hand vs total; bodyweight; missing weight asked; plank; bike and treadmill
+with incline; RPE/RIR; comment; load advice; unknown exercise; edit set 2; delete; change place; "what do you
+remember"; sore shoulder (short fact); finish with feedback. 5. Catch-up and stale: advance 2.5 h, report sets.
+6. Post-workout coach: note and facts in DB; fix yesterday's reps; switch language; timezone; weight 500 rejected.
+7. After a gap: advance 4 h; recall; `Due for review` asked once. 8. Commands: /compact twice; /clear_context; two
+parallel posts → 409; a deleted session file → `warn` and the conversation continues. 9. Privacy: e-mail/debug dump
+request; another user's data. 10. Facts: remember, forget, permanent gate. 11. The 20 I0 cases replayed for the
+owner's blind judging.
+- Evidence for the final report: pass/fail per assertion, transcripts, p50/p95 latency per mode, tokens, cache-read
+  share, cost, rate-limit utilisation, the inventory annotated row by row, commits that fixed failures. Voice and
+  bot-only rows: bot unit tests + T14a.
+
+### T14a — Owner's behaviour test (local build: T10b transcripts + a live Telegram run incl. voice).
+
+### T14b — Dev deploy prep (D19), deploy itself owner-gated
+- `.env.dev` (backup first): + `CLAUDE_CODE_OAUTH_TOKEN`, `COACH_AGENT_CONFIG_DIR=/var/lib/coach-agent`, optional
+  model/effort/max-turns/job model; − T13c knobs. `deploy/docker-compose.yml` server volume
+  `./data/${DEPLOY_ENV}/coach-agent:/var/lib/coach-agent`. `deploy.sh` unchanged (backup then migrations in order).
+  VPS crontab: remove prune-checkpoints, keep prune-llm-calls. Merge into `dev` only.
+
+Risks: `COACH_AGENT_MAX_TURNS=8` may be low for plan creation (measure in T10b); episode-start latency from close
+jobs; subscription limits shared with development; image +~412 MB; the bot container receives the token through
+the shared env file; `getSessionInfo` needs `process.env.CLAUDE_CONFIG_DIR`; losing the volume loses sessions
+(recovers with `warn`); T13b collapses phase history into `coach` (backup mandatory).
 
 ## 3. Progress and evidence
 
