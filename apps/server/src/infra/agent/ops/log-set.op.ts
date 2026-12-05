@@ -49,8 +49,11 @@ export async function logSetOp(
       return llmError(`Invalid set data: ${parsed.error.message}`);
     }
     const lastActivityDate = session ? lastActivityOf(session) : new Date();
-    // BUG-043: retro only for a session that already holds sets; a late start is live.
-    const isRetro = session ? isRetroLog(session, new Date()) : false;
+    // A finished workout is edited in place (AC-SSA-5): every set added to it is retro-dated (BR-TRAINING-049) and
+    // the workout stays finished. Otherwise BUG-043: retro only for a session that already holds sets; a late
+    // start is live.
+    const finishedSession = session?.status === 'completed';
+    const isRetro = finishedSession || (session ? isRetroLog(session, new Date()) : false);
 
     let retroCreatedAt: Date | undefined;
     if (isRetro) {
@@ -65,6 +68,7 @@ export async function logSetOp(
       feedback: input.feedback,
       createdAt: retroCreatedAt,
       skipActivityUpdate: isRetro,
+      finishedSession,
       setKind: input.setKind,
       weightBasis: input.weightBasis,
       // AC-PTF-7: the service judges reps-without-weight by the exercise's weight_mode.

@@ -831,3 +831,56 @@ current code; no production bug was exposed.
   `save_workout_plan`, `start_training_session`. `update_profile` is untouched (its unit test pins the text
   "Profile updated:" and it validates nothing; it duplicates `save_profile_fields` and goes at T13).
 - Green: `type-check`, `lint` 0 errors, `format:check`, `test:unit` 203 suites / 2085 tests, `test:scenarios` 36 suites / 598 tests (+1 todo).
+
+### T11d–T11e (red)
+
+- Test agent 2026-12-06, not committed. Tests (implementers run, never edit):
+  `tests/integration/scenarios/agent/past-workout-edit.integration.test.ts` (16, T11d),
+  `src/infra/agent/__tests__/coach-mcp-server.unit.test.ts` (15, T11e),
+  `tests/integration/scenarios/agent/set-place.integration.test.ts` (4, T11e). They reuse `tool-call.ts`
+  (`callTool`, `catalogWithWordSearch`, `schemaText`) and `session-seed.ts`; no helper changed.
+- Contract the tests fix:
+  - `@infra/agent/tools/set-tools`: `type WorkoutScope = {kind: 'active'; userId; workoutId} | {kind: 'byId';
+    userId}`; `buildSetTools({scope, deps: WorkoutToolDeps})` → exactly `log_sets`, `edit_set`, `delete_set`,
+    `get_history`. `buildWorkoutTools({userId, sessionId, deps})` and the T5 suite stay as they are.
+  - `active` scope: no schema has `workoutId`/`userId`/`sessionId`; a `workoutId` argument is stripped by the schema,
+    so writes land in the closed-over workout only.
+  - `byId` scope: `log_sets`, `edit_set`, `delete_set` take a required top-level `workoutId` (missing → schema
+    rejection); `get_history` takes none. The id resolves only to the caller's `in_progress` or `completed` workout;
+    another user's workout (either status), the user's `planning` or `skipped` workout, or an unknown id → `isError`
+    matching `/not found/i`, reply leaks none of that workout's sets, no row or set changes.
+  - A `completed` workout stays `completed` with `completedAt`, `durationMinutes`, `lastActivityAt` unchanged; an
+    added set gets `createdAt = lastActivityAt + RETRO_SET_OFFSET_MS` (BR-TRAINING-049, inside the workout window);
+    an exercise not in it becomes a new `completed` row (other rows keep their status); a failing item stops the call
+    (`Item N failed`, earlier items stored). Edit rounds RPE to 0.5. Every write reply is that workout's snapshot
+    (`<name> [exercise id: <id>]`, sets as `8 reps @ 70 kg`), not another workout's.
+  - SPL-06: `start_workout`, then `log_sets` with the new workout id → sets on that `in_progress` workout, live
+    (no "retro"). EX-03: `get_history` in coach mode lists only the caller's completed performances, newest first,
+    excluding the in-progress workout; none → `no completed record`, not an error.
+  - `@infra/agent/coach-mcp-server`: `buildCoachMcpServer(mode: 'onboarding' | 'coach' | 'workout', scope:
+    WorkoutScope, deps)` → `{server, allowedTools}`; `deps` = `WorkoutToolDeps` + `userService` +
+    `workoutPlanRepository`. `server` is the SDK server named `coach`; its tools are exactly the plan's T11e set per
+    mode (workout = the nine T5 tools + `set_place` + `save_profile`); `allowedTools` = `mcp__coach__<name>` of exactly
+    the server's tools, no duplicates; no schema takes a user or session id; coach-mode set writes take `workoutId`,
+    no workout-mode tool does. Workout mode with a `byId` scope throws.
+  - `set_place{place}` (only key, `min(1)`): stores the place on the scope's active workout, a later call replaces
+    it, other workouts untouched; reply contains the stored place and no instruction to the model
+    (`/acknowledge|user's language|briefly|you should/i` absent).
+- Red (real, unchanged code): `TS2307: Cannot find module '@infra/agent/tools/set-tools'`
+  (`past-workout-edit`), `TS2307: Cannot find module '@infra/agent/coach-mcp-server'` (`coach-mcp-server`,
+  `set-place`). `test:unit` 203 of 204 suites green (2085 tests), the failing one is `coach-mcp-server`;
+  `test:scenarios` 36 of 38 suites green (598 tests + 1 todo), the failing two are these files.
+- Satisfiability: 35/35 green (and the T5 suite 16/16) against a throwaway implementation kept in the scratchpad and
+  removed from the tree afterwards.
+
+### T11d — done (implementer 2026-12-06)
+
+- `infra/agent/tools/set-tools.ts`: `WorkoutScope`, `buildSetTools({scope, deps})` (`log_sets`, `edit_set`, `delete_set`,
+  `get_history`), the one implementation of the set tools. `byId` writes resolve the workout through
+  `workoutSessionRepo.findById` and accept only the caller's `in_progress` / `completed` workouts (else a plain
+  "Workout not found." error reply, a `warn` log). `logSetOp` now treats a `completed` session as finished (retro-dated
+  set, `finishedSession: true`) — one rule for the LangGraph tool and the agent tool. `workout-tools.ts` composes
+  `buildSetTools` with `tools/fact-tools.ts` (`manage_fact`, `list_facts`) and `tools/search-tools.ts`
+  (`search_exercises`), extracted from it; `buildWorkoutMcpServer` (no caller) is removed, the per-mode server is T11e.
+- Green: `type-check`, `lint` 0 errors (1364 warnings, 5 fewer than before), `test:unit` 2100 tests (the T11e unit
+  suite red at this commit's tree is not part of the count), `test:scenarios` 38 suites / 618 tests (+1 todo).
