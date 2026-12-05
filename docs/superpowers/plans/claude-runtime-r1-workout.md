@@ -263,3 +263,28 @@
   is required and must be absolute (zod `refine`, message names the variable). `EnvSchema` is the plain object schema.
 - Test setup: `BASE_ENV` fixture gained both variables; `src/app/test/setup-env.ts` sets dummy values with `??=` after
   loading `.env.test` (a real value in the file wins), so `.env.test` was NOT changed. `.env.example` documents both.
+
+### T5 — done (AC-CR1-5)
+
+- Red: `tests/integration/scenarios/workout-tools.integration.test.ts` with `workout-tools.ts` moved away —
+  `TS2307: Cannot find module '@infra/agent/workout-tools'`. Recorded after the fact: the ops extraction and the tool
+  file were written before the test file, and the red run was reproduced by hiding the module; the extraction itself
+  was guarded by the existing LangGraph tool suites (253 pass, same as before; the 2 `*.repro.test.ts` failures in
+  `ai/tools/__tests__` are pre-existing and outside the unit pattern).
+- Extracted plain functions in `infra/agent/ops/`: `logSetOp`, `finishWorkoutOp`, `searchExercisesOp` (+ the catalog
+  enums), `exerciseHistoryOp`, `manageFactOp`, `listFactsOp`. The LangGraph tools (`log-set`, `finish-training`,
+  `search-exercises`, `get-exercise-history`, `manage-fact`, `list-facts`) now only read ids/clock from the run config,
+  call the op and add their own state update (`finish_training` keeps its `pendingTransition`). Bodies moved verbatim.
+- `infra/agent/workout-tools.ts`: `buildWorkoutTools` (the nine definitions, handlers callable directly),
+  `buildWorkoutMcpServer`, `WORKOUT_TOOL_NAMES`, `WORKOUT_ALLOWED_TOOLS` (`mcp__coach__*`), `WorkoutToolDeps`
+  (services + `now()` + `timezone`; the caller supplies the run clock). `MCP_SERVER_NAME` is now exported by the runtime.
+  `edit_set`/`delete_set` are new (no old op): `updateSet`/`deleteSet` with RPE rounding. `log_sets` validates every item
+  first (nothing stored on a malformed item), then stores sequentially and stops at the first failing item, replying
+  `isError` with the stored items, the failure and the not-attempted range, plus the snapshot.
+- Test infrastructure: the SDK package is ESM-only (`import.meta`) and cannot load in CommonJS jest, so
+  `jest.config.cjs` maps it to `tests/helpers/claude-agent-sdk.stub.ts` (`tool` returns the definition,
+  `createSdkMcpServer` wraps it). Semantic search cannot run on the test DB (the ONNX model fails inside jest's vm
+  context and the seeded exercises have no vectors), so the scenario test replaces only `searchByEmbedding` with a name
+  filter over real catalog rows; the op's formatting and the tool wiring run for real.
+- Green: 11 scenario tests in `workout-tools`; `type-check`, `lint` (0 errors), `test:unit` (199 suites, 2004 tests),
+  `test:scenarios` (29 suites, 498 tests + 1 todo).

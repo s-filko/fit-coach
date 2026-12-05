@@ -2,10 +2,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { llmError, ok, systemError } from '@domain/conversation/tool-outcome';
+import { systemError } from '@domain/conversation/tool-outcome';
 import type { ITrainingService } from '@domain/training/ports';
-import { isStale, lastActivityOf } from '@domain/training/session-timing';
 
+import { finishWorkoutOp } from '@infra/agent/ops/finish-workout.op';
 import { sessionIdOf, userIdOf } from '@infra/ai/tools/format-exercise-summary';
 
 import { createLogger } from '@shared/logger';
@@ -28,42 +28,19 @@ export function buildFinishTrainingTool(deps: FinishTrainingToolDeps) {
         return systemError('No active training session found. Cannot complete session.');
       }
 
-      try {
-        const currentSession = await trainingService.getSessionDetails(sessionId);
-        const stale = currentSession ? isStale(currentSession, new Date()) : false;
-        // BUG-043: completeSession clamps completedAt to startedAt.
-        const completedAt = stale && currentSession ? lastActivityOf(currentSession) : undefined;
-        const session = await trainingService.completeSession(sessionId, undefined, completedAt);
-        const duration = session.durationMinutes ?? 0;
-
-        log.info(
-          {
-            audit: 'finish_training',
-            userId,
-            sessionId,
-            durationMinutes: duration,
-            isStale: stale,
-            completedAt: completedAt ?? null,
-            feedback: input.feedback ?? null,
-          },
-          'AUDIT: training session finished',
-        );
-
-        const feedbackNote = input.feedback ? ` Feedback: "${input.feedback}".` : '';
-        return {
-          outcome: ok(`Session completed in ${duration} min.${feedbackNote}`),
-          update: {
-            pendingTransition: {
-              toPhase: 'chat',
-              reason: 'training_completed',
-            },
-          },
-        };
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        log.error({ err, sessionId }, 'finish_training failed');
-        return llmError(message);
+      const outcome = await finishWorkoutOp({ trainingService }, { userId, sessionId }, input);
+      if (!outcome.ok) {
+        return outcome;
       }
+      return {
+        outcome,
+        update: {
+          pendingTransition: {
+            toPhase: 'chat',
+            reason: 'training_completed',
+          },
+        },
+      };
     },
     {
       name: 'finish_training',

@@ -2,23 +2,15 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { llmError, ok, systemError } from '@domain/conversation/tool-outcome';
-import { ExerciseNotFoundError } from '@domain/training/errors';
 import type { IExerciseRepository, ITrainingService, IWorkoutSessionRepository } from '@domain/training/ports';
 
+import { exerciseHistoryOp, HISTORY_DEFAULT_LIMIT, HISTORY_MAX_LIMIT } from '@infra/agent/ops/exercise-history.op';
 import { ctxOf } from '@infra/ai/graph/state';
-import { formatExerciseSets } from '@infra/ai/prompts/blocks/set-format';
-import { relativeDay } from '@infra/ai/prompts/blocks/training-facts';
-import type { ContextBlockCtx } from '@infra/ai/prompts/blocks/types';
-
-import { createLogger } from '@shared/logger';
 
 import { sessionIdOf, userIdOf } from './format-exercise-summary';
 
-const log = createLogger('training-tools');
-
-const DEFAULT_LIMIT = 3;
-const MAX_LIMIT = 5;
+const MAX_LIMIT = HISTORY_MAX_LIMIT;
+const DEFAULT_LIMIT = HISTORY_DEFAULT_LIMIT;
 
 export interface GetExerciseHistoryToolDeps {
   trainingService: ITrainingService;
@@ -46,56 +38,11 @@ export function buildGetExerciseHistoryTool(deps: GetExerciseHistoryToolDeps) {
       // No active session (should not happen from the training phase, defensive): skip the
       // exclusion rather than pass '' into a uuid-typed ne() filter (close-out review item 5).
       const sessionId = sessionIdOf(config);
-      const limit = Math.min(input.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
-
-      let { exerciseId } = input;
-      if (!exerciseId) {
-        try {
-          exerciseId = await trainingService.resolveExerciseIdByName(input.exerciseName!);
-        } catch (err) {
-          // A genuine miss (nothing resolved) is llm_error — the model can recover via
-          // search_exercises. Anything else (DB or embedding failure) is systemic — no retry by
-          // the model can fix it (close-out review item 4, mirrors log_set's DB/not-found split).
-          if (err instanceof ExerciseNotFoundError) {
-            log.warn({ exerciseName: input.exerciseName }, 'get_exercise_history: exercise name not found');
-            return llmError(
-              `Exercise "${input.exerciseName}" not found in the catalog.`,
-              'Call search_exercises to find the correct exercise, then retry with its exerciseId.',
-            );
-          }
-          log.error({ err, exerciseName: input.exerciseName }, 'get_exercise_history: name resolution failed');
-          return systemError('Could not resolve the exercise name — a database or embedding error occurred.');
-        }
-      }
-
-      const exercise = await exerciseRepository.findById(exerciseId);
-      const exerciseName = exercise?.name ?? input.exerciseName ?? 'Exercise';
-
-      const performances = await workoutSessionRepo.findRecentPerformancesForExercise(
-        userId,
-        exerciseId,
-        sessionId,
-        limit,
-      );
-
-      if (performances.length === 0) {
-        return ok(`no completed record of ${exerciseName}`);
-      }
-
-      const runCtx = ctxOf(config as never);
-      const ctx: ContextBlockCtx = {
-        now: runCtx.now,
-        timezone: runCtx.user?.timezone ?? null,
-        user: runCtx.user ?? null,
-      };
-
-      const blocks = performances.map(p => {
-        const when = relativeDay(p.completedAt, ctx.now, ctx.timezone ?? ctx.user?.timezone ?? null);
-        return `${when}\n${formatExerciseSets(p.sessionExercise.sets, p.sessionExercise.userFeedback)}`;
-      });
-
-      return ok(
-        `${exerciseName} [ID:${exerciseId}] — last ${performances.length} performance(s):\n\n${blocks.join('\n\n')}`,
+      const { user, now } = ctxOf(config as never);
+      return exerciseHistoryOp(
+        { trainingService, exerciseRepository, workoutSessionRepo },
+        { userId, sessionId, now, timezone: user?.timezone ?? null },
+        input,
       );
     },
     {

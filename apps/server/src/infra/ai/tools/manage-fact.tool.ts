@@ -16,11 +16,10 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 
-import { llmError, ok, userError } from '@domain/conversation/tool-outcome';
-import { CONVERSATION_FACT_CATEGORIES, type IUserFactsService, type RememberFactOutcome } from '@domain/user/ports';
-import { PermanentFactRefusal } from '@domain/user/services/fact-lifecycle';
-import { matchFactsByQuery } from '@domain/user/services/fact-query';
+import { userError } from '@domain/conversation/tool-outcome';
+import { CONVERSATION_FACT_CATEGORIES, type IUserFactsService } from '@domain/user/ports';
 
+import { manageFactOp } from '@infra/agent/ops/manage-fact.op';
 import { ctxOf } from '@infra/ai/graph/state';
 
 import { userIdOf } from './format-exercise-summary';
@@ -39,65 +38,6 @@ const MANAGE_FACT_DESCRIPTION = [
   'For retract/delete, identify the fact EITHER by factId (copied verbatim from a list_facts line, which starts with "- id <uuid>:") OR by factQuery — the distinctive words of what the user called it (e.g. "lower back"); if several facts match the query you will get their ids back — re-call with the right one. Never tell the user a fact was retracted or deleted unless the tool call succeeded.',
 ].join(' ');
 
-/** What each outcome reports back to the model (AC-FL-2/AC-FL-3). */
-function saveSummary(result: RememberFactOutcome): string {
-  switch (result.outcome) {
-    case 'created':
-      // A new row linked to a closed one is a re-opening of that subject (AC-FL-3).
-      return result.fact.supersedesId !== null
-        ? `Fact saved: "${result.fact.fact}" (${result.fact.durability}) — a new statement re-opening a fact the user had closed.`
-        : `Fact saved: "${result.fact.fact}" (${result.fact.durability}).`;
-    case 'updated':
-      return `Fact updated: "${result.fact.fact}" (${result.fact.durability}, ${result.fact.confirmations}× confirmed).`;
-    case 'skipped_stale_evidence':
-      return `Not saved: "${result.fact.fact}" was closed by the user and this statement is not newer than the closure.`;
-  }
-}
-
-/**
- * BUG-020: resolves the retract/delete target. `factId` (verbatim from
- * list_facts) passes straight through; a `factQuery` matches the user's ACTIVE
- * facts — exactly one acts, several come back as a candidate list for the model
- * to re-call with the right id, none is a no-match. Returns the id, or the
- * llmError outcome the tool returns verbatim.
- */
-async function resolveFactId(
-  userFactsService: IUserFactsService,
-  userId: string,
-  input: { factId?: string; factQuery?: string },
-  now: Date,
-): Promise<string | { ok: false; kind: 'llm_error'; message: string }> {
-  if (input.factId !== undefined) {
-    return input.factId;
-  }
-  if (input.factQuery === undefined) {
-    return {
-      ok: false,
-      kind: 'llm_error',
-      message:
-        'Missing factId: pass the fact id verbatim from list_facts, or factQuery with the distinctive words of the fact.',
-    };
-  }
-  const { active } = await userFactsService.listFacts(userId, false, now);
-  const matches = matchFactsByQuery(active, input.factQuery);
-  if (matches.length === 0) {
-    return {
-      ok: false,
-      kind: 'llm_error',
-      message: `No active fact matches "${input.factQuery}". Call list_facts and use the exact id.`,
-    };
-  }
-  if (matches.length > 1) {
-    const candidates = matches.map(fact => `- id ${fact.id}: ${fact.fact}`).join('\n');
-    return {
-      ok: false,
-      kind: 'llm_error',
-      message: `Several active facts match "${input.factQuery}" — call again with the right factId:\n${candidates}`,
-    };
-  }
-  return matches[0].id;
-}
-
 export function buildManageFactTool(deps: ManageFactToolDeps) {
   const { userFactsService } = deps;
 
@@ -108,73 +48,7 @@ export function buildManageFactTool(deps: ManageFactToolDeps) {
         return userError('Error: could not identify user. Please try again.');
       }
       const { now } = ctxOf(config as never);
-
-      if (input.operation === 'save') {
-        if (!input.category || !input.fact || !input.durability) {
-          return llmError('operation "save" requires category, fact and durability.');
-        }
-        try {
-          const result = await userFactsService.rememberFact(
-            userId,
-            {
-              category: input.category,
-              fact: input.fact,
-              factId: input.factId,
-              muscleGroup: input.muscleGroup ?? null,
-              durability: input.durability,
-              ttlDays: input.ttlDays,
-              reviewInDays: input.reviewInDays,
-              phaseNote: input.phaseNote ?? null,
-              onExpiry: input.onExpiry,
-              context: input.context ?? null,
-              // fact-verification Task 5 (D20): the run context does not expose
-              // the current user message, so the live path stores no quote —
-              // NULL, never undefined (the port's unset-optionals rule).
-              evidence: null,
-              explicitPermanent: input.explicitPermanent,
-              supersedesFactId: input.supersedesFactId,
-            },
-            now,
-          );
-          return ok(saveSummary(result));
-        } catch (err) {
-          if (err instanceof PermanentFactRefusal) {
-            // The model can fix this: confirm irreversibility with the user, or
-            // pick a dated class.
-            return llmError(
-              'Not saved: "permanent" needs an explicit statement from the user (e.g. an amputation or an irreversible diagnosis) or repeated confirmations of the same fact.',
-              'Ask the user whether the condition is truly irreversible; if it is recovery-shaped, use durability "long_term" with reviewInDays instead.',
-            );
-          }
-          throw err;
-        }
-      }
-
-      // BUG-020: resolve the target. factId (verbatim from list_facts) is the
-      // preferred path; without one, a factQuery — what the user called the
-      // fact — resolves against the ACTIVE facts: one match acts, several are
-      // reported back with their ids, none is reported as no match. Never a guess.
-      const factId = await resolveFactId(userFactsService, userId, input, now);
-      if (typeof factId !== 'string') {
-        return factId;
-      }
-
-      if (input.operation === 'retract') {
-        const retracted = await userFactsService.retractFact(userId, { factId }, now);
-        if (retracted === null) {
-          return llmError(`No fact with id "${factId}" for this user. Call list_facts and use the exact id.`);
-        }
-        return ok(`Fact archived (kept in history, never used or asked about again): "${retracted.fact}".`);
-      }
-
-      // operation === 'delete' — nothing is ever removed (owner decision 2026-09-21): the
-      // fact is archived as user_deleted and the user is told it is deleted, which from
-      // where they stand it is: never used, asked about or listed again.
-      const forgotten = await userFactsService.forgetFact(userId, { factId }, now);
-      if (forgotten === null) {
-        return llmError(`No fact with id "${factId}" for this user. Call list_facts and use the exact id.`);
-      }
-      return ok(`Fact deleted (it will not be used, asked about or shown again): "${forgotten.fact}".`);
+      return manageFactOp({ userFactsService }, { userId, now }, input);
     },
     {
       name: 'manage_fact',

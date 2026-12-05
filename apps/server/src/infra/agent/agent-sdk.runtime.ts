@@ -33,7 +33,7 @@ export interface AgentSdkRuntimeDeps {
   processEnv: NodeJS.ProcessEnv;
 }
 
-const MCP_SERVER_NAME = 'coach';
+export const MCP_SERVER_NAME = 'coach';
 const STRIPPED_ENV = /^(CLAUDE_CODE_|ANTHROPIC_|CLAUDECODE$)/;
 
 interface SdkUsage {
