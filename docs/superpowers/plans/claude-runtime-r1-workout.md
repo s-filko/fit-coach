@@ -641,3 +641,82 @@ current code; no production bug was exposed.
   nowhere but the reply and the audit log line; FI-FIN-01 says "with optional feedback". Raised for the owner.
 - Gate: `type-check`, `lint` (0 errors), `format:check`, `test:unit` (202 suites, 2051 tests), `test:scenarios`
   (32 suites, 520 tests + 1 todo) green.
+
+### T7b — tests written, red (AC-CR1-7b; test agent 2026-12-06, not committed)
+
+- Tests (implementers run, never edit): `src/domain/conversation/__tests__/agent-session-rules.unit.test.ts` (11),
+  `tests/integration/scenarios/agent/agent-session.integration.test.ts` (14).
+- Contract the tests fix:
+  - `domain/conversation/agent-session-rules.ts`: `COACH_SESSION_GAP_MS = 3 h`;
+    `decideSession(open: AgentSession | null, turn: {mode: CoachMode; workoutId: string | null; now: Date})` →
+    `{action:'new'}` (none open) | `{action:'resume'}` | `{action:'close', reason:'mode_change'|'workout_changed'|'gap'}`.
+    Order: mode differs → `mode_change`; workout mode and `workoutSessionId !== workoutId` (a nulled link included) →
+    `workout_changed`; coach/onboarding idle `now - lastTurnAt > COACH_SESSION_GAP_MS` → `gap` (exactly 3 h resumes);
+    workout never closes on a gap.
+  - `SessionCloseJobs` exported from `@domain/conversation/ports`: `{ run(session: AgentSession): Promise<void> }`, called
+    with the closed session (`closedAt`, `closeReason` set) after the row is closed in the DB.
+  - `infra/agent/agent-session.service.ts`: `new AgentSessionService({repo: IAgentSessionRepository, runtime: {hasSession(id):
+    Promise<boolean>}, closeJobs: SessionCloseJobs, logger: {warn(obj: Record<string, unknown>, msg: string): void}})`.
+    `resolveForTurn(userId, {mode, workoutId, now})` → `{id, resume, opening}`: resume = `{id, resume:true,
+    opening:false}`; otherwise close by rule (jobs run), create a row with a fresh uuid v4 (`mode`, `workoutSessionId =
+    workoutId`, `startedAt = lastTurnAt = now`) and return `{id, resume:false, opening:true}`. A resume whose file is gone
+    (`hasSession` false) → close `missing` at `now`, one `warn` with `{userId, sessionId}`, jobs run, new session.
+    `touch(id, now)`; `close(userId, 'compact'|'cleared', now)` → `true` when an open session was closed, `false` when
+    none; `cleared` runs no job.
+- Red (real, on the unchanged code): unit — `TS2307: Cannot find module '../agent-session-rules'`; scenario —
+  `TS2307: Cannot find module '@domain/conversation/agent-session-rules'`, `TS2305: Module '"@domain/conversation/ports"'
+  has no exported member 'SessionCloseJobs'`, `TS2307: Cannot find module '@infra/agent/agent-session.service'`.
+- Satisfiability: both suites were run green against a throwaway implementation kept outside the repository (scratchpad,
+  25/25), so the tests do not contradict each other or the T7a repository.
+
+### T7c — tests written, red (AC-CR1-7c; test agent 2026-12-06, not committed)
+
+- Test (implementers run, never edit): `src/infra/agent/__tests__/agent-sdk.runtime.unit.test.ts`, rewritten for the
+  T7c contract with every T1 case kept (28 tests).
+- Contract the tests fix:
+  - `AgentSdkRuntimeDeps` = `{query, getSessionInfo: AgentSessionInfoFn (= typeof getSessionInfo), env, processEnv,
+    now: () => Date}`. `cwd` = `path.join(env.configDir, 'workdir')`, created (recursive) in the constructor, never
+    wiped; a second instance on the same dir gets the same path and content. No `mkdtemp`.
+  - `hasSession(id)` → `getSessionInfo(id, {dir: cwd})` !== undefined; a throwing lookup rejects (no fallback).
+  - Options gain `abortController: AbortController`; `AGENT_TURN_TIMEOUT_MS = 400_000` exported; the turn's signal is
+    aborted at exactly 400 s (not at 399.999 s) and never after a finished turn (timer cleared).
+  - `CoachTurnResult.assistantUsage` (and `CoachAssistantUsage`) is replaced by `events: CoachTurnEvent[]` in stream
+    order: `{kind:'assistant', messageId, requestId: string | null (wrapper request_id), model, text (text blocks of all
+    frames joined with ''), toolUses: {id, name, input}[], usage: CoachUsage (last frame of that message.id, never
+    summed), stopReason (last frame), receivedAt (now() at the last frame)}` | `{kind:'tool_result', toolUseId, toolName,
+    result, isError, receivedAt}`. One assistant event per `message.id`, placed at its first frame. `toolCalls` stays.
+  - `AgentLimitError` (`events`, `rateLimit: CoachRateLimit | null`) and `AgentUnavailableError` (`reason:
+    'authentication'|'billing'|'overloaded'|'server'|'timeout'`, `events`) exported from `@domain/conversation/ports`.
+    A failed turn with a `rate_limit_event` status `rejected` or an assistant `error: 'rate_limit'` → `AgentLimitError`;
+    assistant `error` `authentication_failed` / `billing_error` / `overloaded` / `server_error` → `AgentUnavailableError`
+    with that reason; the 400 s abort → `AgentUnavailableError('timeout')`; `invalid_request` and other failures stay
+    plain errors (CORE_ERROR). The tests check the first two events of the partial list (the call before the failure and
+    its tool result); whether the CLI's synthetic error message is an event is left to the implementer.
+  - `userMessage` is still the prompt string (the two-block message is T8a).
+- Red (real, on the unchanged code): `TS2305: Module '"@domain/conversation/ports"' has no exported member
+  'AgentLimitError'` / `'AgentUnavailableError'` / `'CoachTurnEvent'`; `TS2305: Module '"../agent-sdk.runtime"' has no
+  exported member 'AGENT_TURN_TIMEOUT_MS'` / `'AgentSessionInfoFn'`; `TS2353: 'getSessionInfo' does not exist in type
+  'AgentSdkRuntimeDeps'`; `TS2339: Property 'hasSession' does not exist`; `Property 'events' does not exist on type
+  'CoachTurnResult'`. With type diagnostics off: 18 failed, 10 passed (the kept T1 failure cases pass).
+- Satisfiability: run green (28/28) against a throwaway runtime kept outside the repository.
+- Not covered by unit tests (T7c plan items for the implementer): the bootstrap setting `process.env.CLAUDE_CONFIG_DIR`
+  once from config, the local `getSessionInfo` probe without a model call, and the real-stream fixture capture.
+
+### T7b — done (AC-CR1-7b, D15, D16)
+
+- Green: `agent-session-rules` unit 11/11, scenario `agent/agent-session` 14/14 (no test edited). `decideSession` and
+  `COACH_SESSION_GAP_MS` in `domain/conversation/agent-session-rules.ts`; `SessionCloseJobs` in
+  `ports/agent-session.ports.ts`; `infra/agent/agent-session.service.ts` (`resolveForTurn`, `touch`, `close`). The close
+  jobs receive the session with `closedAt` / `closeReason` set, after the row is closed.
+
+### T7c — done (AC-CR1-7c)
+
+- Green: `agent-sdk.runtime` unit 28/28 (no test edited). Fixed cwd `<configDir>/workdir`, `hasSession` via
+  `getSessionInfo(id, {dir: cwd})`, `events` (one per `message.id`, usage of the last frame; the CLI's synthetic error
+  message is an event too), `AgentLimitError` / `AgentUnavailableError` in `ports/coach-runtime.ports.ts`, 400 s abort.
+  `CoachRuntime` gained `hasSession`; `assistantUsage` / `CoachAssistantUsage` are gone (no other reader existed).
+- Not done here, left to the wiring task (T8c): setting `process.env.CLAUDE_CONFIG_DIR` once at bootstrap (no bootstrap
+  constructs the runtime yet; `getSessionInfo` reads that variable in this process), and the real-stream fixture capture
+  and local `getSessionInfo` probe (T10a live harness).
+- Gate: `type-check`, `lint` (0 errors), `format:check`, `test:unit` (203 suites, 2077 tests), `test:scenarios` (33
+  suites, 534 tests + 1 todo) green.

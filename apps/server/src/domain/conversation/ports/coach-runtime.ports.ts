@@ -34,13 +34,6 @@ export interface CoachToolCall {
   isError: boolean;
 }
 
-/** Usage of one assistant message (one model call inside the turn). */
-export interface CoachAssistantUsage extends CoachUsage {
-  /** The assistant message's text, empty when it only carried tool calls. */
-  text: string;
-  model: string;
-}
-
 export interface CoachRateLimit {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   rateLimitType?: string;
@@ -48,12 +41,41 @@ export interface CoachRateLimit {
   utilization?: number;
 }
 
+/** One model call of the turn; frames of one API message are merged, usage is that of the last frame (never summed). */
+export interface CoachAssistantEvent {
+  kind: 'assistant';
+  /** API message id, the grouping key of the streamed frames. */
+  messageId: string;
+  /** Request id of the API call, null when the stream did not carry one. */
+  requestId: string | null;
+  model: string;
+  /** Text of the call, empty when it only carried tool calls. */
+  text: string;
+  toolUses: { id: string; name: string; input: unknown }[];
+  usage: CoachUsage;
+  stopReason: string | null;
+  /** Arrival time of the call's last frame. */
+  receivedAt: Date;
+}
+
+export interface CoachToolResultEvent {
+  kind: 'tool_result';
+  toolUseId: string;
+  toolName: string;
+  result: string;
+  isError: boolean;
+  receivedAt: Date;
+}
+
+export type CoachTurnEvent = CoachAssistantEvent | CoachToolResultEvent;
+
 export interface CoachTurnResult {
   /** Agent session id reported by the runtime. */
   sessionId: string;
   replyText: string;
   toolCalls: CoachToolCall[];
-  assistantUsage: CoachAssistantUsage[];
+  /** One event per API call and per tool result, in stream order. */
+  events: CoachTurnEvent[];
   totalUsage: CoachUsage;
   costUsd: number;
   durationMs: number;
@@ -64,5 +86,33 @@ export interface CoachTurnResult {
 }
 
 export interface CoachRuntime<TMcpServer = unknown> {
+  /** Whether the runtime still holds the agent session `id`. Fails when the lookup itself fails. */
+  hasSession(id: string): Promise<boolean>;
   run(turn: CoachTurn<TMcpServer>): Promise<CoachTurnResult>;
+}
+
+/** The subscription's usage limit stopped the turn; `events` is what happened before. */
+export class AgentLimitError extends Error {
+  constructor(
+    message: string,
+    readonly events: CoachTurnEvent[],
+    readonly rateLimit: CoachRateLimit | null,
+  ) {
+    super(message);
+    this.name = 'AgentLimitError';
+  }
+}
+
+export type AgentUnavailableReason = 'authentication' | 'billing' | 'overloaded' | 'server' | 'timeout';
+
+/** The agent or the API behind it is unusable right now; `events` is what happened before. */
+export class AgentUnavailableError extends Error {
+  constructor(
+    message: string,
+    readonly reason: AgentUnavailableReason,
+    readonly events: CoachTurnEvent[],
+  ) {
+    super(message);
+    this.name = 'AgentUnavailableError';
+  }
 }

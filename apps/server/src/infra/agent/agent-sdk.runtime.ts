@@ -1,21 +1,27 @@
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 
-import type { McpSdkServerConfigWithInstance, Options, query } from '@anthropic-ai/claude-agent-sdk';
+import type { getSessionInfo, McpSdkServerConfigWithInstance, Options, query } from '@anthropic-ai/claude-agent-sdk';
 
-import type {
-  CoachAssistantUsage,
-  CoachRateLimit,
-  CoachRuntime,
-  CoachToolCall,
-  CoachTurn,
-  CoachTurnResult,
-  CoachUsage,
+import {
+  AgentLimitError,
+  AgentUnavailableError,
+  type AgentUnavailableReason,
+  type CoachAssistantEvent,
+  type CoachRateLimit,
+  type CoachRuntime,
+  type CoachToolCall,
+  type CoachTurn,
+  type CoachTurnEvent,
+  type CoachTurnResult,
+  type CoachUsage,
 } from '@domain/conversation/ports';
 
 /** The SDK `query` function; tests inject a fake async generator instead. */
 export type AgentQueryFn = typeof query;
+
+/** The SDK `getSessionInfo` function; tests inject a fake. */
+export type AgentSessionInfoFn = typeof getSessionInfo;
 
 export type AgentTurn = CoachTurn<McpSdkServerConfigWithInstance>;
 
@@ -28,13 +34,26 @@ export interface AgentRuntimeEnv {
 
 export interface AgentSdkRuntimeDeps {
   query: AgentQueryFn;
+  getSessionInfo: AgentSessionInfoFn;
   env: AgentRuntimeEnv;
   /** Environment the child process inherits (minus the Claude/Anthropic variables). */
   processEnv: NodeJS.ProcessEnv;
+  now: () => Date;
 }
+
+/** Turn limit, below the 420 s request timeout (FI-API-18). */
+export const AGENT_TURN_TIMEOUT_MS = 400_000;
 
 export const MCP_SERVER_NAME = 'coach';
 const STRIPPED_ENV = /^(CLAUDE_CODE_|ANTHROPIC_|CLAUDECODE$)/;
+
+/** Assistant `error` values that mean the agent or the API is unusable, by the reason they are reported under. */
+const UNAVAILABLE_REASONS: Record<string, AgentUnavailableReason> = {
+  authentication_failed: 'authentication',
+  billing_error: 'billing',
+  overloaded: 'overloaded',
+  server_error: 'server',
+};
 
 interface SdkUsage {
   input_tokens?: number;
@@ -74,11 +93,19 @@ function toolResultText(content: unknown): string {
  * result, missing init/result) throws — nothing is degraded silently.
  */
 export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInstance> {
-  /** Empty working directory of every agent process, created once. */
+  /**
+   * Working directory of every agent process. Fixed under the config dir: the CLI keys its sessions by project
+   * directory, so a directory that changes per process would lose every session on restart.
+   */
   readonly cwd: string;
 
   constructor(private readonly deps: AgentSdkRuntimeDeps) {
-    this.cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-agent-cwd-'));
+    this.cwd = path.join(deps.env.configDir, 'workdir');
+    fs.mkdirSync(this.cwd, { recursive: true });
+  }
+
+  async hasSession(id: string): Promise<boolean> {
+    return (await this.deps.getSessionInfo(id, { dir: this.cwd })) !== undefined;
   }
 
   private childEnv(): Record<string, string> {
@@ -94,7 +121,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     return env;
   }
 
-  private buildOptions(turn: AgentTurn): Options {
+  private buildOptions(turn: AgentTurn, abortController: AbortController): Options {
     return {
       systemPrompt: turn.systemPrompt,
       tools: [],
@@ -108,6 +135,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       effort: turn.effort,
       maxTurns: turn.maxTurns,
       cwd: this.cwd,
+      abortController,
       env: this.childEnv(),
       ...(turn.resume ? { resume: turn.sessionId } : { sessionId: turn.sessionId }),
     };
@@ -131,11 +159,36 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   }
 
   async run(turn: AgentTurn): Promise<CoachTurnResult> {
-    const stream = this.deps.query({ prompt: turn.userMessage, options: this.buildOptions(turn) });
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), AGENT_TURN_TIMEOUT_MS);
+    const events: CoachTurnEvent[] = [];
+    try {
+      return await this.consume(turn, abortController, events);
+    } catch (err) {
+      if (abortController.signal.aborted) {
+        throw new AgentUnavailableError(
+          `Agent runtime: turn aborted after ${AGENT_TURN_TIMEOUT_MS} ms`,
+          'timeout',
+          events,
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async consume(
+    turn: AgentTurn,
+    abortController: AbortController,
+    events: CoachTurnEvent[],
+  ): Promise<CoachTurnResult> {
+    const stream = this.deps.query({ prompt: turn.userMessage, options: this.buildOptions(turn, abortController) });
 
     let sawInit = false;
     const toolCalls: CoachToolCall[] = [];
-    const assistantUsage: CoachAssistantUsage[] = [];
+    const assistantEvents = new Map<string, CoachAssistantEvent>();
+    let assistantError: string | null = null;
     let rateLimit: CoachRateLimit | null = null;
 
     for await (const msg of stream) {
@@ -147,15 +200,37 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           }
           break;
         case 'assistant': {
-          const text: string[] = [];
-          for (const block of msg.message.content) {
+          const { message } = msg;
+          let event = assistantEvents.get(message.id);
+          if (!event) {
+            event = {
+              kind: 'assistant',
+              messageId: message.id,
+              requestId: msg.request_id ?? null,
+              model: message.model,
+              text: '',
+              toolUses: [],
+              usage: mapUsage(message.usage),
+              stopReason: null,
+              receivedAt: this.deps.now(),
+            };
+            assistantEvents.set(message.id, event);
+            events.push(event);
+          }
+          for (const block of message.content) {
             if (block.type === 'text') {
-              text.push(block.text);
+              event.text += block.text;
             } else if (block.type === 'tool_use') {
+              event.toolUses.push({ id: block.id, name: block.name, input: block.input });
               toolCalls.push({ id: block.id, name: block.name, input: block.input, result: '', isError: false });
             }
           }
-          assistantUsage.push({ text: text.join(''), model: msg.message.model, ...mapUsage(msg.message.usage) });
+          event.usage = mapUsage(message.usage);
+          event.stopReason = message.stop_reason;
+          event.receivedAt = this.deps.now();
+          if (msg.error !== undefined) {
+            assistantError = msg.error;
+          }
           break;
         }
         case 'user': {
@@ -173,6 +248,14 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
             }
             call.result = toolResultText(block.content);
             call.isError = block.is_error === true;
+            events.push({
+              kind: 'tool_result',
+              toolUseId: call.id,
+              toolName: call.name,
+              result: call.result,
+              isError: call.isError,
+              receivedAt: this.deps.now(),
+            });
           }
           break;
         }
@@ -198,13 +281,21 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
             } else if (msg.subtype === 'success') {
               detail = msg.result;
             }
-            throw new Error(`Agent runtime: turn failed (${msg.subtype}): ${detail}`);
+            const message = `Agent runtime: turn failed (${msg.subtype}): ${detail}`;
+            if (rateLimit?.status === 'rejected' || assistantError === 'rate_limit') {
+              throw new AgentLimitError(message, events, rateLimit);
+            }
+            const reason = assistantError === null ? undefined : UNAVAILABLE_REASONS[assistantError];
+            if (reason !== undefined) {
+              throw new AgentUnavailableError(message, reason, events);
+            }
+            throw new Error(message);
           }
           return {
             sessionId: msg.session_id,
             replyText: msg.result,
             toolCalls,
-            assistantUsage,
+            events,
             totalUsage: mapUsage(msg.usage),
             costUsd: msg.total_cost_usd,
             durationMs: msg.duration_ms,
