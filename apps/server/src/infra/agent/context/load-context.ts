@@ -1,6 +1,5 @@
 /**
  * Context loaders of the agent runtime (claude-runtime-r1 T6b): what each mode's opening `<context>` is rendered from.
- * `loadWorkoutContext` is the body of the graph's training loader, extracted; the graph's spec calls it until T13.
  * Onboarding has no loader: its context is the user alone.
  */
 import type { EpisodeNote, IEpisodeNoteSource } from '@domain/conversation/episode-note';

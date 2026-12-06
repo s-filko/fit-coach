@@ -1,8 +1,7 @@
 /**
  * CLI entry for llm_calls/prompt_blobs retention (BR-LLM-011). Dry-run by
  * default; pass --apply to actually drop payloads. A nightly cron job,
- * owner-installed (docs/LOGGING_GUIDE.md), same operating model as
- * db:prune-checkpoints — no in-app scheduler.
+ * owner-installed (docs/LOGGING_GUIDE.md) — no in-app scheduler.
  *
  * Run: npm run db:prune-llm-calls [-- --days N] [-- --apply]
  * `--days` overrides LLM_CALLS_RETENTION_DAYS for this run only; the default

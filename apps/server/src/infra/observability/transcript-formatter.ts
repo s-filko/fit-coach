@@ -73,8 +73,6 @@ function formatTurnLine(t: TurnRecord): string {
     }
     case 'system_note':
       return `${prefix} SYSTEM_NOTE: ${t.content}`;
-    case 'summary':
-      return `${prefix} SUMMARY: ${t.content}`;
     default:
       return `${prefix} ${t.kind.toUpperCase()}: ${t.content}`;
   }
@@ -178,11 +176,14 @@ function formatRunHeader(rt: RunTranscript): string[] {
     return lines;
   }
   lines.push(
-    `  created: ${time(run.createdAt)}  phase: ${run.phaseIn} -> ${run.phaseOut ?? '(no transition)'}  ` +
+    `  created: ${time(run.createdAt)}  mode: ${run.mode}  ` +
       `model: ${run.model ?? '(none)'}  latency: ${run.latencyMs}ms`,
   );
   if (run.tokensIn !== null || run.tokensOut !== null) {
     lines.push(`  tokens: in=${run.tokensIn ?? '?'} out=${run.tokensOut ?? '?'}`);
+  }
+  if (run.costUsd !== null) {
+    lines.push(`  cost: $${run.costUsd.toFixed(4)}  turns: ${run.numTurns ?? '?'}`);
   }
   lines.push(
     run.outcome === 'ok'

@@ -1,15 +1,12 @@
 /**
- * Zero-LLM prompt-cache report (prompt-caching plan D8.5): hit rate, read/write/uncached tokens, the cost split
- * and the cache breaks grouped by class and place, sorted by money lost. Read-only, reads `llm_calls`.
+ * Zero-LLM cache and cost report of one user's window (claude-runtime-r1 T13c): hit rate, uncached / read / written /
+ * output tokens per model from `llm_calls`, and the cost the runtime reported per turn (`conversation_runs.cost_usd`).
+ * Read-only.
  *
- * Run: npm run cache-report -- <userId> <from ISO> <to ISO> [--price <USD per 1M input tokens>] [--ttl 5m|1h]
- *      [--env-file <path>]
+ * Run: npm run cache-report -- <userId> <from ISO> <to ISO> [--env-file <path>]
  *
- * Every model is priced from its own list price (input, cache multipliers, OUTPUT — src/infra/ai/model-prices.ts,
- * overridable with LLM_MODEL_PRICES); `--price` forces one flat input price on all models (output unpriced). The TTL
- * defaults to LLM_PROMPT_CACHE_TTL. `--env-file` works as in
- * print-transcript: the imports that open a database connection are dynamic, so they resolve only after the
- * override has loaded its file.
+ * `--env-file` works as in print-transcript: the imports that open a database connection are dynamic, so they
+ * resolve only after the override has loaded its file.
  */
 import path from 'node:path';
 
@@ -17,9 +14,7 @@ import dotenv from 'dotenv';
 
 function usageError(message: string): never {
   console.error(`${message}\n`);
-  console.error(
-    'Usage: npm run cache-report -- <userId> <from ISO> <to ISO> [--price <USD/1M>] [--ttl 5m|1h] [--env-file <path>]',
-  );
+  console.error('Usage: npm run cache-report -- <userId> <from ISO> <to ISO> [--env-file <path>]');
   process.exit(2);
 }
 
@@ -44,27 +39,12 @@ async function run(): Promise<void> {
     dotenv.config({ path: path.resolve(process.cwd(), envFile), override: true });
   }
 
-  const [
-    { pool },
-    { loadConfig },
-    { buildCacheReport, formatCacheReport },
-    { formatDatabaseTarget, describeSchemaError },
-  ] = await Promise.all([
-    import('@infra/db/drizzle'),
-    import('@config/index'),
-    import('@infra/observability/cache-report'),
-    import('@infra/observability/db-target'),
-  ]);
-  const cfg = loadConfig();
-  const priceArg = argValue(args, '--price');
-  const flatPrice = priceArg === undefined ? undefined : Number(priceArg);
-  if (flatPrice !== undefined && (!Number.isFinite(flatPrice) || flatPrice <= 0)) {
-    usageError('--price must be a positive number (USD per 1M input tokens)');
-  }
-  const ttlArg = argValue(args, '--ttl') ?? cfg.LLM_PROMPT_CACHE_TTL;
-  if (ttlArg !== '5m' && ttlArg !== '1h') {
-    usageError('--ttl must be 5m or 1h');
-  }
+  const [{ pool }, { buildCacheReport, formatCacheReport }, { formatDatabaseTarget, describeSchemaError }] =
+    await Promise.all([
+      import('@infra/db/drizzle'),
+      import('@infra/observability/cache-report'),
+      import('@infra/observability/db-target'),
+    ]);
 
   const target = {
     host: String(pool.options.host),
@@ -73,14 +53,7 @@ async function run(): Promise<void> {
   };
   console.log(formatDatabaseTarget(target));
   try {
-    const report = await buildCacheReport({
-      userId,
-      from,
-      to,
-      inputPricePerMTok: flatPrice,
-      prices: cfg.LLM_MODEL_PRICES,
-      cacheTtl: ttlArg,
-    });
+    const report = await buildCacheReport({ userId, from, to });
     console.log(formatCacheReport(report));
   } catch (err) {
     const friendly = describeSchemaError(err, target);

@@ -30,8 +30,7 @@ export async function resolveBlobContents(hashes: readonly string[]): Promise<Ma
 /**
  * Stores a system prompt once per distinct text and returns its hash (INV-LLM-008 dedup). An upsert, not an
  * insert-if-absent: BR-LLM-011's blob prune can null a blob's `content` once no unpruned row references it, and
- * identical text hashing to the same key later must restore it. The one implementation behind both the graph's
- * recorder and the agent audit importer.
+ * identical text hashing to the same key later must restore it. Used by the agent audit importer.
  */
 export async function storePromptBlob(text: string): Promise<string> {
   const hash = createHash('sha256').update(text).digest('hex');

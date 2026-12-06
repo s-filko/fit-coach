@@ -44,9 +44,8 @@ jobs:
             'DB_NAME=fitcoach_test' \
             'BOT_API_KEY=ci-key' \
             'TELEGRAM_TOKEN=ci-test-token' \
-            'LLM_API_KEY=ci-key' \
-            'LLM_MODEL=mock' \
-            'LLM_TEMPERATURE=0.7' \
+            'CLAUDE_CODE_OAUTH_TOKEN=ci-token' \
+            'COACH_AGENT_CONFIG_DIR=/tmp/coach-agent-ci' \
             > .env.test
 
       - name: Lint
@@ -60,9 +59,6 @@ jobs:
 
       - name: Unit tests
         run: npm run test:unit
-
-      - name: Eval L0 (static prompt checks)
-        run: npm run evals -- --level L0
 
   check-webapp:
     runs-on: ubuntu-latest

@@ -26,7 +26,7 @@ import {
 } from '@infra/observability/transcript-reader';
 
 import { createTestUserData } from '../../shared/test-factories';
-import { BASE_CONVERSATION_RUN_RECORD } from './conversation-run-record.fixture';
+import { BASE_AGENT_RUN_RECORD } from './conversation-run-record.fixture';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -41,9 +41,9 @@ async function seedNormalRun(userId: string): Promise<string> {
   await transcript.appendRunMessages({
     userId,
     runId,
-    phase: 'training',
-    episodeId: runId,
-    messages: [{ kind: 'human', text: 'следующий подход' }],
+    mode: 'workout',
+    at: new Date(),
+    messages: [{ kind: 'human', text: 'next set' }],
   });
 
   // The row as the graph's call recorder stored it (the recorder left with the graph in claude-runtime-r1 T13a): the
@@ -58,7 +58,7 @@ async function seedNormalRun(userId: string): Promise<string> {
       model: 'z-ai/glm-5.3',
       messages: [
         { role: 'system', contentHash: systemHash },
-        { role: 'user', content: 'следующий подход' },
+        { role: 'user', content: 'next set' },
       ],
       temperature: 0.7,
     },
@@ -77,24 +77,27 @@ async function seedNormalRun(userId: string): Promise<string> {
   await transcript.appendRunMessages({
     userId,
     runId,
-    phase: 'training',
-    episodeId: runId,
+    mode: 'workout',
+    at: new Date(),
     messages: [
-      { kind: 'human', text: 'следующий подход' },
+      { kind: 'human', text: 'next set' },
       { kind: 'ai', text: '', toolCalls: [{ id: 'c1', name: 'log_set', args: { reps: 8 } }] },
-      { kind: 'tool_result', toolCallId: 'c1', text: 'Записано.', status: 'ok' },
-      { kind: 'ai', text: 'Готово! Что дальше?' },
+      { kind: 'tool_result', toolCallId: 'c1', text: 'Logged.', status: 'ok' },
+      { kind: 'ai', text: 'Done! What next?' },
     ],
   });
 
-  await new DrizzleConversationRunService().recordRun({
-    ...BASE_CONVERSATION_RUN_RECORD,
+  await new DrizzleConversationRunService().recordAgentRun({
+    ...BASE_AGENT_RUN_RECORD,
     runId,
     userId,
-    phaseIn: 'training',
+    mode: 'workout',
+    createdAt: new Date(),
     model: 'z-ai/glm-5.3',
     tokensIn: 100,
     tokensOut: 10,
+    costUsd: 0.0123,
+    numTurns: 2,
     latencyMs: 600,
     outcome: 'ok',
   });
@@ -108,15 +111,16 @@ async function seedFailedRun(userId: string): Promise<string> {
   await new DrizzleTranscriptService().appendRunMessages({
     userId,
     runId,
-    phase: 'training',
-    episodeId: runId,
-    messages: [{ kind: 'human', text: 'накинул 10кг и сделал еще подход на 12' }],
+    mode: 'workout',
+    at: new Date(),
+    messages: [{ kind: 'human', text: 'added 10 kg and did another set of 12' }],
   });
-  await new DrizzleConversationRunService().recordRun({
-    ...BASE_CONVERSATION_RUN_RECORD,
+  await new DrizzleConversationRunService().recordAgentRun({
+    ...BASE_AGENT_RUN_RECORD,
     runId,
     userId,
-    phaseIn: 'training',
+    mode: 'workout',
+    createdAt: new Date(),
     model: null,
     tokensIn: null,
     tokensOut: null,
@@ -155,11 +159,12 @@ async function seedRunWithPrunedPayloads(userId: string): Promise<string> {
     },
   ]);
 
-  await new DrizzleConversationRunService().recordRun({
-    ...BASE_CONVERSATION_RUN_RECORD,
+  await new DrizzleConversationRunService().recordAgentRun({
+    ...BASE_AGENT_RUN_RECORD,
     runId,
     userId,
-    phaseIn: 'training',
+    mode: 'workout',
+    createdAt: new Date(),
     model: 'z-ai/glm-5.3',
     tokensIn: 10,
     tokensOut: 5,
@@ -173,14 +178,15 @@ async function seedRunWithPrunedPayloads(userId: string): Promise<string> {
 async function seedPreMigrationRun(userId: string): Promise<string> {
   const runId = randomUUID();
   await db.insert(conversationTurns).values([
-    { userId, phase: 'chat', role: 'user', content: 'legacy сообщение', runId, kind: 'human', seq: null },
-    { userId, phase: 'chat', role: 'assistant', content: 'legacy ответ', runId, kind: 'ai', seq: null },
+    { userId, mode: 'coach', role: 'user', content: 'legacy message', runId, kind: 'human', seq: null },
+    { userId, mode: 'coach', role: 'assistant', content: 'legacy answer', runId, kind: 'ai', seq: null },
   ]);
-  await new DrizzleConversationRunService().recordRun({
-    ...BASE_CONVERSATION_RUN_RECORD,
+  await new DrizzleConversationRunService().recordAgentRun({
+    ...BASE_AGENT_RUN_RECORD,
     runId,
     userId,
-    phaseIn: 'chat',
+    mode: 'coach',
+    createdAt: new Date(),
     model: 'z-ai/glm-5.3',
     tokensIn: 10,
     tokensOut: 5,
@@ -204,12 +210,16 @@ describe('print-transcript', () => {
     const out = await transcriptFor(runId);
 
     expect(out).toContain('outcome: ok');
-    expect(out).toContain('HUMAN: следующий подход');
+    // T13c: the run header names the coach mode and the runtime's cost; the graph's phases are gone.
+    expect(out).toContain('mode: workout');
+    expect(out).toContain('cost: $0.0123');
+    expect(out).not.toContain('phase:');
+    expect(out).toContain('HUMAN: next set');
     expect(out).toContain('TOOL_CALL log_set({"reps":8})');
-    expect(out).toContain('TOOL_RESULT [ok] Записано.');
-    expect(out).toContain('AI: Готово! Что дальше?');
+    expect(out).toContain('TOOL_RESULT [ok] Logged.');
+    expect(out).toContain('AI: Done! What next?');
     expect(out).not.toContain('NO ANSWER');
-    const order = ['HUMAN:', 'TOOL_CALL', 'TOOL_RESULT', 'Готово'].map(s => out.indexOf(s));
+    const order = ['HUMAN:', 'TOOL_CALL', 'TOOL_RESULT', 'Done!'].map(s => out.indexOf(s));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
@@ -220,7 +230,7 @@ describe('print-transcript', () => {
     const out = await transcriptFor(runId);
 
     expect(out).toContain('RUN FAILED: core_error — CoreError: model call threw');
-    expect(out).toContain('HUMAN: накинул 10кг и сделал еще подход на 12');
+    expect(out).toContain('HUMAN: added 10 kg and did another set of 12');
     expect(out).toContain('NO ANSWER RECORDED');
     expect(out).toContain('BUG-022');
   });
@@ -243,8 +253,8 @@ describe('print-transcript', () => {
     const out = await transcriptFor(runId);
 
     expect(out).toContain('predate INV-LLM-010');
-    expect(out).toContain('legacy сообщение');
-    expect(out).toContain('legacy ответ');
+    expect(out).toContain('legacy message');
+    expect(out).toContain('legacy answer');
     expect(out).toContain('seq —');
   });
 
@@ -344,9 +354,9 @@ describe('print-transcript', () => {
       await new DrizzleTranscriptService().appendRunMessages({
         userId: user.id,
         runId: orphanRunId,
-        phase: 'training',
-        episodeId: orphanRunId,
-        messages: [{ kind: 'human', text: 'оборвалось на середине' }],
+        mode: 'workout',
+        at: new Date(),
+        messages: [{ kind: 'human', text: 'cut off in the middle' }],
       });
       await db
         .update(conversationTurns)
@@ -358,7 +368,7 @@ describe('print-transcript', () => {
       expect(runs.map(r => r.runId)).toEqual([orphanRunId, normalRunId]);
       const orphan = runs.find(r => r.runId === orphanRunId)!;
       expect(orphan.run).toBeNull();
-      expect(orphan.turns.map(t => t.content)).toEqual(['оборвалось на середине']);
+      expect(orphan.turns.map(t => t.content)).toEqual(['cut off in the middle']);
     });
   });
 });

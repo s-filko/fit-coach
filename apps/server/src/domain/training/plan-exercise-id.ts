@@ -1,7 +1,6 @@
 /**
- * set-kind plan Task 2 (D7): the plan-id UUID guard, the ONE copy — moved
- * verbatim from `infra/ai/graph/phases/training.spec.ts` so `TrainingService`'s
- * finish reconciliation reuses it (a domain service must not import from infra).
+ * set-kind plan Task 2 (D7): the plan-id UUID guard, the ONE copy, used by
+ * `TrainingService`'s finish reconciliation (a domain service must not import from infra).
  * A bad legacy `session_plan_json` row (empty string, missing, or a placeholder
  * that was never a real catalog id) must not reach a DB query — dropped before
  * it ever gets there.

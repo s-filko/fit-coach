@@ -1,9 +1,11 @@
 import { and, asc, eq, gte, isNotNull, lte } from 'drizzle-orm';
 
+import type { CoachMode } from '@domain/conversation/mode';
+
 export interface ExportedRun {
   runId: string | null;
   userId: string;
-  phase: string | null;
+  mode: CoachMode;
   createdAt: Date;
   model: string | null;
   turns: Array<{ role: string; kind: string; content: string; createdAt: Date }>;
@@ -17,7 +19,7 @@ export async function fetchRunsSince(since: Date, limit: number): Promise<Export
     .select({
       runId: conversationRuns.runId,
       userId: conversationRuns.userId,
-      phaseIn: conversationRuns.phaseIn,
+      mode: conversationRuns.mode,
       model: conversationRuns.model,
       createdAt: conversationRuns.createdAt,
       latencyMs: conversationRuns.latencyMs,
@@ -90,7 +92,7 @@ export async function fetchRunsSince(since: Date, limit: number): Promise<Export
     out.push({
       runId: run.runId,
       userId: run.userId,
-      phase: run.phaseIn,
+      mode: run.mode,
       createdAt: run.createdAt,
       model: run.model,
       turns: runTurns,

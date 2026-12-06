@@ -1,6 +1,6 @@
 /**
- * llm_calls / prompt_blobs retention SQL builder (BR-LLM-011) — pure, no I/O:
- * mirrors `prune-checkpoints.ts`'s split (pure builder + CLI runner). `days`
+ * llm_calls / prompt_blobs retention SQL builder (BR-LLM-011) — pure, no I/O
+ * (pure builder here, CLI runner in `prune-llm-calls.cli.ts`). `days`
  * is a parameter, not a hardcoded default here — the one default that
  * matters is `LLM_CALLS_RETENTION_DAYS` in `@config/index`, and the CLI
  * reads it, so the number is never duplicated between config and this module.

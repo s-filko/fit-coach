@@ -8,8 +8,10 @@ const baseRun: RunSummary = {
   runId: 'run-1',
   userId: 'user-1',
   createdAt: at(1000),
-  phaseIn: 'training',
-  phaseOut: null,
+  mode: 'workout',
+  agentSessionId: null,
+  costUsd: null,
+  numTurns: null,
   model: 'z-ai/glm-5.3',
   outcome: 'ok',
   errorClass: null,
@@ -38,11 +40,29 @@ const aiTurn = (content: string, seq: number | null, offsetMs = 0): TurnRecord =
 });
 
 describe('formatRunTranscript (print-transcript)', () => {
+  it('T13c: the run header names the coach mode, and the cost and turns when the runtime reported them', () => {
+    const priced: RunTranscript = {
+      runId: 'run-1',
+      run: { ...baseRun, agentSessionId: 'session-1', costUsd: 0.0123, numTurns: 3 },
+      turns: [humanTurn('hello', 1, 0), aiTurn('Hi there!', 2, 100)],
+      llmCalls: [],
+    };
+    const out = formatRunTranscript(priced, new Map(), { includePayloads: false });
+    expect(out).toContain('mode: workout');
+    expect(out).toContain('cost: $0.0123');
+    expect(out).toContain('turns: 3');
+    expect(out).not.toContain('phase:');
+
+    const unpriced = formatRunTranscript({ ...priced, run: baseRun }, new Map(), { includePayloads: false });
+    expect(unpriced).toContain('mode: workout');
+    expect(unpriced).not.toContain('cost:');
+  });
+
   it('renders a normal run: human message, ai answer, in order, no warnings', () => {
     const rt: RunTranscript = {
       runId: 'run-1',
       run: baseRun,
-      turns: [humanTurn('привет', 1, 0), aiTurn('Здравствуй!', 2, 100)],
+      turns: [humanTurn('hello', 1, 0), aiTurn('Hi there!', 2, 100)],
       llmCalls: [],
     };
 
@@ -50,9 +70,9 @@ describe('formatRunTranscript (print-transcript)', () => {
 
     expect(out).toContain('=== RUN run-1 ===');
     expect(out).toContain('outcome: ok');
-    expect(out).toContain('HUMAN: привет');
-    expect(out).toContain('AI: Здравствуй!');
-    expect(out.indexOf('HUMAN: привет')).toBeLessThan(out.indexOf('AI: Здравствуй!'));
+    expect(out).toContain('HUMAN: hello');
+    expect(out).toContain('AI: Hi there!');
+    expect(out.indexOf('HUMAN: hello')).toBeLessThan(out.indexOf('AI: Hi there!'));
     expect(out).not.toContain('NO ANSWER');
     expect(out).not.toContain('predate INV-LLM-010');
   });
@@ -62,7 +82,7 @@ describe('formatRunTranscript (print-transcript)', () => {
       runId: 'run-1',
       run: baseRun,
       turns: [
-        humanTurn('следующий подход', 1, 0),
+        humanTurn('next set', 1, 0),
         { ...aiTurn('', 2, 50), payload: { tool_calls: [{ id: 'c1', name: 'log_set', args: { reps: 8 } }] } },
         {
           kind: 'tool_call',
@@ -75,12 +95,12 @@ describe('formatRunTranscript (print-transcript)', () => {
         {
           kind: 'tool_result',
           role: 'system',
-          content: 'Записано.',
+          content: 'Logged.',
           payload: { tool_call_id: 'c1', status: 'ok' },
           seq: 4,
           createdAt: at(70),
         },
-        aiTurn('Готово, что дальше?', 5, 100),
+        aiTurn('Done, what next?', 5, 100),
       ],
       llmCalls: [],
     };
@@ -89,9 +109,9 @@ describe('formatRunTranscript (print-transcript)', () => {
 
     expect(out).toContain('AI: (no text — calling a tool, see below)');
     expect(out).toContain('TOOL_CALL log_set({"reps":8})');
-    expect(out).toContain('TOOL_RESULT [ok] Записано.');
-    expect(out).toContain('AI: Готово, что дальше?');
-    const order = ['no text', 'TOOL_CALL', 'TOOL_RESULT', 'Готово'].map(s => out.indexOf(s));
+    expect(out).toContain('TOOL_RESULT [ok] Logged.');
+    expect(out).toContain('AI: Done, what next?');
+    const order = ['no text', 'TOOL_CALL', 'TOOL_RESULT', 'Done,'].map(s => out.indexOf(s));
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
@@ -105,7 +125,7 @@ describe('formatRunTranscript (print-transcript)', () => {
         errorClass: 'LlmUnavailableError',
         errorMessage: 'upstream 503',
       },
-      turns: [humanTurn('следующий подход', 1, 0)],
+      turns: [humanTurn('next set', 1, 0)],
       llmCalls: [],
     };
 
@@ -118,7 +138,7 @@ describe('formatRunTranscript (print-transcript)', () => {
     const rt: RunTranscript = {
       runId: 'run-2',
       run: { ...baseRun, runId: 'run-2', outcome: 'core_error', errorClass: 'CoreError', errorMessage: 'boom' },
-      turns: [humanTurn('накинул 10кг', 1, 0)],
+      turns: [humanTurn('added 10 kg', 1, 0)],
       llmCalls: [],
     };
 
@@ -132,7 +152,7 @@ describe('formatRunTranscript (print-transcript)', () => {
     const rt: RunTranscript = {
       runId: 'run-1',
       run: baseRun,
-      turns: [humanTurn('следующий подход', 1, 0), aiTurn('', 2, 50)],
+      turns: [humanTurn('next set', 1, 0), aiTurn('', 2, 50)],
       llmCalls: [],
     };
 
@@ -164,10 +184,10 @@ describe('formatRunTranscript (print-transcript)', () => {
         temperature: 0.7,
         messages: [
           { role: 'system', contentHash: 'hash-1' },
-          { role: 'user', content: 'следующий подход' },
+          { role: 'user', content: 'next set' },
         ],
       },
-      response: { text: 'Отлично!', finishReason: 'stop', usage: { promptTokens: 50, completionTokens: 5 } },
+      response: { text: 'Great!', finishReason: 'stop', usage: { promptTokens: 50, completionTokens: 5 } },
       promptHashes: ['hash-1'],
       latencyMs: 500,
       errorClass: null,
@@ -183,7 +203,7 @@ describe('formatRunTranscript (print-transcript)', () => {
       });
 
       expect(out).toContain('[system] RULES: only discuss fitness.');
-      expect(out).toContain('response: "Отлично!" finishReason=stop tokensIn=50 tokensOut=5');
+      expect(out).toContain('response: "Great!" finishReason=stop tokensIn=50 tokensOut=5');
     });
 
     it('cache-accounting: shows cacheRead/reasoning when the response usage carries them', () => {
@@ -194,7 +214,7 @@ describe('formatRunTranscript (print-transcript)', () => {
         llmCalls: [
           call({
             response: {
-              text: 'Отлично!',
+              text: 'Great!',
               finishReason: 'stop',
               usage: { promptTokens: 5765, completionTokens: 30, cacheReadTokens: 5760, reasoningTokens: 30 },
             },
@@ -206,7 +226,7 @@ describe('formatRunTranscript (print-transcript)', () => {
       });
 
       expect(out).toContain(
-        'response: "Отлично!" finishReason=stop tokensIn=5765 tokensOut=30 cacheRead=5760 reasoning=30',
+        'response: "Great!" finishReason=stop tokensIn=5765 tokensOut=30 cacheRead=5760 reasoning=30',
       );
     });
 
@@ -271,7 +291,7 @@ describe('formatRunTranscript (print-transcript)', () => {
           call({
             request: {
               model: 'z-ai/glm-5.3',
-              messages: [{ role: 'user', content: 'следующий подход' }],
+              messages: [{ role: 'user', content: 'next set' }],
               maxTokens: 512,
               toolChoice: 'auto',
               topP: 0.9,

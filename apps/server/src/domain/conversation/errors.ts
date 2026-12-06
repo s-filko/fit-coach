@@ -49,7 +49,7 @@ export class LimitReachedError extends Error {
 
 /**
  * The per-user run mutex (D-12, D-A) rejected a waiter because the key was
- * still held after `waitMs`. Mapped to HTTP 409. Thrown before the graph is
+ * still held after `waitMs`. Mapped to HTTP 409. Thrown before the runtime is
  * ever entered — no run row is written for it (D-D).
  */
 export class ThreadBusyError extends Error {
@@ -68,7 +68,7 @@ export class ThreadBusyError extends Error {
 /**
  * The userId of a run/compact request does not exist (never registered, or the row is gone).
  * Mapped to HTTP 404 — the status the bot's stale-id recovery reacts to (clear the cached id,
- * re-register on the next message). Thrown before the graph is entered; no run row is written.
+ * re-register on the next message). Thrown before the runtime is entered; no run row is written.
  * The message (with the id) is for logs only — the response body carries just the `code`.
  */
 export class UserNotFoundError extends Error {

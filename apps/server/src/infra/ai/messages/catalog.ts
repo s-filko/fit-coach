@@ -2,20 +2,10 @@ import { en } from './en';
 import { ru } from './ru';
 
 /**
- * User-facing message catalog (ADR-0013 §11 `infra/ai/messages/`). Grows in
- * refactor-p3-run-context-commit (router replies); created here with the
- * executor's two keys (decision D-E) and the training loader guards (D-B) so
- * the inline-prompt rails cover the directory from the first commit.
+ * User-facing message catalog (ADR-0013 §11 `infra/ai/messages/`): the texts the server itself sends to the user,
+ * in the profile language.
  */
-export type MessageKey =
-  | 'tool_error_budget_exhausted'
-  | 'tool_system_error'
-  | 'training_no_active_session'
-  | 'training_session_not_found'
-  | 'empty_reply'
-  | 'session_ended_return_to_chat'
-  | 'session_missing_return_to_chat'
-  | 'context_cleared';
+export type MessageKey = 'empty_reply' | 'context_cleared';
 
 export type Lang = 'en' | 'ru';
 

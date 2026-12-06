@@ -1,8 +1,7 @@
 /**
  * Static directives shared by the system prompts of the agent runtime (claude-runtime-r1 T6a). Every string is
  * user-independent: the profile language, the name and the times arrive in the `<context>` part of the messages.
- * ASCII only (pinned by the prompt tests). The legacy directive modules under `../directives` stay untouched for the
- * graph and go with it (T13a).
+ * ASCII only (pinned by the prompt tests).
  */
 
 export const IDENTITY_TEXT = [

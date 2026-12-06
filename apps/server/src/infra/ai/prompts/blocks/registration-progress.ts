@@ -1,6 +1,6 @@
 /**
- * What registration knows about the client and what is still missing: the three texts the registration prompt
- * (graph, v1 and v2) and the onboarding `<context>` (agent runtime) both render. One copy.
+ * What registration knows about the client and what is still missing: the three texts the onboarding `<context>`
+ * renders.
  * Pure (BR-LLM-007).
  */
 import { FIELD_HINTS, FIELD_LABELS, type ProfileDataKey } from '@domain/user/services/registration.validation';
