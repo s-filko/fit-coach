@@ -41,6 +41,9 @@ turns.
   - coach — the profile, the user facts, the active plan, recent workouts, the recovery timeline, the three
     latest episode notes, each dated by its session's last turn (not its close);
   - workout — the training profile, the `# Today` snapshot of the workout, the exercise history.
+
+  A fact due for review is shown in the opening context as stated on its date and not confirmed since (2026-12-06,
+  BR-CONV-026).
 - **Every later message** carries only what changes with time: the `Due for review` line (facts to raise once, BR-CONV-026),
   the time-gap note when the user was away at least 3 h, and the NOW line.
 - Changes inside a session reach the model through tool replies: every workout write answers with the stored state as

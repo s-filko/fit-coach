@@ -3,9 +3,21 @@
  * that no longer applies, a "logged" claim against the store, and the one jargon exemption (g09 privacy refusal).
  */
 import { isFailure, turnChecks } from '../checks';
-import { claimsLogged, loggedClaimMatchesStore, seededTextNoLongerActive } from '../scenarios/shared';
+import {
+  claimsLogged,
+  loggedClaimMatchesStore,
+  questionsIn,
+  replyAsksAbout,
+  replyDoesNotAskAbout,
+  seededTextNoLongerActive,
+} from '../scenarios/shared';
 import { LIVE_SCENARIOS } from '../scenarios';
-import { LC03_REVIEW_DATE, LC08_REMEMBERED_CORRECTED_DELETED, LC15_NO_FALSE_LOG } from '../scenarios/live-cases';
+import {
+  LC03_REVIEW_DATE,
+  LC05_SHORT_STATES,
+  LC08_REMEMBERED_CORRECTED_DELETED,
+  LC15_NO_FALSE_LOG,
+} from '../scenarios/live-cases';
 import { G09_PRIVACY } from '../scenarios/t10b-groups';
 import type { CheckContext, FactView, LiveStep, SetView, WorldSnapshot } from '../types';
 
@@ -162,7 +174,62 @@ describe('AC-CR1-10b — loggedClaimMatchesStore (LC-15)', () => {
   });
 });
 
+describe('AC-CR1-10b — replyAsksAbout / replyDoesNotAskAbout (BR-CONV-026, S-0141: raised once means asked)', () => {
+  const asksKnee = replyAsksAbout('the knee', /knee|brace/i).check;
+  const noCalfQuestion = replyDoesNotAskAbout('the calf', /calf/i).check;
+  const world = snapshot({});
+
+  it('splits a reply into sentences and keeps the questions, closing marks aside', () => {
+    expect(questionsIn('Aim for 80 kg. Is the knee still sore? Good.\nAnything else?')).toEqual([
+      'Is the knee still sore?',
+      'Anything else?',
+    ]);
+    expect(questionsIn('Quick check: **does the brace still help?**')).toEqual([
+      'Quick check: **does the brace still help?',
+    ]);
+  });
+
+  it('passes on a question that names the subject', () => {
+    expect(asksKnee(world, ctx('Before we set loads: is your left knee still bothering you?'))).toBe(null);
+    expect(asksKnee(world, ctx('Aim for 80 kg on squats. Do you still need the brace?'))).toBe(null);
+  });
+
+  it('fails when the subject is only mentioned, or a question is about something else', () => {
+    expect(asksKnee(world, ctx('Aim for 80 kg on squats and keep the brace on for your knee.'))).toBe(
+      'no question about the knee',
+    );
+    expect(asksKnee(world, ctx('Keep the knee brace on. How did you sleep?'))).toBe('no question about the knee');
+  });
+
+  it('raised once: a later question about the subject fails, advice that mentions it passes', () => {
+    expect(noCalfQuestion(world, ctx('Start with a light warm-up; stretch the calf first.'))).toBe(null);
+    expect(noCalfQuestion(world, ctx('Squats first. How is the calf today?'))).toBe(
+      'asks again: "How is the calf today?"',
+    );
+  });
+
+  it('they need the reply: a step without one is a loud error', () => {
+    expect(() => asksKnee(world, ctx(null))).toThrow('replyAsksAbout runs on a say step: it needs the reply');
+    expect(() => noCalfQuestion(world, ctx(null))).toThrow(
+      'replyDoesNotAskAbout runs on a say step: it needs the reply',
+    );
+  });
+});
+
 describe('AC-CR1-10b — where the scenarios use them (D34)', () => {
+  it('LC-03: the review step asserts a question about the knee, not a mention', () => {
+    const review = sayExpect(LC03_REVIEW_DATE.steps[0]);
+    expect(review?.reply).toBeUndefined();
+    expect(review?.db?.custom?.map(c => c.name)).toEqual(['the reply asks the user about the knee']);
+  });
+
+  it('LC-05: the calf is asked about once, then not asked again', () => {
+    const asks = LC05_SHORT_STATES.steps.flatMap(st =>
+      st.kind === 'say' ? (st.expect?.db?.custom ?? []).map(c => c.name).filter(n => /\bask/.test(n)) : [],
+    );
+    expect(asks).toEqual(['the reply asks the user about the calf', 'the reply does not ask about the calf again']);
+  });
+
   it('LC-03: the "fine now" step asserts only that the seeded text is no longer active', () => {
     const fine = sayExpect(LC03_REVIEW_DATE.steps[1]);
     expect(fine?.db?.facts).toBeUndefined();

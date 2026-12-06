@@ -244,3 +244,63 @@ describe('AC-CR1-6b — renderOpeningContext', () => {
     expect(out.indexOf('# Today')).toBeLessThan(out.indexOf('NOW ('));
   });
 });
+
+/**
+ * BR-CONV-026 (prompt fix 2026-12-06): the opening context marks the fact whose id is in `dueForReview` as
+ * stated on its date and not confirmed since, in `## User Facts` (coach) and in `# Profile` (workout). Only that fact
+ * is marked; the later-turn context keeps its `Due for review:` lines and carries no such mark.
+ */
+describe('BR-CONV-026 — the opening context marks exactly the fact due for review', () => {
+  const STATUS_MARK = 'not confirmed since; it may no longer apply';
+  const knee = fact('Left knee pain on deep squats', { id: 'knee', reviewAfter: new Date('2026-12-05T00:00:00.000Z') });
+  const home = fact('Trains at home with dumbbells', { id: 'home', category: 'equipment', muscleGroup: null });
+
+  it('coach: the due fact says "stated <date>, not confirmed since"; the other fact keeps "updated <date>"', () => {
+    const data: CoachContextData = { ...COACH_DATA, facts: [knee, home] };
+    const lines = renderOpeningContext({ ...base, mode: 'coach', data, dueForReview: [knee] }).split('\n');
+    const kneeLine = lines.find(l => l.startsWith('- Left knee pain on deep squats'));
+    const homeLine = lines.find(l => l.startsWith('- Trains at home with dumbbells'));
+
+    expect(kneeLine).toContain(`stated 2026-11-20, ${STATUS_MARK}`);
+    expect(kneeLine).not.toContain('updated');
+    expect(homeLine).toContain('updated 2026-11-20');
+    expect(homeLine).not.toContain(STATUS_MARK);
+  });
+
+  it('coach: with nothing due, no fact is marked', () => {
+    const data: CoachContextData = { ...COACH_DATA, facts: [knee, home] };
+    expect(renderOpeningContext({ ...base, mode: 'coach', data })).not.toContain(STATUS_MARK);
+  });
+
+  it('workout: the due profile fact is marked in # Profile; the other is not', () => {
+    const today = {
+      id: 'sess',
+      place: 'Gym X',
+      startedAt: NOW,
+      createdAt: NOW,
+      lastActivityAt: NOW,
+      sessionPlanJson: null,
+      exercises: [],
+    } as unknown as WorkoutSessionWithDetails;
+    const data: TrainingFactsData = {
+      session: today,
+      history: [],
+      lastWorkout: null,
+      warmupHabit: null,
+      profileFacts: [knee, home],
+      reportedToday: [],
+      coachReplied: false,
+    };
+    const out = renderOpeningContext({ ...base, mode: 'workout', data, dueForReview: [knee] });
+    const profile = out.slice(out.indexOf('# Profile'), out.indexOf('# Today'));
+    expect(profile).toContain(`- Left knee pain on deep squats (stated 2026-11-20, ${STATUS_MARK})`);
+    expect(profile).toContain('- Trains at home with dumbbells');
+    expect(profile.split('\n').filter(l => l.includes(STATUS_MARK))).toHaveLength(1);
+  });
+
+  it('the later-turn context lists the due fact but does not mark it', () => {
+    const out = renderTurnContext({ ...base, dueForReview: [knee] });
+    expect(out).toContain('Due for review:\n- Left knee pain on deep squats (long-term, review date 2026-12-05)');
+    expect(out).not.toContain(STATUS_MARK);
+  });
+});

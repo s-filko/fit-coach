@@ -5,23 +5,31 @@ import type { PromptModule, Section } from '@infra/ai/prompts/types';
 export interface UserFactsContext {
   /** Ordered by category then recency, capped — what `IUserFactsService.getForPrompt` returns. */
   facts: UserFact[];
+  /** Ids of the facts due for review this turn (`dueForReview`); their line carries the unconfirmed status. */
+  dueIds: ReadonlySet<string>;
 }
 
 const USER_FACTS_HEADER = '## User Facts';
+
+/** A due fact's status in plain words: when the client last stated it, and that it may no longer hold. */
+export function unconfirmedStatus(fact: UserFact): string {
+  return `stated ${fact.updatedAt.toISOString().slice(0, 10)}, not confirmed since; it may no longer apply`;
+}
 
 /**
  * One fact as the coach needs to read it (AC-FL-1): the text, then the metadata
  * that tells yesterday from six months ago — the phase note for a long-term
  * recovery, the confirmation count, and the absolute UTC date the fact was last
- * confirmed. Deterministic; no `now` needed for any of it.
+ * confirmed; a fact due for review says instead that it is unconfirmed since then.
+ * Deterministic; no `now` needed for any of it.
  */
-function factLine(fact: UserFact): string {
+function factLine(fact: UserFact, due: boolean): string {
   const parts: string[] = [];
   if (fact.durability === 'long_term' && fact.phaseNote) {
     parts.push(fact.phaseNote);
   }
   parts.push(`${fact.confirmations}× confirmed`);
-  parts.push(`updated ${fact.updatedAt.toISOString().slice(0, 10)}`);
+  parts.push(due ? unconfirmedStatus(fact) : `updated ${fact.updatedAt.toISOString().slice(0, 10)}`);
   const text = fact.muscleGroup ? `${fact.fact} (${fact.muscleGroup})` : fact.fact;
   return `- ${text} — ${parts.join(' · ')}`;
 }
@@ -56,11 +64,11 @@ export function groupedFactLines(facts: UserFact[], line: (fact: UserFact) => st
 export const USER_FACTS_V2: PromptModule<UserFactsContext> = {
   id: 'block.user_facts',
   version: 'v2',
-  render({ facts }): Section[] {
+  render({ facts, dueIds }): Section[] {
     if (facts.length === 0) {
       return [];
     }
-    const lines = groupedFactLines(facts, factLine);
+    const lines = groupedFactLines(facts, f => factLine(f, dueIds.has(f.id)));
     return [
       {
         id: 'user_facts',

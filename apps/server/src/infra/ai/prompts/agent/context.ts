@@ -67,11 +67,15 @@ function noteSource(note: EpisodeNote): EpisodeParagraphSource {
   return { phaseAtEnd: note.mode, endedAt: note.endedAt.toISOString(), summary: note.note };
 }
 
+function dueIdSet(input: TurnContextInput): ReadonlySet<string> {
+  return new Set(input.dueForReview.map(f => f.id));
+}
+
 function workoutParts(input: TurnContextInput, data: TrainingFactsData): string[] {
   const { user, now } = input;
   const timezone = user.timezone ?? null;
   const blocks = renderBlocks([TRAINING_TODAY_V1, TRAINING_HISTORY_V1], data, { now, timezone, user });
-  return [renderTrainingProfile(user, data.profileFacts), ...blocks.map(b => b.text)];
+  return [renderTrainingProfile(user, data.profileFacts, dueIdSet(input)), ...blocks.map(b => b.text)];
 }
 
 function coachParts(input: TurnContextInput, data: CoachContextData): string[] {
@@ -79,7 +83,7 @@ function coachParts(input: TurnContextInput, data: CoachContextData): string[] {
   const timezone = user.timezone ?? null;
   return [
     buildClientProfileText(user),
-    renderBlock(USER_FACTS_V2, { facts: data.facts }),
+    renderBlock(USER_FACTS_V2, { facts: data.facts, dueIds: dueIdSet(input) }),
     data.activePlan
       ? `=== ACTIVE WORKOUT PLAN ===\n\n${buildActivePlanSection(data.activePlan.name, data.activePlan.planJson, { omitTargetWeights: true })}`
       : NO_PLAN_TEXT,

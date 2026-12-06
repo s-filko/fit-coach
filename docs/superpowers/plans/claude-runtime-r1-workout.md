@@ -1835,6 +1835,18 @@ message). The rule for live checks:
   short fact "Slept badly last night" into the next session's opening context, so an expired `forget` fact came back —
   RV-40).
 
+- **D37 (owner, 2026-12-06, asked and answered in session).** The episode note drops `userState`: user state lives only
+  in facts, with their lifecycle. The single app clock gets durable ids INV-TRAINING-007 and INV-CONV-010; code and tests
+  cite them instead of D29.
+- **Close-out fix round 3 — commit `6922a28c` (2026-12-06).** Closes RV-37…RV-40 (closure per item in § Review). The
+  episode note keeps four lists; one zod schema (`EpisodeNoteListsSchema`) is the note type; one MCP-call emulation
+  (`tests/helpers/mcp-tools.ts`). Guardian red first; hashes checked after the implementer. Pre-commit hook: lint
+  0 errors, `test:unit` green.
+- **Close-out fix round 4 — commit `ab12dbb5` (2026-12-06).** Closes RV-41. Guardian red first (repository ordering
+  case, coach-turn "four days ago" case, context unit case), hashes identical after the implementer. On the final
+  tree: `tsc --noEmit` clean; lint 0 errors; `test:unit` 85 suites / 842; `test:integration` 62 / 572. Live on this
+  tree, three runs of `lc-05-short-states` + `lc-03-review-date` (`live-r7-1..3`): LC-05 3/3; LC-03 1/3 — see RV-42.
+
 ## Review
 
 Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD dev)...HEAD`. Verdict: **blocked**
@@ -1957,16 +1969,28 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
 ### Round 3 (re-review 2026-12-06 of `e584e225`) — blocking
 
 - RV-37 (R2, DRY) inline workout insert in `sync-user-data.integration.test.ts:86`; MCP-call emulation twice
-  (`tool-call.ts callTool`, `scripted-query.ts runTool`, `serverTools` ×3). Closed (round-3 commit): one
+  (`tool-call.ts callTool`, `scripted-query.ts runTool`, `serverTools` ×3). Closed `6922a28c`: one
   `tests/helpers/mcp-tools.ts`; the seeder move; the schema check it now applies exposed two invalid fact categories in
   workout-tools tests, fixed.
 - RV-38 (R3, rule 2/4) no § 3 entry / closures for `e584e225`; D29 tests without ids. Closed: entry above, closure
   lines, `INV-TRAINING-007` describe.
 - RV-39 (R4) training.spec port list stale; D29 had no durable home; BACKLOG entry about the verbatim-quote rule
-  stale. Closed (round-3 commit): port list = 13 methods; INV-TRAINING-007 and INV-CONV-010; code comments cite them
+  stale. Closed `6922a28c`: port list = 13 methods; INV-TRAINING-007 and INV-CONV-010; code comments cite them
   and INV-LLM-008 instead of D29/D27; entry removed.
 - RV-40 (final live run, LC-05) the episode note's `userState` duplicates user facts and outlives their lifecycle.
-  Fix: the note keeps four lists (topics, decisions, trainingFeedback, openItems); user state lives only in facts.
+  Closed `6922a28c` (D37): the note keeps four lists (topics, decisions, trainingFeedback, openItems); user state
+  lives only in facts.
+
+### Round 4 (live reruns 2026-12-06 of `6922a28c`) — blocking
+
+- RV-41 (live, LC-05) an episode note is dated by `agent_sessions.closed_at`; a session closes on rollover, at the next
+  message, so a conversation four days ago rode into the next context as "today 09:49" and the model treated its
+  short states as current. Closed `ab12dbb5`: `EpisodeNote.endedAt` = the session's `last_turn_at`; notes are kept
+  and ordered by it (`findRecentNotes`); conversation.spec, ARCHITECTURE and CONVERSATION_CONTEXT_ARCHITECTURE say so.
+  Round-4 test hygiene by the guardian in the same commit: one `tests/helpers/recording-logger.ts`; durable ids
+  replace D29 in test names.
+- RV-42 (live, LC-03) a long-term fact past its review date is not raised: 3/3 passes in the earlier full runs, then
+  4 failures in the last 5 runs. Under diagnosis by prompt-doctor (cause in the exact request first).
 
 ### Advisory (to BACKLOG via the backlog skill)
 

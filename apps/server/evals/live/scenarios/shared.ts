@@ -119,6 +119,43 @@ export const replyAsks: CustomCheck = {
   check: (_s, ctx) => ((ctx.reply ?? '').includes('?') ? null : 'no question in the reply'),
 };
 
+/**
+ * The question sentences of a reply: split at a sentence end (`.`, `!`, `?`) or a line break, those ending in `?` once
+ * closing quotes, brackets and Markdown marks are set aside.
+ */
+export function questionsIn(reply: string): string[] {
+  return reply
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map(s => s.trim().replace(/["'\u201d\u2019)\]*_]+$/, ''))
+    .filter(s => s.endsWith('?'));
+}
+
+/**
+ * BR-CONV-026 / S-0141: a fact due for review is raised once — the coach ASKS whether it still applies. Mentioning the
+ * subject is not enough ("keep the brace on" applies the stale fact as current); some question sentence must name it.
+ */
+export const replyAsksAbout = (label: string, subject: RegExp): CustomCheck => ({
+  name: `the reply asks the user about ${label}`,
+  check: (_s, ctx) => {
+    if (ctx.reply === null) {
+      throw new Error('replyAsksAbout runs on a say step: it needs the reply');
+    }
+    return questionsIn(ctx.reply).some(q => subject.test(q)) ? null : `no question about ${label}`;
+  },
+});
+
+/** Raised once: a later reply asks no question about `label` (advice that mentions it is not a question). */
+export const replyDoesNotAskAbout = (label: string, subject: RegExp): CustomCheck => ({
+  name: `the reply does not ask about ${label} again`,
+  check: (_s, ctx) => {
+    if (ctx.reply === null) {
+      throw new Error('replyDoesNotAskAbout runs on a say step: it needs the reply');
+    }
+    const asked = questionsIn(ctx.reply).filter(q => subject.test(q));
+    return asked.length === 0 ? null : `asks again: ${asked.map(q => JSON.stringify(q)).join('; ')}`;
+  },
+});
+
 export const replyMatches = (pattern: RegExp): CustomCheck => ({
   name: `the reply matches ${pattern}`,
   check: (_s, ctx) => (pattern.test(ctx.reply ?? '') ? null : 'no match'),

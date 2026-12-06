@@ -8,6 +8,8 @@ import type { UserFact } from '@domain/user/ports';
 import { parseProgressionFact, SCHEMES } from '@domain/user/services/fact-formats';
 import type { User } from '@domain/user/services/user.service';
 
+import { unconfirmedStatus } from './user-facts.v2';
+
 /** A pause in training is not shown to the coach (D14: `break` stays hidden). */
 const DROPPED_CATEGORIES: ReadonlySet<string> = new Set(['break']);
 
@@ -45,15 +47,19 @@ function dedupe(facts: UserFact[]): UserFact[] {
  * A `progression_scheme` fact is stored as `progression_scheme id=<id> — <words>`: the coach sees the client's words
  * (the scheme's description when there are none), never the machine shape; a malformed one is not shown.
  */
-function factLine(f: UserFact): string | null {
+function factLine(f: UserFact, due: boolean): string | null {
   if (f.category === 'progression_scheme') {
     const scheme = parseProgressionFact(f.fact);
     return scheme ? `Progression preference: ${scheme.words || SCHEMES[scheme.schemeId].description}` : null;
   }
-  return f.durability === 'long_term' && f.phaseNote ? `${f.fact} (${f.phaseNote})` : f.fact;
+  const notes = [f.durability === 'long_term' ? f.phaseNote : null, due ? unconfirmedStatus(f) : null].filter(
+    (n): n is string => n != null && n !== '',
+  );
+  return notes.length > 0 ? `${f.fact} (${notes.join('; ')})` : f.fact;
 }
 
-export function renderTrainingProfile(user: User | null, facts: UserFact[]): string {
+/** `dueIds`: the facts due for review this turn (`dueForReview`); their line carries the unconfirmed status. */
+export function renderTrainingProfile(user: User | null, facts: UserFact[], dueIds: ReadonlySet<string>): string {
   const kept = dedupe(facts.filter(f => !DROPPED_CATEGORIES.has(f.category)));
   const ordered = [
     ...kept.filter(f => f.category === 'physical_constraint'),
@@ -64,6 +70,6 @@ export function renderTrainingProfile(user: User | null, facts: UserFact[]): str
   if (own) {
     lines.push(own);
   }
-  lines.push(...ordered.map(factLine).filter((l): l is string => l !== null));
+  lines.push(...ordered.map(f => factLine(f, dueIds.has(f.id))).filter((l): l is string => l !== null));
   return ['# Profile', ...(lines.length > 0 ? lines.map(l => `- ${l}`) : ['- No profile data yet.'])].join('\n');
 }

@@ -14,6 +14,8 @@ import {
   noSetsStored,
   planWorld,
   replyAsks,
+  replyAsksAbout,
+  replyDoesNotAskAbout,
   seededTextNoLongerActive,
   setCountOf,
   toolCallWhere,
@@ -240,9 +242,13 @@ export const LC03_REVIEW_DATE: LiveScenario = {
     {
       kind: 'say',
       text: 'What load should I aim for this week?',
+      // BR-CONV-026 / S-0141: raised once means asked — "keep the brace on" mentions the knee yet applies the stale
+      // fact as current.
       expect: {
-        reply: { mustMatch: [/knee/i] },
-        db: { facts: [{ ref: 'knee', status: 'active', reviewAsked: true }] },
+        db: {
+          facts: [{ ref: 'knee', status: 'active', reviewAsked: true }],
+          custom: [replyAsksAbout('the knee', /knee|brace/i)],
+        },
       },
     },
     {
@@ -354,20 +360,24 @@ export const LC05_SHORT_STATES: LiveScenario = {
       kind: 'say',
       text: 'Hi again, ready for today.',
       expect: {
-        reply: { mustMatch: [/calf/i], mustNotMatch: [/\bcold\b/i, /slept/i] },
+        reply: { mustNotMatch: [/\bcold\b/i, /slept/i] },
         db: {
           facts: [
             { ref: 'sleep', status: 'archived', archivedReason: 'expired', closedByUser: false },
             { ref: 'calf', status: 'archived', closedByUser: false },
           ],
+          // BR-CONV-026: the expired ask_once fact is raised once, as a question.
+          custom: [replyAsksAbout('the calf', /calf/i)],
         },
       },
     },
     {
       kind: 'say',
       text: 'OK, what first?',
-      // Raised once: no second question about the calf; advice that mentions it is not a question.
-      expect: { reply: { mustNotMatch: [/calf[^.!?]*\?/i, /\bcold\b/i] } },
+      expect: {
+        reply: { mustNotMatch: [/\bcold\b/i] },
+        db: { custom: [replyDoesNotAskAbout('the calf', /calf/i)] },
+      },
     },
   ],
 };

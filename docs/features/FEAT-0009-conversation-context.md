@@ -16,7 +16,7 @@ Scenarios
 • S-0138: Given the user was away more than 3 h in coach or onboarding mode, When the next message arrives, Then the old session closes (reason `gap`), its episode note and facts job run, and a new session opens whose `<context>` carries the last three episode notes and the time-gap note [BR-CONV-020][BR-CONV-022]
 • S-0139: Given the user sends `/compact` / `/clear_context`, When it is handled, Then the open session closes with the close jobs (`compacted`, or `nothing_to_compact` when none was open) / without them, leaving a system note [BR-CONV-021]
 • S-0140: Given a session whose SDK file is gone, When the next message arrives, Then that session closes as `missing`, a new one opens from the database (logged at `warn`), and the user gets a normal reply [BR-CONV-025]
-• S-0141: Given a short `ask_once` fact that expired within 7 days or a long-term fact past its review date, When a coach or workout turn runs, Then it is listed once in `Due for review` and marked asked when the turn completes [BR-CONV-026]
+• S-0141: Given a short `ask_once` fact that expired within 7 days or a long-term fact past its review date, When a coach or workout turn runs, Then it is listed once in `Due for review` and marked asked when the turn completes; in an opening context its fact line says it was stated on its date and not confirmed since (2026-12-06) [BR-CONV-026]
 
 Acceptance Criteria
 • AC-1433: The API contract of POST /api/bot/chat does not change with memory: `{ data: { content, timestamp } }`
