@@ -194,7 +194,6 @@ describe('API Key Authentication Middleware – integration', () => {
   describe('Multiple endpoints protection', () => {
     const endpoints = [
       { method: 'POST' as const, url: '/api/bot/user' },
-      { method: 'GET' as const, url: '/api/bot/user/550e8400-e29b-41d4-a716-446655440000' },
       { method: 'POST' as const, url: '/api/bot/chat' },
     ];
 
@@ -223,32 +222,11 @@ describe('API Key Authentication Middleware – integration', () => {
     const publicEndpoints = [
       { method: 'GET' as const, url: '/health' },
       { method: 'GET' as const, url: '/docs/json' },
-      { method: 'GET' as const, url: '/test' },
-      { method: 'GET' as const, url: '/test-config' },
-      { method: 'GET' as const, url: '/test-di' },
-      { method: 'GET' as const, url: '/test-user' },
-      { method: 'POST' as const, url: '/test-parser' },
-      { method: 'POST' as const, url: '/test-llm' },
-      { method: 'POST' as const, url: '/test-save-mock' },
-      { method: 'POST' as const, url: '/test-profile-save' },
-      { method: 'POST' as const, url: '/test-parser-mock' },
-      { method: 'POST' as const, url: '/test-registration-flow' },
     ];
 
     publicEndpoints.forEach(({ method, url }) => {
       it(`should allow ${method} ${url} without api key`, async () => {
-        const res = await app.inject({
-          method,
-          url,
-          payload:
-            method === 'POST'
-              ? {
-                  message: 'test',
-                  userId: 'test-user',
-                  mockParsedData: {},
-                }
-              : undefined,
-        });
+        const res = await app.inject({ method, url });
 
         // Should not return auth errors
         expect(res.statusCode).not.toBe(401);

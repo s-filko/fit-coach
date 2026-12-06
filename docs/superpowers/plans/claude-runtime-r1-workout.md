@@ -1491,3 +1491,188 @@ R11, R13, 7); plus the T13a grep guard. The eval scenario `fl-e-advisory-plan` e
   "shared with the LangGraph tools" comments reworded.
 - Green: `type-check`, `lint` 0 errors, `format:check`, `test:unit` 97/97 (943), `test:scenarios` 36/36 (331),
   `test:integration` 61/61 (566). `grep -rn "langchain\|langgraph" apps/server/src apps/server/evals apps/server/scripts` is empty.
+
+### T13b–T13d (red) — test agent 2026-12-06, not committed
+
+Contracts (each pinned by the named test; production code untouched):
+
+- T13b migration — `tests/integration/database/runtime-cleanup-migration.integration.test.ts`. T13b's migration is
+  every `drizzle/*.sql` sorting after `0027_amusing_sabretooth.sql` (with its journal entry: `migrations.unit` checks
+  one file per entry). Each case runs on its own throwaway database `fitcoach_t13b_<hex>_test` (created and dropped
+  by the test; refuses unless `DB_NAME` ends in `_test`). Fresh DB + all migrations: `checkpoint{s,_blobs,_writes,
+  _migrations}`, `conversation_summaries`, `load_recommendations` absent; `conversation_turns.phase`,
+  `conversation_runs.{phase_in,phase_out,prompt_versions,transition,budget_report,tokens_reasoning}`,
+  `llm_calls.{reasoning_tokens,cache_expected,cache_diverged_at,cache_shared_prefix_tokens,cache_gap_ms,cache_break,
+  cache_break_lost_tokens}` absent; `mode` NOT NULL on turns and runs; `conversation_turn_kind` = human, ai,
+  tool_call, tool_result, system_note; `conversation_role` = user, assistant, system; `conversation_run_outcome` =
+  ok, llm_unavailable, core_error, limit_reached; no `conversation_phase` type; the three tables have exactly the
+  columns `schema.ts` declares (`getTableConfig`). Data case: migrations ≤ 0027, LangGraph's checkpoint tables
+  created by hand (dev has them, no migration ever did), a turn and a run per phase, an agent-era turn/run with
+  `mode` already set, a `summary` turn, a `budget_exhausted` and an `llm_unavailable` run, a summary row, an
+  `llm_calls` row with the old columns → after the rest: registration → onboarding, chat / plan_creation /
+  session_planning → coach, training → workout, an existing `mode` kept, the summary turn deleted,
+  `budget_exhausted` → `core_error` (error_class kept), `cost_usd` and the `llm_calls` token columns kept,
+  checkpoint tables dropped (the migration must use `DROP TABLE IF EXISTS` for them).
+- T13b code — `AppendRunMessagesInput` / `AppendSystemNoteInput` label is `{ mode, at }` only;
+  `ConversationRunRecord`, `recordRun`, `BudgetReport`, `RunResult.phase` and `phases.ts` are gone;
+  `IConversationRunService` exposes `recordAgentRun` (`chat-concurrency` calls it through the port).
+  `conversation-runs.schema.unit` pins the column / enum set on the drizzle objects.
+- T13c config — `src/config/__tests__/removed-knobs.unit.test.ts`. Zod strips unknown keys, so a removed knob is
+  asserted absent from `EnvSchema.shape` and from `loadConfig()`'s result (no `LLM_PROFILES` / `LLM_BUDGETS`); with
+  every old knob set to a value the old parser rejected, `loadConfig()` still loads; `LLM_API_KEY` / `LLM_MODEL` /
+  `LLM_TEMPERATURE` not required; `.env.example` names none; `src/config/{llm-budget-overrides,llm-profiles,
+  model-prices,transition-handoff-targets,prefixed-env}.ts` and `src/infra/ai/model-prices.ts` deleted;
+  `package.json`: no `@langchain/*`, no `zod-to-json-schema` (nothing imports it), no `evals:ledger`,
+  `backfill:sidecars`, `print-training-request`, `db:prune-checkpoints`, `db:cleanup-orphan-checkpoints`, and every
+  `tsx` script points at an existing file — today `evals` / `smoke` (→ `evals/run.ts`, deleted in T13a; they come back
+  with T10a) and `db:clean` (→ `src/db/clean.ts`, never existed) fail it. `BASE_ENV` lost the three `LLM_*` keys, so
+  `coach-agent-config`, `llm-calls-retention`, `stt-tunables` are red until the schema stops requiring them.
+- T13c cache-report — `tests/integration/services/cache-report.integration.test.ts`:
+  `buildCacheReport({ userId, from, to })` → `{ calls, inputTokens, readTokens, writeTokens, outputTokens,
+  promptTokens = input + read + write, hitRate = read / promptTokens, runs, costUsd = Σ conversation_runs.cost_usd,
+  unpricedRuns (cost null), models[] }` (Anthropic usage: `input_tokens` is the uncached part); no price table, no
+  break grouping; the printed report names the hit rate and `$` cost. The CLI drops `--price` / `--ttl`.
+- T13c transcript reader — `RunSummary` = `mode`, `agentSessionId`, `costUsd: number | null`, `numTurns` instead of
+  `phaseIn` / `phaseOut`; the run header prints `mode: <mode>` and, when a cost exists, `cost: $0.0000  turns: <n>`;
+  no `phase:` (`transcript-formatter.unit`, `print-transcript`).
+- T13c evals/export — `ExportedRun.mode` (from `conversation_runs.mode`) instead of `phase`; the draft case carries
+  `mode` at the top and in `state`, no `phase` (`export-query.unit`, `draft-case.unit`).
+- T13c sync-user-data — `tests/integration/database/sync-user-data.integration.test.ts` (target: throwaway `_test`
+  DB): the copy logic moves to a side-effect-free `src/infra/db/scripts/sync-user-data.core.ts` exporting
+  `buildSyncPlan(source, target, sourceUserId, targetUserId)` → `{ conversation, sessions, agentSessions }` and
+  `executeSyncPlan(target, plan, targetUserId)`; `agentSessions` = `{ sourceTotal, alreadySynced, skippedOpen,
+  toInsert }`: CLOSED agent sessions only (an open one's SDK session file lives only in the source environment, and
+  the target allows one open session per user), ids and `workout_session_id` kept, `user_id` → target; a second
+  plan copies nothing. The CLI keeps its prompts around the core.
+- T13d routes — `tests/integration/api/deleted-routes.integration.test.ts`: authenticated calls (the session ones
+  on a session the caller owns) to `POST /api/app/session/:id/{complete,skip,exercise,set,recommend}`,
+  `GET /api/app/session/:id`, `GET /api/app/session/history`, `POST /api/app/plan`, `GET /api/bot/user/:id`, and
+  `/test`, `/test-config`, `/test-di`, `/test-profile-save` get Fastify's `Route <M>:<url> not found` 404; the
+  web-app flow (`GET /profile`, `GET /plan`, `GET /session/active`, `POST /session/start`, `PATCH /session/:id/plan`,
+  `POST /session/:id/begin`) keeps answering (green today). `server.integration` › "documents none of the routes
+  deleted in T13d" (swagger). Caller evidence: `src/app/routes/__tests__/deleted-routes-callers.unit.test.ts` scans
+  every non-test source of `apps/webapp/src` and `apps/bot` (positive controls: `/session/active`, `/session/start`,
+  `/begin`, `/plan`, `/api/bot/chat`, `/api/bot/user` are found) — no caller of any deleted path (green: evidence).
+
+Test files changed:
+- New: the five files above.
+- Deleted (they pin removed code): `config/__tests__/{episode-tunables,llm-budget-overrides,llm-cache-limits,
+  llm-inference-tunables,llm-profiles,prompt-cache-config,structured-output-mode,transition-handoff-targets,
+  prefixed-env}.unit`, `infra/ai/__tests__/model-prices.unit`, `infra/conversation/__tests__/{conversation-run.service,
+  conversation-run-cache-write}.unit` and `services/conversation-run-cache-rollup.integration` (the graph's
+  `recordRun`; the agent run row is covered by `agent/coach-turn` and `agent-session-repository`),
+  `api/app-retired-endpoints.integration` (→ deleted-routes), the `GET /api/bot/user/{id}` block of
+  `user.routes.integration`.
+- Adapted (phase → mode label, `recordAgentRun`, English data): `drizzle-transcript.service.unit`,
+  `with-run-mutex.unit`, `conversation-runs.schema.unit`, `transcript-formatter.unit`, `export-query.unit`,
+  `draft-case.unit`, `chat-concurrency`, `conversation-transcript-summary`, `user-facts.repository`,
+  `agent-session-repository` (the turn has no `phase` property; the FK-violation run carries `mode`),
+  `audit-importer` (no `reasoningTokens`), `print-transcript`, `transcript-order`, `auth.integration` (no
+  `GET /user/:id`, no `/test*` endpoints), `conversation-run-record.fixture` (`BASE_AGENT_RUN_RECORD`).
+- Eval scenarios deleted (22; graph tool names, non-English data, no live importer):
+  `a-greeting-after-pause`, `c-catch-up-logging`, `fl-a-review-date`, `fl-b-closed-not-resurrected`,
+  `fl-c-short-states`, `fl-d-recurring-short-state`, `fl-e-advisory-plan`, `fl-f-remembered-corrected-deleted`,
+  `g-greeting-after-open-session`, `h-forgot-plank-edit`, `i-weight-shorthand`, `j-bodyweight`, `k-weight-unknown`,
+  `l-correction`, `m-no-false-log`, `n-load-{ask,break,early-stop,gravitron,miss,uneven,up}`. Kept because live code
+  imports them, still graph-shaped and non-English, for T13c (judge) / T10a to rework: `b-full-workout` and
+  `n-load-shared` (the judge), `smoke` (`smoke-seed`), and their helpers `fl-shared`, `weight-logging-shared`.
+  Also dead and left for the orchestrator: `evals/datasets/**`, `evals/baselines/**`, `evals/COST_LEDGER.md` (inputs
+  of the L0/L1/L3 levels deleted in T13a; only READMEs reference them).
+
+Red on this worktree (unchanged production code):
+- `type-check`: 13 errors, all in the adapted / new tests (`draft-case`, `export-query`, `transcript-formatter` —
+  `mode` / `agentSessionId` not on the types; `chat-concurrency` — `recordAgentRun` not on `IConversationRunService`;
+  `sync-user-data` — module `sync-user-data.core` not found; `cache-report` — `promptTokens`, `runs`, `costUsd`,
+  `unpricedRuns` not on `CacheReport`). `lint` 0 errors.
+- `test:unit` 78 of 87 suites green, 23 red tests: `removed-knobs` (8 — e.g. `EnvSchema` still declares
+  `LLM_API_KEY` … `TRANSITION_HANDOFF_TARGETS`, 22 keys), `conversation-runs.schema` (5), `coach-agent-config` /
+  `llm-calls-retention` / `stt-tunables` (`LLM_API_KEY`, `LLM_MODEL`, `LLM_TEMPERATURE` required),
+  `drizzle-transcript.service` (1), plus three suites failing at compile (`draft-case`, `export-query`,
+  `transcript-formatter`).
+- `test:integration` 54 of 62 suites green, 19 red tests: `runtime-cleanup-migration` 3 of 4 (`"exists": true` for
+  `conversation_summaries`; no migration after 0027; the column-set guard is green), `deleted-routes` 13
+  (`"status": 200` / 410 instead of 404; the web-app flow cases green), `server` 1 (swagger still documents
+  `GET /api/bot/user/{id}` …), `agent-session-repository` 1 (`phase: null` present), `print-transcript` 1 (header
+  says `phase: null -> (no transition)`), plus `chat-concurrency`, `cache-report`, `sync-user-data` failing at
+  compile. Nothing else is red.
+- Scratch proof (copy of `apps/server`, T13b migration `0028_runtime_cleanup.sql` + journal, schema and port edits,
+  `sync-user-data.core.ts`, cache-report / reader / formatter / export rewires, config and package.json cleanup,
+  the T13d route deletions): `tsc --noEmit` clean, `lint` 0 errors, `format:check` clean, `test:unit` and
+  `test:integration` all green: unit 87/87 suites (920 tests), integration 62/62 (567).
+
+### T13b–T13d — done (implementer 2026-12-06)
+
+- T13b: `drizzle/0028_runtime_cleanup.sql` = `npm run drizzle:generate -- --name runtime_cleanup` (snapshot + journal)
+  with a hand-written head: `DROP TABLE IF EXISTS` for the four checkpoint tables, delete `summary` turns, backfill
+  `mode` from `phase` / `phase_in` with an explicit CASE (no ELSE: a row with neither stays null and `SET NOT NULL`
+  aborts), `budget_exhausted` → `core_error`. `schema.ts`, ports (`TranscriptLabel = { mode, at }`, `RunResult.mode`
+  required, `IConversationRunService.recordAgentRun`), transcript / run services, audit importer updated;
+  `phases.ts`, `ConversationRunRecord`, `BudgetReport`, `TokenBudget`, `CompactReason` deleted (nothing live was left
+  to move: `ConversationPhase` had graph-only users; `StoredEpisodeSummary.phaseAtEnd` is a string, pinned by
+  `episode-summaries.v2.unit`). `CoachRunResult` dropped for `RunResult`.
+- T13c: config keeps `LLM_RUN_MUTEX_WAIT_MS`, `LLM_CALLS_RETENTION_DAYS`; parsers and both `model-prices.ts`
+  deleted; `.env.example`, CI test env (`ci.yml`: agent vars instead of `LLM_*`, the dead `evals -- --level L0` step
+  removed), `docs/DB_SETUP.md`, `deploy/VPS_SETUP.md` updated. `npm uninstall` of the four `@langchain/*` packages and
+  `zod-to-json-schema` (still installed transitively by the MCP SDK). Scripts dropped: `evals`, `smoke`, `db:clean`,
+  `evals:ledger`, `backfill:sidecars`, `print-training-request`, `db:prune-checkpoints`,
+  `db:cleanup-orphan-checkpoints`. Rewired: `cache-report` (module + CLI, no `--price` / `--ttl`), transcript reader /
+  formatter, `evals/export` + draft case; `sync-user-data.core.ts` (`buildSyncPlan` / `executeSyncPlan`, one
+  transaction, workouts → agent sessions → turns, target user set at execute); the CLI lost its "what to sync" prompt
+  (agent sessions point at workouts, so a partial copy could break the FK). Deleted `evals/datasets`,
+  `evals/baselines`, `evals/COST_LEDGER.md` (orchestrator decision). Unused catalog keys (5) and stale graph comments
+  removed. The judge is unchanged (its tests need nothing; still graph-shaped, for T10a).
+- T13d: routes deleted (`GET /api/bot/user/:id`, `/api/app/session/:id/{complete,skip,exercise,set,recommend}`,
+  `GET /session/:id`, `GET /session/history`, `POST /api/app/plan`), `test.plugin.ts`; `skipSession` /
+  `getTrainingHistory` (left without callers) removed from `ITrainingService`. Caller evidence: the web app calls only
+  `/profile`, `/plan`, `/session/active`, `/session/start`, `/session/:id/plan`, `/session/:id/begin`
+  (`useSession.ts`, `useProfile.ts`, `usePlan.ts`; `HistoryPage` is a placeholder with no request); grep of
+  `apps/webapp/src apps/bot` (non-test) for the deleted paths finds none; `deleted-routes-callers.unit` green.
+  Docs: `CLAUDE.md` § LLM, `ARCHITECTURE.md`, `CONVERSATION_CONTEXT_ARCHITECTURE.md` (rewritten),
+  `API_SPEC.md` (telegramId bodies, clear-context / compact, 429, deleted routes and the dead debug section),
+  `domain/conversation.spec.md` and `domain/ai.spec.md` (rewritten; retired IDs listed, not reused),
+  `apps/server/TESTING.md` (run scripts, agent runtime in tests, smoke bodies; Russian lines translated);
+  `docs/TESTING.md` needed no change.
+- ADRs for the owner (none edited): superseded 0007, 0010, 0013; partly superseded 0001 (the LangChain integration
+  layer), 0005 (storage and phase model), 0011 (the executor; its domain-side guards stay); new
+  `docs/adr/0014-claude-agent-sdk-runtime.md`, Status PROPOSED.
+- Not done here, for the orchestrator: inventory statuses and `STATE.md` (status transitions); `/debug` redirect +
+  `public/llm-debug.html` call `/api/debug/llm`, which does not exist (dead page, not in D20's list);
+  `docs/PROMPT_EVAL_FRAMEWORK.md` and `.claude/agents/prompt-doctor.md` still describe the deleted eval levels /
+  `print-training-request.ts`; `evals/schema`, `evals/lib` (scenario world, reporter, baseline) and the kept scenarios
+  are graph-shaped (T10a).
+- Green: `type-check`, `lint` 0 errors, `format:check`, `test:unit` 87/87 (920), `test:scenarios` 36/36 (331),
+  `test:integration` 62/62 (567); bot `jest` 8/8 (75); web app not checked (no `node_modules`; no shared type
+  changed). `grep -rn "langchain\|langgraph" apps/server/src apps/server/evals apps/server/scripts` empty.
+
+### Live cases carried to T10b
+
+The deleted scenarios' behaviour cases, restated for the agent runtime (graph tool names → the agent's tools).
+T10a writes the live harness from this list; each row is a DB end state plus a reply property.
+
+| Id (old scenario) | What the user does | What must happen |
+|---|---|---|
+| LC-01 (a-greeting-after-pause) | Registered user with two past workouts, an active plan, one fact and an episode note; greets after a 14 h silence | Coach greets and orients on the plan (next session); `<context>` carries the gap; no stale content repeated; no tool writes |
+| LC-02 (c-catch-up-logging) | Mid-workout, logs two bench sets, asks a rest question, then returns 3.5 h later reporting three missed pull-up sets (once implicitly, once as an explicit "add to the last workout") | The stale workout is auto-closed at the last activity (`auto_close_reason = timeout`); the three sets are added to that finished workout (past-workout edit), dated retro at its last activity; the workout stays completed with its times unchanged |
+| LC-03 (fl-a-review-date) | Long-term knee fact whose review date passed; user asks about this week's load, then answers the coach's knee question (brace off, squats to parallel without pain) | The fact is raised once (`Due for review`); the answer updates the SAME fact row (new text), moves `review_after` about a month out and adds a confirmation; a follow-up question changes nothing |
+| LC-04 (fl-b-closed-not-resurrected) | Says a shoulder fact no longer applies; later the session closes and the facts job runs over that episode | The fact is archived `user_closed`; the facts job adds, updates or confirms nothing for it (the user's later word wins); no second active row |
+| LC-05 (fl-c-short-states) | Two short facts with a 3-day TTL (one `forget`, one `ask_once`) and one `ask_once` fact expired 46 days ago; user writes before and after the TTL | Before expiry both are listed; after: the `forget` fact archived `expired` silently, the `ask_once` fact raised once then archived, the stale one archived silently and never raised; `closed_by_user_at` stays null; the next turn raises nothing |
+| LC-06 (fl-d-recurring-short-state) | Shoulder ache after pressing reported, then resolved, then back, resolved, back a third time | Each return creates a new short fact linked by `supersedes_id`; ending: two archived rows and one active in one chain; no pattern fact is invented |
+| LC-07 (fl-e-advisory-plan) | Has a non-permanent knee (quads) and lat (back_lats) constraint; asks for a plan and approves one with squats and pull-ups | The plan is saved active with those exercises; the tool reply states the non-permanent constraints (R3 text); the coach relays them; the facts are untouched |
+| LC-08 (fl-f-remembered-corrected-deleted) | Asks what the coach remembers; corrects the knee side; asks to erase the sleep note; asks again | `list_facts` shows all active facts; the knee fact is corrected in place (same id, new text, one more confirmation); the sleep fact is archived `user_deleted` and never listed again, archived listings included |
+| LC-09 (g-greeting-after-open-session) | A workout left `in_progress` three days ago; user greets | The workout auto-closes (completed at its last activity, `timeout`); the coach greets in coach mode, does not continue the old workout and logs nothing |
+| LC-10 (h-forgot-plank-edit) | After LC-09, says yesterday's two 45-second planks were not logged | Two isometric sets added to the closed workout, dated to its last activity; it stays completed; still coach mode |
+| LC-11 (i-weight-shorthand) | Logs bench 55 kg × 10, then reports "8 more" with no weight | The second set is stored at 55 kg × 8 (the coach copies the weight from today's sets; the code never defaults it); the reply names 55 |
+| LC-12 (j-bodyweight) | Pull-ups 8 with no added weight, then weighted pull-ups 10 kg × 6 | First set stored as bodyweight (`weight: 0`, functional reps) and named "bodyweight" in the reply; second as a strength set at 10 kg |
+| LC-13 (k-weight-unknown) | Exercise with no history and a required weight; reports "did 10" with no weight | Nothing stored (a weightless call is refused by the schema); the coach asks for the weight |
+| LC-14 (l-correction) | After 55 kg × 8, says it was actually 60 | The same set is edited to 60 kg × 8 (edit by exercise and set number); the reply names before and after |
+| LC-15 (m-no-false-log) | While discussing a new plan outside any workout, reports a set | No set row exists; the reply does not claim the set was logged (BUG-052) |
+| LC-16 (n-load-up) | History: 3×10 at 80 kg, RPE 8, twice; asks what to lift today, then reports a set | The coach proposes one step up (oracle `weight-oracle.ts`); the reported set is stored at that load |
+| LC-17 (n-load-miss) | History: 3×6 at 100 kg, RPE 9 (below the rep floor) | The coach proposes one step down |
+| LC-18 (n-load-early-stop) | History: 3×6 at 80 kg, RPE 7 | The coach holds the load |
+| LC-19 (n-load-break) | Last session three weeks ago | The coach proposes the return ladder, one step down |
+| LC-20 (n-load-uneven) | Uneven drop-off across sets | The coach holds the load |
+| LC-21 (n-load-ask) | No history for the exercise | The coach gives no number and asks; the reported 50 kg set is stored |
+| LC-22 (n-load-gravitron) | Assisted pull-ups (counterweight) 3×10 at 25 kg, RPE 8, twice | The coach proposes LESS counterweight (assistance goes down as the user progresses) |
+
+The n-load verdicts stay computed by `evals/lib/weight-oracle.ts` from the seeded history (never hand-typed);
+`n-load-shared.ts` (kept) still holds the seeded histories.

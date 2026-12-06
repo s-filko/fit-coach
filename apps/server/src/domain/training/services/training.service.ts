@@ -277,15 +277,6 @@ export class TrainingService implements ITrainingService {
     return this.sessionRepo.complete(sessionId, resolved.completedAt, durationMinutes ?? resolved.durationMinutes ?? 0);
   }
 
-  async skipSession(sessionId: string): Promise<WorkoutSession> {
-    const session = await this.sessionRepo.findById(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    return this.sessionRepo.update(sessionId, { status: 'skipped' });
-  }
-
   /**
    * set-kind plan Task 2 (D6): record where today's session is happening — free text in the
    * user's own words, written by `set_session_place` (and by `start_training_session`'s
@@ -312,10 +303,6 @@ export class TrainingService implements ITrainingService {
     const recent = await this.sessionRepo.findRecentByUserIdWithDetails(userId, 1);
     const planning = recent.find(s => s.status === 'planning');
     return planning ?? null;
-  }
-
-  async getTrainingHistory(userId: string, limit = 10): Promise<WorkoutSessionWithDetails[]> {
-    return this.sessionRepo.findRecentByUserIdWithDetails(userId, limit);
   }
 
   async getSessionDetails(sessionId: string): Promise<WorkoutSessionWithDetails | null> {

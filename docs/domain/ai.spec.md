@@ -1,25 +1,25 @@
 Domain: AI
 
+> Rewritten 2026-12-06 (claude-runtime-r1 T13d). The `domain/ai` module (LlmGateway, ChatMsg, LLMService) was deleted
+> with the LangGraph runtime (T13a); its IDs INV-AI-001 and BR-AI-001, BR-AI-002, BR-AI-004 are retired and not
+> reused. The model-facing contract is now `CoachRuntime` in `domain/conversation/ports` (`conversation.spec.md`).
+> The rules below are behaviour rules of the coach, kept with their IDs.
+
 Terms
-	• ChatMsg: structured user message with role/content
+- Coach: the model answering a coach turn on the Claude Agent SDK runtime, with the mode's system prompt and tools.
+- Tool reply: what a coach tool returns to the model — the stored state, stated as facts.
 
 Invariants
-	• INV-AI-001: LLM service receives a ready-made ChatMsg[] and system prompt; it does not manage conversation storage or history [BR-CONV-001]
+- INV-AI-002: The model never writes to the database directly; every write is a tool call that runs domain code.
+- INV-AI-003: Tool replies state facts only (the stored state), never advice to the model.
 
 Business Rules
-	• BR-AI-001: AI responses are generated from conversation context (prior turns + current message) loaded by the orchestrator [BR-CONV-001][BR-CONV-003]
-	• BR-AI-002: If user.profileStatus !== 'active', chat uses registration/onboarding flow; otherwise normal chat. Response schema is unchanged (content + timestamp only).
-	• BR-AI-003: Parsing should accept input in any language; response language is determined by user.languageCode
-	• BR-AI-004: Conversation context preserves prior answers across turns within a phase; sliding window ensures token budget [BR-CONV-003]
-	• BR-AI-005: When field/units confidence is low, ask a short clarifying question before persisting
+- BR-AI-003: Input is accepted in any language; the coach answers in the user's profile language (`users.language_code`).
+- BR-AI-005: When a field or a unit is unclear, the coach asks a short clarifying question before anything is stored.
 
 Ports
-	• LLMService (LLM_SERVICE_TOKEN)
-	• generateResponse(messages: ChatMsg[], isRegistration?): string [BR-AI-001]
-	• generateRegistrationResponse(messages: ChatMsg[], context?): string [BR-AI-001]
-	• getDebugInfo(): record — optional debug data
-	• clearHistory(): void — clears in-memory debug history
+- None in this domain; see `CoachRuntime` / `CoachJobRunner` in `domain/conversation/ports` and
+  `SpeechTranscriberPort` in `domain/speech/ports`.
 
 Rules:
-- One file per domain (≤ 50 lines).
-- Matches apps/server/src/domain/ai/ports.ts; ChatMsg lives in `apps/server/src/domain/ai/types.ts` (temporary home until refactor P1/P4 per ADR-0013).
+- One file per domain (<= 50 lines).

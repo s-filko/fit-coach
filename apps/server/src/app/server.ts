@@ -12,7 +12,6 @@ import botSecurityPlugin from '@app/plugins/bot-security.plugin';
 import chatRoutesPlugin from '@app/plugins/chat-routes.plugin';
 import docsPlugin from '@app/plugins/docs.plugin';
 import { healthPlugin } from '@app/plugins/health.plugin';
-import { testPlugin } from '@app/plugins/test.plugin';
 import userRoutesPlugin from '@app/plugins/user-routes.plugin';
 import voiceRoutesPlugin from '@app/plugins/voice-routes.plugin';
 
@@ -33,16 +32,10 @@ async function registerAppRoutes(instance: FastifyInstance): Promise<void> {
 }
 
 async function registerCorePlugins(app: FastifyInstance): Promise<void> {
-  const config = loadConfig();
-
   app.register(cors, { origin: true });
   app.register(sensible);
   registerErrorHandler(app);
   app.register(healthPlugin);
-
-  if (config.NODE_ENV === 'test') {
-    app.register(testPlugin);
-  }
 
   app.register(docsPlugin);
 }
@@ -71,7 +64,7 @@ export function buildServer(): FastifyInstance {
     // P5 item 2, calibrated 2026-09-19 against measured run latency on dev:
     // plan_creation p95 = 317 s, max = 393 s (n = 54, smoke traffic — a floor,
     // not a mean). At the previous 30 s, 15 recorded runs exceeded the limit
-    // and 14 of them had outcome 'ok' — the graph finished while Fastify was
+    // and 14 of them had outcome 'ok' — the run finished while Fastify was
     // entitled to abort the connection. 420 s clears the p95 with headroom and
     // sits above the observed max, while staying under the 10 min mark where a
     // client or proxy gives up first. A backstop for a pathological run, not a

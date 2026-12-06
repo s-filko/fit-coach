@@ -43,29 +43,4 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
       return reply.send({ data: { languageCode: user.languageCode ?? null } });
     },
   );
-
-  app.get(
-    '/user/:id',
-    {
-      schema: {
-        summary: 'Get user by id',
-        params: z.object({ id: z.string() }),
-        security: [{ ApiKeyAuth: [] }],
-        response: {
-          200: z.object({ data: z.object({ id: z.string() }) }),
-          401: z.object({ error: z.object({ message: z.string() }) }),
-          403: z.object({ error: z.object({ message: z.string() }) }),
-          404: z.object({ error: z.object({ message: z.string() }) }),
-        },
-      },
-    },
-    async (req, reply) => {
-      const { id } = req.params as { id: string };
-      const user = await app.services.userService.getUser(id);
-      if (!user) {
-        return reply.code(404).send({ error: { message: 'User not found' } });
-      }
-      return reply.send({ data: { id: user.id } });
-    },
-  );
 }

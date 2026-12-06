@@ -35,21 +35,34 @@ curl https://fitcoach-dev.filko.dev/health   # → 200
 
 ## LLM
 
-- **Dev (since 2026-09-29, owner request): OpenRouter** `https://openrouter.ai/api/v1/` on credits (no Anthropic BYOK), `LLM_MODEL=anthropic/claude-sonnet-5.5` for every phase; the `summarizer` (compaction + fact verifier) and `course_check` profiles on `anthropic/claude-haiku-4.5` via `LLM_PROFILE_<NAME>_MODEL`; `LLM_STRUCTURED_OUTPUT_MODE=json_schema`, `LLM_REASONING_EFFORT=low`. The Z.AI lines are kept commented; `.env.dev.bak.20260929_051743` is the file before the switch. **Prompt caching (since 2026-09-30, plan `prompt-caching`, BUG-051):** OpenRouter hoists every SystemMessage into Anthropic's single system prompt (probed), so the app sends ONE stable system message and puts block 3 / gap note / NOW in a `<context>` part of the current user message; with `LLM_PROMPT_CACHE=anthropic` (+ `LLM_PROMPT_CACHE_TTL=5m`, `LLM_CACHE_TTL_SECONDS=300`, set in `.env.dev`, backup `.env.dev.bak.20260930_134302`) it sends two `cache_control` breakpoints. Dev smoke: calls 2–3 read ~95 % of input from cache. Cost/breaks per workout: `npm run cache-report -- <userId> <from> <to>`; `warn` "Prompt cache break" in server logs = an unplanned break.
-- **Hetzner Inference API (added 2026-10-04, not used by any env yet):** `https://inference.hetzner.com/api/v1/`, OpenAI-compatible, free while in experimental status; models `Qwen3.8-27B` (dense) and `Qwen/Qwen3.6-35B-A3B-FP8` (MoE, 3B active); limits 10 req/min, 4M input / 100k output tokens per min. Key is commented in local `apps/server/.env`. Probed 2026-10-04: `json_schema` is enforced; thinking is on by default and slow (27B spent 300 reasoning tokens in 54 s) and is turned off only by `chat_template_kwargs: {enable_thinking: false}` in the request body, which the app does not send yet — `LLM_REASONING_EFFORT` was not tested against it. Not reachable through OpenRouter (no custom-endpoint BYOK).
-- **Dev 2026-09-25 → 2026-09-29: direct Z.AI** `https://api.z.ai/api/coding/paas/v4/` with the **Z.AI subscription token** (the same subscription that powers Claude Code), model **`glm-5.3-flash`** (owner choice 2026-09-25 after a smoke comparison: 34/34 on both, avg 12.7 s/turn vs 11.0 s on `glm-5.3`, ≈⅓ of the quota; thinking cannot be disabled on Flash), `LLM_STRUCTURED_OUTPUT_MODE=json_object` (Z.AI has no `json_schema`), `LLM_REASONING_EFFORT=low`. Usage consumes the subscription's token limits, shared with development. `glm-5.3-flashx` is **not** in the subscription (429) — PAYG only, e.g. OpenRouter `z-ai/glm-5.3-flashx`. The OpenRouter and `glm-5.3` lines are kept commented in `.env.dev`; `.env.dev.bak.20260925_054102` is the file before the switch.
-- **Dev 2026-09-21 → 2026-09-25: OpenRouter** `https://openrouter.ai/api/v1/`, model `google/gemini-3.8-flash` (Google AI Studio PAYG BYOK — `is_byok: true`), `json_schema`. The cheaper model exposed defects a stronger one used to absorb — see BUG-022…BUG-030.
-- **`LLM_REASONING_EFFORT=off` does not disable reasoning — it omits the parameter**, leaving the depth to the model. On `.env.dev` it was `off` until 2026-09-21 and Gemini reasoned freely: 15 952 output tokens / 55.8 s on a two-set confirmation (run `2ec8c9b2`). Probes on the live dev key, same prompt: no parameter → 264 completion / 248 reasoning tokens; `reasoning_effort: "low"` → 23–25 completion / 0 reasoning. Dev now runs `low` (changed 2026-09-21, `.env.dev.bak.*` keeps the previous file).
-- **Direct Google AI Studio is not a drop-in replacement for the OpenRouter route** — tried on dev
-  2026-09-21 and rolled back: the app's own requests get `400` where OpenRouter works, and the cause
-  is unidentified. Parked; what was ruled out and what is still open is in `docs/BACKLOG.md` § Findings.
-  Do not re-attempt the switch from that section's facts alone.
-- **Z.AI subscription is unusable through OpenRouter** (verified 2026-09-13): it only authorizes the coding endpoint, OpenRouter BYOK calls the standard one — GLM via OpenRouter is billed to credits at list price (`is_byok: false`). Keep this in mind before switching back.
-- **Voice (STT) needs `AISTUDIO_API_KEY`** (Google AI Studio; model `STT_MODEL`, default `gemini-3.8-flash`) — independent of the `LLM_*` route. Unset = voice silently disabled (`Voice transcription requested while STT is disabled` in server logs). It was missing from `.env.dev` and `.env.prod` from the voice-transcription merge until 2026-09-29 (added to both then, copied from local `apps/server/.env`; backups `.env.dev.bak.20260929_073100`, `.env.prod.bak.20260929_080053`).
-- **Prod: OpenRouter** (`https://openrouter.ai/api/v1/`) with Google AI Studio PAYG BYOK — that BYOK **does** work (`is_byok: true`), model `google/gemini-3-flash-preview`.
-- Check per-request BYOK via `usage.is_byok` in a completion response, not via `curl /key` alone (byok_usage lags and missed the 09-09 mis-annotation).
-- Alternative keys/models are commented in local `apps/server/.env` with status annotations
-- Deployed API routes: `/api/bot/user`, `/api/bot/chat` (with `/bot` prefix, both dev and prod since 2026-09-11); auth header `X-Api-Key: <BOT_API_KEY>`
+- **Runtime (claude-runtime-r1, 2026-12): the Claude Agent SDK.** Every coach turn (onboarding, coach chat, workout)
+  is one SDK `query()` with in-process MCP tools, inside `/api/bot/chat`; the model's memory between turns is the SDK
+  session, resumed by the id stored in `agent_sessions`. LangGraph, LangChain, the OpenAI-compatible model layer,
+  compaction, budgets and the course check are gone, and so are their knobs (`LLM_*` except `LLM_RUN_MUTEX_WAIT_MS`
+  and `LLM_CALLS_RETENTION_DAYS`, `EPISODE_*`, `COURSE_CHECK_*`, `TRANSITION_HANDOFF_TARGETS`; left in an env file
+  they are ignored). Architecture:
+  `docs/ARCHITECTURE.md` § Conversation runtime; ADR draft `docs/adr/0014-claude-agent-sdk-runtime.md`.
+- **Auth: the personal Claude subscription**, not an API key: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`)
+  plus `COACH_AGENT_CONFIG_DIR`, an absolute path of a config dir that was never logged in (the SDK keeps its session
+  files there). Both required — the server does not boot without them. Usage counts against the subscription's limits;
+  a rejected rate limit answers `429 LIMIT_REACHED`.
+- **Models:** `COACH_AGENT_MODEL` (default `sonnet`) for turns, `COACH_AGENT_JOB_MODEL` (default `haiku`) for the
+  background jobs of a closed session (episode note, facts extraction); `COACH_AGENT_EFFORT` (default `low`),
+  `COACH_AGENT_MAX_TURNS` (default `8`). The agent binary is the one bundled with the pinned
+  `@anthropic-ai/claude-agent-sdk` (platform optional dependency), not a separately installed `claude`.
+- **Audit:** one `conversation_runs` row per turn (with the SDK's `cost_usd` and `num_turns`), one `llm_calls` row per
+  model API call (what the server added to the session; the system prompt once in `prompt_blobs`). Cost and cache hit
+  rate per user window: `npm run cache-report -- <userId> <from> <to>`; a run in full: `npm run print-transcript`.
+- **Voice (STT) needs `AISTUDIO_API_KEY`** (Google AI Studio; model `STT_MODEL`, default `gemini-3.8-flash`) —
+  independent of the coach runtime. Unset = voice disabled (`Voice transcription requested while STT is disabled` in
+  server logs).
+- **Prod** still runs the LangGraph runtime from `main` (OpenRouter, Google AI Studio PAYG BYOK, model
+  `google/gemini-3-flash-preview`) until the owner decides the prod route (claude-runtime-r1 D19); this branch is
+  merged into `dev` only.
+- Deployed API routes: `/api/bot/user`, `/api/bot/chat` (+ `/chat/clear-context`, `/chat/compact`),
+  `/api/bot/voice/transcribe` — bodies name the sender by `telegramId`; auth header `X-Api-Key: <BOT_API_KEY>`. Mini
+  App routes `/api/app/*` (`X-Init-Data`): `GET /profile`, `GET /plan`, `GET /session/active`, `POST /session/start`,
+  `PATCH /session/:id/plan`, `POST /session/:id/begin`. Full contract: `docs/API_SPEC.md`.
 
 ## Bots
 
@@ -70,7 +83,7 @@ curl https://fitcoach-dev.filko.dev/health   # → 200
 - `docker compose up -d db` (root compose, Postgres on :5432, data in `data/local/postgres`). **Run it from the repo root only** — the volume path is relative, so starting it inside a worktree creates a second empty cluster there and the container stays bound to it; check with `docker inspect fitcoach-db --format '{{range .Mounts}}{{.Source}}{{end}}'` (see `docs/DB_SETUP.md` § 2)
 - `cd apps/server && npm run dev` → http://localhost:3000 (logs tee'd to `logs/server.log`)
 - `cd apps/webapp && npm run dev` → http://localhost:5173/public/webapp/ (vite, base path `/public/webapp/`)
-- **Schema changes go through migrations only** (HB-01, 2026-09-11): `npm run drizzle:generate` to create a migration from `schema.ts`, `npm run db:local:migrate` to apply locally; durable envs migrate via `deploy.sh`. `drizzle-kit push` is removed and blocked by CI. The `checkpoints*` tables are LangGraph runtime storage, absent from `schema.ts` — never add them to migrations
+- **Schema changes go through migrations only** (HB-01, 2026-09-11): `npm run drizzle:generate` to create a migration from `schema.ts`, `npm run db:local:migrate` to apply locally; durable envs migrate via `deploy.sh`. `drizzle-kit push` is removed and blocked by CI. The LangGraph `checkpoints*` tables (never in `schema.ts`) are dropped by migration `0028_runtime_cleanup` (claude-runtime-r1 T13b)
 - Local bot would use the third Telegram token in `apps/server/.env` (8587616606, separate local bot) — start with `cd apps/bot && npm run serve-bot` if needed; not running by default
 
 ## Rules
