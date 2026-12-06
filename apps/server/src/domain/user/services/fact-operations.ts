@@ -1,5 +1,5 @@
 import type { FactOperation } from '@domain/conversation/episode';
-import type { IUserFactsService } from '@domain/user/ports';
+import type { FactDurability, IUserFactsService } from '@domain/user/ports';
 
 import { parseBreakFact, parseProgressionFact } from './fact-formats';
 import { FACT_LIFECYCLE_BOUNDS, PermanentFactRefusal } from './fact-lifecycle';
@@ -70,9 +70,7 @@ export async function applyFactOperation(
       if (!gatedOperationValid(op)) {
         return;
       }
-      await rememberFromEpisode(
-        userFacts,
-        userId,
+      await writeDowngradingPermanence(
         {
           category: op.category,
           fact: op.fact,
@@ -87,8 +85,7 @@ export async function applyFactOperation(
           explicitPermanent: op.explicitPermanent,
           evidenceAt,
         },
-        now,
-        sourceTurnId,
+        input => userFacts.rememberFact(userId, input, now, sourceTurnId),
       );
       return;
     }
@@ -112,9 +109,7 @@ export async function applyFactOperation(
       if (!gatedOperationValid(op)) {
         return;
       }
-      await supersedeFromEpisode(
-        userFacts,
-        userId,
+      await writeDowngradingPermanence(
         {
           factId: op.factId,
           category: op.category,
@@ -129,9 +124,7 @@ export async function applyFactOperation(
           evidence: quote,
           explicitPermanent: op.explicitPermanent,
         },
-        evidenceAt,
-        now,
-        sourceTurnId,
+        input => userFacts.supersedeFact(userId, input, evidenceAt, now, sourceTurnId),
       );
       return;
     }
@@ -155,60 +148,31 @@ export async function applyFactOperation(
  */
 const PERMANENCE_NOTE = 'recorded for review as long_term: permanence was not established';
 
-export async function rememberFromEpisode(
-  userFacts: IUserFactsService,
-  userId: string,
-  input: Parameters<IUserFactsService['rememberFact']>[1],
-  now: Date,
-  sourceTurnId: string | undefined,
-): Promise<void> {
-  try {
-    await userFacts.rememberFact(userId, input, now, sourceTurnId);
-  } catch (err) {
-    if (!(err instanceof PermanentFactRefusal)) {
-      throw err;
-    }
-    await userFacts.rememberFact(
-      userId,
-      {
-        ...input,
-        durability: 'long_term',
-        ttlDays: undefined,
-        onExpiry: undefined,
-        context: `${input.context ?? ''} — ${PERMANENCE_NOTE}`.replace(/^ — /, ''),
-      },
-      now,
-      sourceTurnId,
-    );
-  }
+/** The lifetime fields a fact write carries: what the permanence downgrade rewrites. */
+interface FactLifetimeInput {
+  durability: FactDurability;
+  ttlDays?: number;
+  onExpiry?: unknown;
+  context?: string | null;
 }
 
-export async function supersedeFromEpisode(
-  userFacts: IUserFactsService,
-  userId: string,
-  input: Parameters<IUserFactsService['supersedeFact']>[1],
-  evidenceAt: Date,
-  now: Date,
-  sourceTurnId: string | undefined,
+/** Runs `write` with `input`; a `PermanentFactRefusal` retries it once with the fact downgraded to `long_term`. */
+async function writeDowngradingPermanence<T extends FactLifetimeInput>(
+  input: T,
+  write: (input: T) => Promise<unknown>,
 ): Promise<void> {
   try {
-    await userFacts.supersedeFact(userId, input, evidenceAt, now, sourceTurnId);
+    await write(input);
   } catch (err) {
     if (!(err instanceof PermanentFactRefusal)) {
       throw err;
     }
-    await userFacts.supersedeFact(
-      userId,
-      {
-        ...input,
-        durability: 'long_term',
-        ttlDays: undefined,
-        onExpiry: undefined,
-        context: `${input.context ?? ''} — ${PERMANENCE_NOTE}`.replace(/^ — /, ''),
-      },
-      evidenceAt,
-      now,
-      sourceTurnId,
-    );
+    await write({
+      ...input,
+      durability: 'long_term',
+      ttlDays: undefined,
+      onExpiry: undefined,
+      context: `${input.context ?? ''} — ${PERMANENCE_NOTE}`.replace(/^ — /, ''),
+    });
   }
 }

@@ -38,7 +38,7 @@ const CATCH_UP_REPLY = 'Added pull-ups 3x8 to your last workout. Anything else?'
 describe.each([
   ['implicit', 'forgot to add: the last exercise was pull-ups 3x8'],
   ['explicit', 'add to my last workout: pull-ups 3x8'],
-])('journey C — catch-up logging after a pause (%s wording)', (label, catchUpText) => {
+])('AC-CR1-8a — journey C — catch-up logging after a pause (%s wording)', (label, catchUpText) => {
   let h: CoachTurnHarness;
   let userId: string;
   let workoutId: string;

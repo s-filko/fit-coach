@@ -102,7 +102,7 @@ afterAll(() => {
 const toolNames = async (s: TurnOutcome) =>
   ((await runRow(s.runId))!.toolCalls as { name: string }[] | null)?.map(c => c.name) ?? [];
 
-describe('journey B — a full workout, greeting to finish', () => {
+describe('AC-CR1-8a — journey B — a full workout, greeting to finish', () => {
   it('greeting: coach mode; the opening context carries the plan, the recent workouts and the recovery timeline', () => {
     expect(steps.greet!.mode).toBe('coach');
     expect(steps.greet!.text).toBe(GREETING_REPLY);

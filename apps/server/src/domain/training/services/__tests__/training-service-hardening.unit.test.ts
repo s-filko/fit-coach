@@ -2,12 +2,9 @@
  * RED tests for ADR-0011: TrainingService hardening.
  *
  * Phase 1: ensureCurrentExercise auto-complete on exercise switch.
- * Phase 2: deleteLastSets, updateLastSet methods.
  *
  * WHY RED:
  *   1.3 — ensureCurrentExercise does NOT close the previous exercise → assertions fail
- *   2.1 — deleteLastSets method does not exist → toHaveProperty fails
- *   2.2 — updateLastSet method does not exist → toHaveProperty fails
  */
 
 import type { SessionExercise, WorkoutSessionWithDetails } from '@domain/training/types';
@@ -237,42 +234,6 @@ describe('TrainingService.completeSession — closes in_progress exercises (BUG-
 
     expect(mockSessionExerciseRepo.update).not.toHaveBeenCalled();
     expect(mockSessionRepo.complete).toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Phase 2.1: deleteLastSets
-// ---------------------------------------------------------------------------
-
-describe('TrainingService.deleteLastSets (ADR-0011 Fix 2.1)', () => {
-  it('should have deleteLastSets method', () => {
-    const { trainingService } = createMocks();
-
-    expect(trainingService).toHaveProperty('deleteLastSets');
-  });
-
-  it('should have deleteLastSets as a function', () => {
-    const { trainingService } = createMocks();
-
-    expect(typeof (trainingService as unknown as Record<string, unknown>)['deleteLastSets']).toBe('function');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Phase 2.2: updateLastSet
-// ---------------------------------------------------------------------------
-
-describe('TrainingService.updateLastSet (ADR-0011 Fix 2.2)', () => {
-  it('should have updateLastSet method', () => {
-    const { trainingService } = createMocks();
-
-    expect(trainingService).toHaveProperty('updateLastSet');
-  });
-
-  it('should have updateLastSet as a function', () => {
-    const { trainingService } = createMocks();
-
-    expect(typeof (trainingService as unknown as Record<string, unknown>)['updateLastSet']).toBe('function');
   });
 });
 

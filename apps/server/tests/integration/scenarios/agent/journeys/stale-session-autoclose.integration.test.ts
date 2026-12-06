@@ -24,7 +24,7 @@ import { seedSharedPast, START_UPPER_A, turn, type TurnOutcome } from './journey
 const T0 = new Date('2026-10-08T10:00:00.000Z');
 const RETURN_REPLY = 'Hi! Long time no see.';
 
-describe('stale workout auto-close (BUG-053) on the agent runtime', () => {
+describe('AC-CR1-8a — stale workout auto-close (BUG-053) on the agent runtime', () => {
   let h: CoachTurnHarness;
   let workoutId: string;
   let setTurn: TurnOutcome;

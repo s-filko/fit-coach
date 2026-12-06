@@ -1,9 +1,8 @@
 # Conversation Context — Architecture
 
 How the coach remembers a conversation and what the model sees on each turn, on the Claude Agent SDK runtime
-(claude-runtime-r1, 2026-12). The runtime itself is in `ARCHITECTURE.md` § Conversation runtime; decisions are in
-`docs/superpowers/plans/claude-runtime-r1-workout.md` § 0 and the ADR draft
-`docs/adr/0014-claude-agent-sdk-runtime.md`.
+(ADR-0014). The runtime itself is in `ARCHITECTURE.md` § Conversation runtime; the rules are in
+`docs/domain/conversation.spec.md`.
 
 ---
 
@@ -12,7 +11,7 @@ How the coach remembers a conversation and what the model sees on each turn, on 
 | Store | What it holds | Who reads it |
 |---|---|---|
 | The SDK session (`agent_sessions` row + the SDK's session file under `COACH_AGENT_CONFIG_DIR`) | The model's own dialogue: messages, tool calls, tool results | The model, on every turn of that session (`resume` by id) |
-| `conversation_turns` | Append-only transcript of every message, labelled with the turn's coach mode | People and tools (`print-transcript`, `evals:export`); never the prompt (INV-LLM-001) |
+| `conversation_turns` | Append-only transcript of every message, labelled with the turn's coach mode | People and tools (`print-transcript`, `evals:export`); never a coach turn's prompt (INV-CONV-009); the close jobs read a closed session's rows |
 | Episode notes (`agent_sessions.note`) and `user_facts` | What survives a closed session: five lists per session, durable facts | The `<context>` of the next sessions |
 
 The server does not rebuild the history for the model: within a session the SDK keeps it. The server decides **when a
@@ -27,8 +26,8 @@ session ends** and **what a new session starts with**.
 - A session whose SDK file is gone closes as `missing` and a new one opens — the one designed recovery, logged at
   `warn`.
 - A closed session (except `cleared`) runs the close jobs: the episode note (five lists: topics, decisions, user
-  state, training feedback, open items) and the facts job (D13: every fact operation quotes the user's words; one
-  whose quote is not in a user message of that session is rejected). A failed job is stored in `jobs_error` and never
+  state, training feedback, open items) and the facts job (BR-CONV-023: every fact operation quotes the user's words; one
+  whose quote is not a verbatim span of one user message of that session is dropped). A failed job is stored in `jobs_error` and never
   fails the user's turn.
 
 ## 3. The `<context>` part of the user message
@@ -42,7 +41,7 @@ turns.
   - coach — the profile, the user facts, the active plan, recent workouts, the recovery timeline, the last three
     episode notes;
   - workout — the training profile, the `# Today` snapshot of the workout, the exercise history.
-- **Every later message** carries only what changes with time: the `Due for review` line (facts to raise once, D14),
+- **Every later message** carries only what changes with time: the `Due for review` line (facts to raise once, BR-CONV-026),
   the time-gap note when the user was away at least 3 h, and the NOW line.
 - Changes inside a session reach the model through tool replies: every workout write answers with the stored state as
   the `# Today` snapshot; tool replies state facts only.

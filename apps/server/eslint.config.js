@@ -221,32 +221,27 @@ export default tseslint.config(
       }],
     },
   },
-  // ADR-0013 §11 / INV-CONV-004 (AC-1333): LangGraph lives in infra/ai, never in domain.
+  // INV-CONV-007: the domain knows nothing about the Agent SDK; the runtime lives in infra/agent.
   {
     files: ['src/domain/**/*.ts'],
-    // graph/ dies with Task 5 (ICompiledConversationGraph is replaced by ConversationRunPort)
-    ignores: ['**/__tests__/**', 'src/domain/conversation/graph/**'],
+    ignores: ['**/__tests__/**'],
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [
           {
-            group: ['@langchain/*'],
-            message: 'ADR-0013 §11 / INV-CONV-004: domain owns phases, transitions and ports; LangGraph lives in infra/ai',
+            group: ['@anthropic-ai/claude-agent-sdk', '@anthropic-ai/claude-agent-sdk/*'],
+            message: 'INV-CONV-007: the domain knows nothing about the Agent SDK; the runtime lives in infra/agent',
           },
         ],
       }],
     },
   },
 
-  // ADR-0013 §5 / BR-LLM-009: model-facing text lives in prompts/ modules, never inline in graph code.
+  // ADR-0013 §5 / BR-LLM-009: model-facing text lives in prompts/ modules, never inline in the code that talks to the
+  // model (the agent runtime and the message catalog). The grep test src/infra/agent/__tests__/no-inline-prompts.unit.test.ts
+  // scans the same folders line by line; this rule matches on the syntax tree (an object literal split over lines).
   {
-    files: [
-      'src/infra/ai/graph/**/*.ts',
-      'src/infra/ai/context/**/*.ts',
-      'src/infra/ai/messages/**/*.ts',
-      'src/infra/ai/tools/**/*.ts',
-      'src/infra/ai/*.ts',
-    ],
+    files: ['src/infra/agent/**/*.ts', 'src/infra/ai/messages/**/*.ts'],
     ignores: ['**/__tests__/**'],
     rules: {
       'no-restricted-syntax': ['error',

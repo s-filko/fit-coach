@@ -146,13 +146,13 @@ code review. The division of roles and conflict rules are defined in
 
 ### Run a Conversation (turns, sessions, run rows)
 - The runtime is described in `ARCHITECTURE.md` § Conversation runtime; what the model sees on a turn is in
-  `docs/CONVERSATION_CONTEXT_ARCHITECTURE.md`. Decisions: `docs/superpowers/plans/claude-runtime-r1-workout.md` § 0.
+  `docs/CONVERSATION_CONTEXT_ARCHITECTURE.md`. Decision: ADR-0014; rules: `docs/domain/conversation.spec.md`.
 - One turn = one SDK `query()` in `infra/agent/coach-turn.service.ts`, behind `ConversationRunPort`; the mode is
   derived from the user's state every turn (`domain/conversation/mode.ts`). Memory between turns is the SDK session
   stored in `agent_sessions`; session rules are in `domain/conversation/agent-session-rules.ts`.
 - One `conversation_runs` row per turn and one `llm_calls` row per model API call (`infra/agent/audit-importer.ts`).
 
-### Conversation errors (ADR-0013 §6)
+### Conversation errors (ADR-0014, kept from ADR-0013 §6)
 - Throw a **typed** error — `LlmUnavailableError` / `LimitReachedError` / `ThreadBusyError` / `UserNotFoundError` /
   `CoreError` (`domain/conversation/errors.ts`) — never let a raw exception or its message reach a response body.
   `chat.routes.ts` replies `{ error: { code } }` only; the original error is kept as `cause` for
@@ -171,12 +171,12 @@ code review. The division of roles and conflict rules are defined in
 ### User facts (durable memory)
 - **Facts job** (`infra/agent/jobs/facts.job.ts`): at session close it returns fact operations; each must quote the
   user's words, and the code drops any operation whose quote is not a substring of a user message of that session
-  (plan `claude-runtime-r1-workout` D13). Applied through `IUserFactsService` (`domain/user/ports/user-facts.ports.ts`):
+  (BR-CONV-023). Applied through `IUserFactsService` (`domain/user/ports/user-facts.ports.ts`):
   `confirm` increments `confirmations`, never rewrites `fact`; `update` supersedes; `retract` archives.
 - **Conversational path**: `manage_fact` / `list_facts` (`infra/agent/tools/fact-tools.ts`, categories
   `CONVERSATION_FACT_CATEGORIES`) — no other fact-writing tool may be added.
 - **Rendering**: the facts block (`prompts/blocks/user-facts.v2.ts`) is part of the opening `<context>`; facts due for
-  review are listed in the `Due for review` line of `<context>` (D14).
+  review are listed in the `Due for review` line of `<context>` (BR-CONV-026).
 - **Constraint check**: `save_plan` and `start_workout` check `physical_constraint` facts with a `muscleGroup`
   (`infra/agent/ops/fact-constraint-guard.ts`): a `permanent` one hit by a primary muscle rejects the call with a
   `user_error` quoting the fact; any other conflict is stated in the tool reply.

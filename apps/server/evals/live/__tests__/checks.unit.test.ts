@@ -2,6 +2,7 @@
 import {
   cyrillicShare,
   dbChecks,
+  isFailure,
   jargonCheck,
   kgMentions,
   languageCheck,
@@ -85,7 +86,7 @@ const failures = (
 ): Record<string, string | undefined> =>
   Object.fromEntries(results.filter(r => !r.passed).map(r => [r.name, r.detail]));
 
-describe('reply properties', () => {
+describe('AC-CR1-10a — reply properties', () => {
   it('language: English needs (almost) no Cyrillic, Russian mostly Cyrillic; catalog names may stay English', () => {
     expect(languageCheck('Nice work, 80 kg for 8.', 'en').passed).toBe(true);
     expect(languageCheck('Отлично, Barbell Bench Press 80 кг на 8, держим темп.', 'ru').passed).toBe(true);
@@ -125,7 +126,25 @@ describe('reply properties', () => {
     expect(jargonCheck('<b>Great set!</b> Try 82.5 kg for 8 reps next, stop if the bar slows down.')).toEqual({
       name: 'no banned jargon',
       passed: true,
+      advisory: true,
     });
+  });
+
+  it('jargon is coaching quality (D35): advisory, with every pattern hit listed, and never a failure', () => {
+    const result = jargonCheck('The system says the condition is met, **step up**.');
+    expect(result).toEqual({
+      name: 'no banned jargon',
+      passed: false,
+      advisory: true,
+      detail: expect.any(String),
+      jargonHits: [
+        String(/\bsystems?\b/i),
+        String(/\bcondition for (?:an|the) (?:increase|step up)\b|\bcondition (?:is )?(?:met|not met)\b/i),
+        String(/\*\*|^#{1,6} |^\|.*\|$/m),
+      ],
+    });
+    expect(isFailure(result)).toBe(false);
+    expect(replyChecks('| a | b |', 'en').filter(isFailure)).toEqual([]);
   });
 
   it('jargon: a step may exempt named list entries; every other entry still applies', () => {
@@ -134,6 +153,7 @@ describe('reply properties', () => {
     expect(jargonCheck(reply, [/\bsystems?\b/i])).toEqual({
       name: 'no banned jargon (allowed here: /\\bsystems?\\b/i)',
       passed: true,
+      advisory: true,
     });
     // The exemption is for that entry only: Markdown in the same reply still fails.
     expect(jargonCheck(`**${reply}**`, [/\bsystems?\b/i])).toMatchObject({
@@ -155,7 +175,7 @@ describe('reply properties', () => {
   });
 });
 
-describe('load check (LC-16…22)', () => {
+describe('AC-CR1-10a — load check (LC-16…22)', () => {
   it('reads kilograms in English and Russian', () => {
     expect(kgMentions('Take 82.5 kg, last time 80kg; или 77,5 кг.')).toEqual([82.5, 80, 77.5]);
   });
@@ -184,7 +204,7 @@ describe('load check (LC-16…22)', () => {
   });
 });
 
-describe('DB end state', () => {
+describe('AC-CR1-10a — DB end state', () => {
   it('facts by ref and by text: status, count, reason, review window, changed text', () => {
     const s = snapshot({
       facts: [

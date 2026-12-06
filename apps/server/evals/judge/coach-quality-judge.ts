@@ -23,7 +23,8 @@ import { dirname, join } from 'node:path';
 
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
 
-import type { LiveReport } from '../live/report';
+import { flagValue } from '../lib/cli-args';
+import { formatToolCall, type LiveReport } from '../live/report';
 import type { LoadExpectation, RunDetail, ScenarioResult, ToolCallView } from '../live/types';
 
 // --- the pure core (unit-tested) ---------------------------------------------------------------
@@ -324,11 +325,6 @@ export interface Evidence {
   loadExpectation: LoadExpectation | null;
 }
 
-/** One tool call as text: name, JSON arguments, the reply indented below. */
-export function formatToolCall(call: ToolCallView): string {
-  const head = `${call.name}${call.isError ? ' (error)' : ''} ${JSON.stringify(call.args ?? {})}`;
-  return call.result === null ? head : `${head}\n  → ${call.result.replace(/\n/g, '\n    ')}`;
-}
 
 const MAX_EARLIER_EXCHANGES = 6;
 
@@ -546,11 +542,6 @@ function dryRunReport(): Pick<LiveReport, 'results'> {
   };
 }
 
-function flag(name: string): string | undefined {
-  const i = process.argv.indexOf(name);
-  return i >= 0 ? process.argv[i + 1] : undefined;
-}
-
 function readReport(path: string): { report: Pick<LiveReport, 'results'>; dir: string } {
   const file = existsSync(path) && statSync(path).isDirectory() ? join(path, 'report.json') : path;
   if (!existsSync(file)) {
@@ -575,7 +566,7 @@ async function main(): Promise<number> {
     report = dryRunReport();
     defaultOut = join(process.cwd(), 'evals', 'reports', 'judge');
   } else {
-    const path = flag('--report');
+    const path = flagValue(process.argv, '--report');
     if (path === undefined) {
       throw new Error('--report <report dir or report.json> is required (or --dry-run)');
     }
@@ -583,7 +574,7 @@ async function main(): Promise<number> {
     report = read.report;
     defaultOut = join(read.dir, 'judge');
   }
-  const outDir = flag('--out-dir') ?? defaultOut;
+  const outDir = flagValue(process.argv, '--out-dir') ?? defaultOut;
   const evidence = evidenceFromReport(report);
   if (evidence.length === 0) {
     throw new Error('The report holds no answered coach reply to judge');

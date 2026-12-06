@@ -4,19 +4,22 @@
  *
  * Run: npm run print-context -- <userId> <onboarding|coach|workout> [--at <ISO>] [--text <client message>]
  *
- * `--at` pins "now" (default: the wall clock). `workout` needs an in-progress workout of the user. Episode notes are
- * not stored yet (the agent-session tables arrive with T7a), so the coach context prints none.
+ * `--at` pins "now" (default: the wall clock). `workout` needs an in-progress workout of the user. The opening context
+ * is built by the same function the coach turn service uses (`buildOpeningContext`).
  */
 import { COACH_MODES, type CoachMode } from '@domain/conversation/mode';
+import type { WorkoutSessionWithDetails } from '@domain/training/types';
 
-import { loadCoachContext, loadWorkoutContext } from '@infra/agent/context/load-context';
+import { buildOpeningContext } from '@infra/agent/context/opening-context';
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
-import { renderOpeningContext } from '@infra/ai/prompts/agent/context';
+import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { ExerciseRepository } from '@infra/db/repositories/exercise.repository';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session.repository';
+
+import { flagValue } from '../evals/lib/cli-args';
 
 const USAGE =
   'Usage: npm run print-context -- <userId> <onboarding|coach|workout> [--at <ISO>] [--text <client message>]';
@@ -26,16 +29,13 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
-function flagValue(args: string[], flag: string): string | undefined {
-  const at = args.indexOf(flag);
-  if (at === -1) {
-    return undefined;
+/** `flagValue`, with a flag given without a value reported as a usage error. */
+function flag(args: string[], name: string): string | undefined {
+  try {
+    return flagValue(args, name);
+  } catch (err) {
+    usageError((err as Error).message);
   }
-  const value = args[at + 1];
-  if (value === undefined || value.startsWith('--')) {
-    usageError(`${flag} needs a value`);
-  }
-  return value;
 }
 
 async function main(): Promise<void> {
@@ -47,59 +47,41 @@ async function main(): Promise<void> {
   if (!(COACH_MODES as readonly string[]).includes(mode)) {
     usageError(`Unknown mode "${mode}"`);
   }
-  const at = flagValue(args, '--at');
+  const at = flag(args, '--at');
   const now = at === undefined ? new Date() : new Date(at);
   if (Number.isNaN(now.getTime())) {
     usageError(`--at: "${at}" is not a date`);
   }
-  const userText = flagValue(args, '--text') ?? '(client message)';
+  const userText = flag(args, '--text') ?? '(client message)';
 
   const userRepo = new DrizzleUserRepository();
-  const exerciseRepository = new ExerciseRepository();
   const workoutSessionRepo = new WorkoutSessionRepository();
-  const workoutPlanRepo = new WorkoutPlanRepository();
-  const userFacts = new UserFactsRepository();
 
   const user = await userRepo.getById(userId);
   if (!user) {
     throw new Error(`No user ${userId}`);
   }
-  // No `Due for review` list: loading it archives expired facts, a write.
-  const common = { user, now, gapMs: null, dueForReview: [] };
-  let opening: string;
-  switch (mode as CoachMode) {
-    case 'onboarding':
-      opening = renderOpeningContext({ ...common, mode: 'onboarding' });
-      break;
-    case 'coach':
-      console.error('Episode notes are not stored yet (T7a): the coach context below has none.');
-      opening = renderOpeningContext({
-        ...common,
-        mode: 'coach',
-        data: await loadCoachContext(
-          { userFacts, workoutPlanRepo, workoutSessionRepo, episodeNotes: { findRecentNotes: async () => [] } },
-          { userId, now },
-        ),
-      });
-      break;
-    case 'workout': {
-      // The repositories directly: the service's getActiveSession auto-closes timed-out workouts, a write.
-      const active = await workoutSessionRepo.findActiveByUserId(userId);
-      const session = active ? await workoutSessionRepo.findByIdWithDetails(active.id) : null;
-      if (!session) {
-        throw new Error(`User ${userId} has no in-progress workout`);
-      }
-      opening = renderOpeningContext({
-        ...common,
-        mode: 'workout',
-        data: await loadWorkoutContext(
-          { exerciseRepository, workoutSessionRepo, userFacts },
-          { userId, session, now, coachReplied: false },
-        ),
-      });
-      break;
+  let workout: WorkoutSessionWithDetails | null = null;
+  if (mode === 'workout') {
+    // The repositories directly: the service's getActiveSession auto-closes timed-out workouts, a write.
+    const active = await workoutSessionRepo.findActiveByUserId(userId);
+    workout = active ? await workoutSessionRepo.findByIdWithDetails(active.id) : null;
+    if (!workout) {
+      throw new Error(`User ${userId} has no in-progress workout`);
     }
   }
+  // No `Due for review` list: loading it archives expired facts, a write.
+  const opening = await buildOpeningContext(
+    {
+      userFacts: new UserFactsRepository(),
+      workoutPlanRepo: new WorkoutPlanRepository(),
+      workoutSessionRepo,
+      exerciseRepository: new ExerciseRepository(),
+      episodeNotes: new AgentSessionRepository(),
+    },
+    { user, now, gapMs: null, dueForReview: [] },
+    { mode: mode as CoachMode, workout },
+  );
 
   const system = AGENT_SYSTEM_PROMPTS[mode as CoachMode];
   console.log(`===== system prompt (${system.length} chars) =====\n${system}\n`);

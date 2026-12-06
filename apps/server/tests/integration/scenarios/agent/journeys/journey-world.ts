@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { db } from '@infra/db/drizzle';
 import { exercises, exerciseMuscleGroups } from '@infra/db/schema';
 
+import { type PlanSessionSeed, seedWorkout, strengthSet } from '../../../../helpers/seed-training';
+
 import {
   BENCH_ID,
   type CoachTurnHarness,
@@ -17,18 +19,17 @@ import {
   PULL_UPS_ID,
   seedFact,
   seedPlan,
-  seedWorkout,
   SQUAT_ID,
 } from '../coach-turn-harness';
 
 const DAY = 24 * HOUR;
 
-export const UPPER_A = {
+export const UPPER_A: PlanSessionSeed = {
   key: 'upper_a',
   title: 'Upper A',
   exercises: [
-    { id: BENCH_ID, name: 'Barbell Bench Press', sets: 3, reps: '8-10' },
-    { id: PULL_UPS_ID, name: 'Pull-ups', sets: 3, reps: '6-8' },
+    { exerciseId: BENCH_ID, exerciseName: 'Barbell Bench Press', sets: 3, reps: '8-10' },
+    { exerciseId: PULL_UPS_ID, exerciseName: 'Pull-ups', sets: 3, reps: '6-8' },
   ],
 };
 
@@ -48,37 +49,35 @@ export async function seedSharedPast(h: CoachTurnHarness, label: string, t0: Dat
     {
       key: 'lower_a',
       title: 'Lower A',
-      exercises: [{ id: SQUAT_ID, name: 'Barbell Back Squat', sets: 3, reps: '8-10' }],
+      exercises: [{ exerciseId: SQUAT_ID, exerciseName: 'Barbell Back Squat', sets: 3, reps: '8-10' }],
     },
   ]);
-  const pastUpperId = await seedWorkout(userId, {
-    key: 'upper_a',
-    status: 'completed',
-    startedAt: new Date(t0.getTime() - 4 * DAY),
-    exercises: [
-      {
-        id: BENCH_ID,
-        sets: [
-          { reps: 8, weight: 80 },
-          { reps: 8, weight: 80 },
-        ],
-      },
-    ],
-  });
-  const pastLowerId = await seedWorkout(userId, {
-    key: 'lower_a',
-    status: 'completed',
-    startedAt: new Date(t0.getTime() - 2 * DAY),
-    exercises: [
-      {
-        id: SQUAT_ID,
-        sets: [
-          { reps: 10, weight: 100 },
-          { reps: 10, weight: 100 },
-        ],
-      },
-    ],
-  });
+  const pastUpperId = (
+    await seedWorkout(userId, {
+      key: 'upper_a',
+      status: 'completed',
+      startedAt: new Date(t0.getTime() - 4 * DAY),
+      exercises: [
+        {
+          exerciseId: BENCH_ID,
+          sets: [strengthSet(8, 80), strengthSet(8, 80)],
+        },
+      ],
+    })
+  ).id;
+  const pastLowerId = (
+    await seedWorkout(userId, {
+      key: 'lower_a',
+      status: 'completed',
+      startedAt: new Date(t0.getTime() - 2 * DAY),
+      exercises: [
+        {
+          exerciseId: SQUAT_ID,
+          sets: [strengthSet(10, 100), strengthSet(10, 100)],
+        },
+      ],
+    })
+  ).id;
   await seedFact(userId, 'Prefers short, direct replies without long intros', { category: 'coaching_preference' });
   return { userId, planId, pastUpperId, pastLowerId };
 }
@@ -89,8 +88,8 @@ export const START_UPPER_A = {
   sessionName: 'Upper A',
   reasoning: 'Upper day per the active split; chest is recovered, quads are still sore.',
   exercises: UPPER_A.exercises.map(e => ({
-    exerciseId: e.id,
-    exerciseName: e.name,
+    exerciseId: e.exerciseId,
+    exerciseName: e.exerciseName,
     targetSets: e.sets,
     targetReps: e.reps,
     restSeconds: 120,

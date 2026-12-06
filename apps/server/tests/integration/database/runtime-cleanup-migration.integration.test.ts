@@ -11,7 +11,7 @@
  *   `conversation_runs.mode` from `phase_in` where `mode` is null (registration → onboarding; chat, plan_creation,
  *   session_planning → coach; training → workout) and makes both NOT NULL; drops `conversation_turns.phase`,
  *   `conversation_runs.{phase_in, phase_out, prompt_versions, transition, budget_report, tokens_reasoning}`; deletes
- *   `summary` turn rows and recreates `conversation_turn_kind` / `conversation_role` without `summary`; maps outcome
+ *   `summary` turn rows (a `user_facts` row citing one as `source_turn_id` survives with the link set to NULL) and recreates `conversation_turn_kind` / `conversation_role` without `summary`; maps outcome
  *   `budget_exhausted` → `core_error` and recreates `conversation_run_outcome` without it; drops the
  *   `conversation_phase` type; drops `llm_calls.reasoning_tokens` and the six cache attribution columns
  *   (`cache_expected`, `cache_diverged_at`, `cache_shared_prefix_tokens`, `cache_gap_ms`, `cache_break`,
@@ -180,7 +180,7 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     }
   });
 
-  it('pre-T13b rows: mode backfilled from phase, summary rows deleted, budget_exhausted → core_error, other rows kept, checkpoint tables dropped', async () => {
+  it('pre-T13b rows: mode backfilled from phase, summary rows deleted (a fact citing one keeps the fact, link nulled), budget_exhausted → core_error, other rows kept, checkpoint tables dropped', async () => {
     await applyMigrations(pool, BEFORE_T13B);
     // LangGraph created its tables at runtime (never through a migration); dev holds them.
     for (const table of CHECKPOINT_TABLES) {
@@ -215,10 +215,18 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
        VALUES (gen_random_uuid(), $1, 'onboarding', 10, 'ok', 0.0123)`,
       [userId],
     );
-    // A compaction summary turn — removed with the kind.
-    await pool.query(
-      `INSERT INTO conversation_turns (user_id, phase, role, content, kind) VALUES ($1, 'chat', 'summary', 'turn:summary', 'summary')`,
+    // A compaction summary turn — removed with the kind. Old compaction stored its id as the source of the facts it
+    // extracted (`user_facts.source_turn_id`, FK ON DELETE NO ACTION): the fact must survive with the link nulled.
+    const { rows: summaryRows } = await pool.query<{ id: string }>(
+      `INSERT INTO conversation_turns (user_id, phase, role, content, kind) VALUES ($1, 'chat', 'summary', 'turn:summary', 'summary')
+       RETURNING id`,
       [userId],
+    );
+    const summaryTurnId = summaryRows[0].id;
+    await pool.query(
+      `INSERT INTO user_facts (user_id, category, fact, fact_key, source_turn_id)
+       VALUES ($1, 'injury', 'Left knee pain on deep squats', 'left_knee', $2)`,
+      [userId, summaryTurnId],
     );
     // Non-ok outcomes: budget_exhausted is remapped, llm_unavailable is kept.
     await pool.query(
@@ -274,6 +282,14 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     );
     expect(runs.rows.find(r => r.outcome === 'core_error')!.error_class).toBe('budget');
     expect(runs.rows.filter(r => r.cost_usd !== null).map(r => Number(r.cost_usd))).toEqual([0.0123]);
+
+    const summaryLeft = await pool.query(`SELECT id FROM conversation_turns WHERE id = $1`, [summaryTurnId]);
+    expect(summaryLeft.rowCount).toBe(0);
+    const facts = await pool.query<{ fact_key: string; source_turn_id: string | null }>(
+      `SELECT fact_key, source_turn_id FROM user_facts WHERE user_id = $1`,
+      [userId],
+    );
+    expect(facts.rows).toEqual([{ fact_key: 'left_knee', source_turn_id: null }]);
 
     const calls = await pool.query(
       `SELECT model, input_tokens, cache_read_tokens, cache_write_tokens FROM llm_calls WHERE user_id = $1`,

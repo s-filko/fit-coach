@@ -45,7 +45,7 @@ function connection(database: string): Pool {
   });
 }
 
-describeIfDb('db:sync copies turns, workouts and closed agent sessions (T13c)', () => {
+describeIfDb('AC-CR1-13c — db:sync copies turns, workouts and closed agent sessions (T13c)', () => {
   const baseDb = process.env.DB_NAME!;
   const targetDbName = `fitcoach_sync_${randomBytes(4).toString('hex')}_test`;
   let admin: Pool;

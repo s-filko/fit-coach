@@ -31,7 +31,7 @@ const setup = (weightMode: 'required' | 'none' = 'required') => {
   return { trainingService, mockSessionSetRepo, mockExerciseRepo };
 };
 
-describe('TrainingService.updateSet', () => {
+describe('AC-CR1-3 — TrainingService.updateSet', () => {
   it('updates a middle set and leaves the others alone', async () => {
     const { trainingService, mockSessionSetRepo } = setup();
 
@@ -95,14 +95,5 @@ describe('TrainingService.updateSet', () => {
       trainingService.updateSet('session-1', '0b6c7c43-6a2e-4c1e-9d55-3f1a2b9e8c10', 1, { reps: 5 }),
     ).rejects.toThrow(/not found in session/);
     expect(mockSessionSetRepo.update).not.toHaveBeenCalled();
-  });
-
-  it('updateLastSet still targets the highest set number', async () => {
-    const { trainingService, mockSessionSetRepo } = setup();
-
-    const result = await trainingService.updateLastSet('session-1', EX_ID, { reps: 7 });
-
-    expect(result.setNumber).toBe(3);
-    expect(mockSessionSetRepo.update).toHaveBeenCalledWith('set-3', expect.anything());
   });
 });

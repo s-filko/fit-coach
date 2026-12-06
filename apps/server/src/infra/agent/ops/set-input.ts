@@ -1,5 +1,5 @@
 /**
- * Set-input helpers shared by every tool that logs a set (`log_set`, `edit_last_workout` add):
+ * Set-input helpers shared by every path that logs a set (`log_sets` in workout mode and against a past workout):
  * the flat-field → setData mapping (a weight of 0 is a bodyweight set, AC-PTF-7). One copy; the
  * weight rules proper (weight_mode) live in TrainingService, so a set added to a finished workout
  * is judged exactly like a live one.

@@ -121,7 +121,6 @@ export function createMocks() {
     findRecentByUserId: jest.fn(),
     findRecentByUserIdWithDetails: jest.fn(),
     findActiveByUserId: jest.fn(),
-    findLastCompletedByUserId: jest.fn(),
     update: jest.fn(),
     complete: jest.fn(),
     findTimedOut: jest.fn(),

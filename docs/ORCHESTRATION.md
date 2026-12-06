@@ -125,7 +125,7 @@ done
 Reserved to the orchestrator: `git push`, any `ssh filko.dev`, `deploy/deploy.sh`,
 `npm run db:*` and durable-environment migrations/backups, `docker compose`, merge,
 deleting branches or worktrees, editing durable specs (`docs/adr/`, `docs/domain/`,
-`docs/features/`, `API_SPEC.md`, `ARCHITECTURE.md`, `LLM_CORE_REFACTOR_PLAN.md`), editing
+`docs/features/`, `API_SPEC.md`, `ARCHITECTURE.md`; `LLM_CORE_REFACTOR_PLAN.md` is superseded history), editing
 `docs/STATE.md`, and setting `Status: done`.
 
 Layers, in order of strength:

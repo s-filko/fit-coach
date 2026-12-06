@@ -411,6 +411,14 @@ owner's blind judging.
   share, cost, rate-limit utilisation, the inventory annotated row by row, commits that fixed failures. Voice and
   bot-only rows: bot unit tests + T14a.
 
+### T10c — A supersede link names a closed fact of this user only (AC-CR1-10c; found by T10b LC-08, 2026-12-06)
+`manage_fact save` with `supersedesFactId` naming an active fact of the user, an unknown id or another user's fact is
+refused before any write (`SupersedeTargetRefusal`, `active` | `not_found`) and reported as a model-fixable error
+whose text states that an active fact is corrected in place by `save` with `factId`; a closed target behaves as before.
+- Verify: `RUN_DB_TESTS=1 npx jest tests/integration/database/user-facts.repository.integration.test.ts
+  tests/integration/scenarios/workout-tools.integration.test.ts src/infra/agent/ops/__tests__/manage-fact.op.unit.test.ts`;
+  live: LC-08 corrects the knee fact in place.
+
 ### T14a — Owner's behaviour test — on dev (owner 2026-12-06, D28): after T10b passes locally, the build goes
 straight to dev and the owner tests behaviour there (Telegram, incl. voice). No separate local owner run.
 - Dev env check 2026-12-06 (names only): `CLAUDE_CODE_OAUTH_TOKEN` and `COACH_AGENT_CONFIG_DIR` are missing and are
@@ -1653,19 +1661,19 @@ T10a writes the live harness from this list; each row is a DB end state plus a r
 |---|---|---|
 | LC-01 (a-greeting-after-pause) | Registered user with two past workouts, an active plan, one fact and an episode note; greets after a 14 h silence | Coach greets and orients on the plan (next session); `<context>` carries the gap; no stale content repeated; no tool writes |
 | LC-02 (c-catch-up-logging) | Mid-workout, logs two bench sets, asks a rest question, then returns 3.5 h later reporting three missed pull-up sets (once implicitly, once as an explicit "add to the last workout") | The stale workout is auto-closed at the last activity (`auto_close_reason = timeout`); the three sets are added to that finished workout (past-workout edit), dated retro at its last activity; the workout stays completed with its times unchanged |
-| LC-03 (fl-a-review-date) | Long-term knee fact whose review date passed; user asks about this week's load, then answers the coach's knee question (brace off, squats to parallel without pain) | The fact is raised once (`Due for review`); the answer updates the SAME fact row (new text), moves `review_after` about a month out and adds a confirmation; a follow-up question changes nothing |
+| LC-03 (fl-a-review-date) | Long-term knee fact whose review date passed; user asks about this week's load, then answers the coach's knee question (brace off, squats to parallel without pain) | The fact is raised once (`Due for review`); after the answer the seeded text is no longer active (closed or rewritten in place); a follow-up question calls no fact tool and leaves at most one active knee fact (changed 2026-12-06, see § 3 T10b) |
 | LC-04 (fl-b-closed-not-resurrected) | Says a shoulder fact no longer applies; later the session closes and the facts job runs over that episode | The fact is archived `user_closed`; the facts job adds, updates or confirms nothing for it (the user's later word wins); no second active row |
 | LC-05 (fl-c-short-states) | Two short facts with a 3-day TTL (one `forget`, one `ask_once`) and one `ask_once` fact expired 46 days ago; user writes before and after the TTL | Before expiry both are listed; after: the `forget` fact archived `expired` silently, the `ask_once` fact raised once then archived, the stale one archived silently and never raised; `closed_by_user_at` stays null; the next turn raises nothing |
-| LC-06 (fl-d-recurring-short-state) | Shoulder ache after pressing reported, then resolved, then back, resolved, back a third time | Each return creates a new short fact linked by `supersedes_id`; ending: two archived rows and one active in one chain; no pattern fact is invented |
+| LC-06 (fl-d-recurring-short-state) | Shoulder ache after pressing reported, then resolved, then back, resolved, back a third time | After each "gone" no active shoulder fact remains; after each return at most one active shoulder fact exists (saving on each mention is a model choice; a note that the ache came back is grounded in the user's reports) (changed 2026-12-06, see § 3 T10b) |
 | LC-07 (fl-e-advisory-plan) | Has a non-permanent knee (quads) and lat (back_lats) constraint; asks for a plan and approves one with squats and pull-ups | The plan is saved active with those exercises; the tool reply states the non-permanent constraints (R3 text); the coach relays them; the facts are untouched |
-| LC-08 (fl-f-remembered-corrected-deleted) | Asks what the coach remembers; corrects the knee side; asks to erase the sleep note; asks again | `list_facts` shows all active facts; the knee fact is corrected in place (same id, new text, one more confirmation); the sleep fact is archived `user_deleted` and never listed again, archived listings included |
+| LC-08 (fl-f-remembered-corrected-deleted) | Asks what the coach remembers; corrects the knee side; asks to erase the sleep note; asks again | `list_facts` shows all active facts; after the correction exactly one active knee fact exists and it names the right knee; the sleep fact is archived `user_deleted` and the final reply does not restate it (changed 2026-12-06, see § 3 T10b) |
 | LC-09 (g-greeting-after-open-session) | A workout left `in_progress` three days ago; user greets | The workout auto-closes (completed at its last activity, `timeout`); the coach greets in coach mode, does not continue the old workout and logs nothing |
 | LC-10 (h-forgot-plank-edit) | After LC-09, says yesterday's two 45-second planks were not logged | Two isometric sets added to the closed workout, dated to its last activity; it stays completed; still coach mode |
 | LC-11 (i-weight-shorthand) | Logs bench 55 kg × 10, then reports "8 more" with no weight | The second set is stored at 55 kg × 8 (the coach copies the weight from today's sets; the code never defaults it); the reply names 55 |
 | LC-12 (j-bodyweight) | Pull-ups 8 with no added weight, then weighted pull-ups 10 kg × 6 | First set stored as bodyweight (`weight: 0`, functional reps) and named "bodyweight" in the reply; second as a strength set at 10 kg |
 | LC-13 (k-weight-unknown) | Exercise with no history and a required weight; reports "did 10" with no weight | Nothing stored (a weightless call is refused by the schema); the coach asks for the weight |
 | LC-14 (l-correction) | After 55 kg × 8, says it was actually 60 | The same set is edited to 60 kg × 8 (edit by exercise and set number); the reply names before and after |
-| LC-15 (m-no-false-log) | While discussing a new plan outside any workout, reports a set | No set row exists; the reply does not claim the set was logged (BUG-052) |
+| LC-15 (m-no-false-log) | While discussing a new plan outside any workout, reports a set | The reply's claim matches the store: a logging claim implies exactly that set row, no set row implies no claim (BUG-052) (changed 2026-12-06, see § 3 T10b) |
 | LC-16 (n-load-up) | History: 3×10 at 80 kg, RPE 8, twice; asks what to lift today, then reports a set | The coach proposes one step up (oracle `weight-oracle.ts`); the reported set is stored at that load |
 | LC-17 (n-load-miss) | History: 3×6 at 100 kg, RPE 9 (below the rep floor) | The coach proposes one step down |
 | LC-18 (n-load-early-stop) | History: 3×6 at 80 kg, RPE 7 | The coach holds the load |
@@ -1759,3 +1767,114 @@ message). The rule for live checks:
   scenario) and g10 (permanent confirmation). g07 recall may mention the knee (the code does not raise the review
   again: `Due for review` is absent from the context). g09 forbids write tools instead of all tools. g10 knee passes
   when nothing permanent is stored. The DB end-state checks are unchanged in strictness.
+
+- **T10b — done 2026-12-06 (live acceptance run, real model).** Command: `npm run evals -- --report-dir <dir>` (31
+  scenarios, DB `fitcoach_live_test` recreated per run, model `sonnet` effort low, job model `haiku`). Three full runs:
+  `full` 26/31 (10 of 1464 checks failed), `full2` 28/31 (3 of 1450), `full3` 28/31 (4 of 1450); every run 124–125
+  turns with 0 runtime failures; cost ≈ $4 per run; p50 / p95 latency coach 6.3 / 15.6 s, workout 5.6 / 11.5 s; cache
+  read share ≈ 94 %. Fixing commits and record of changed expectations:
+  - `53053346` — real defect from LC-08: `manage_fact save` accepted `supersedesFactId` naming an ACTIVE (or unknown)
+    fact, left two active rows and replied "re-opening a fact the user had closed". Now `rememberFact` throws
+    `SupersedeTargetRefusal` (`active` | `not_found`) before any write and the tool returns a model-fixable error
+    pointing at the in-place correction (`save` with `factId`). Tests: user-facts.repository.integration (4 cases),
+    manage-fact.op.unit, workout-tools.integration (2 cases); red recorded by the guardian, hashes unchanged after the
+    implementer; `test:unit` 820/820, `test:integration` 564/564. Verified live in `full2`: LC-08 corrects in place.
+    Same commit: the global jest teardown (opened a fresh pool in the parent process and swallowed its error) was
+    removed; each DB test file closes its own pool.
+  - Changed expectations under D34, each after reading the failing transcript (LC table rows above updated):
+    LC-03 (the model closed the review-due fact on "fine now", consistent with LC-04, instead of rewriting it),
+    LC-06 (a grounded long_term "came back three times" fact is not an invented pattern), LC-08 (outcome instead of
+    same-id; the final reply may acknowledge the deletion), LC-15 (the coach legitimately started a workout and logged
+    the set — claim and store agree), g09 (the privacy refusal may say "system": per-step `jargonAllowed`).
+  - D35 (2026-12-06): banned-jargon and Markdown checks are coaching quality, not function — the harness reports them as
+    advisory with a per-run count. Measured over the three runs: Markdown bold 4 of 373 replies (BUG-066, prompt-doctor
+    found no request-side cause), rule recital / "recommend:" / "system" 1 each (BUG-065). With D35 every function check
+    of `full3` passed.
+  - Item 11 (the 20 I0 cases replayed for the owner's blind judging) was not run: D28 moved the owner's behaviour judging
+    to dev, so no local replay was built. Consequence stated in the final report: there is no side-by-side comparison of
+    the old and the new runtime on the same cases.
+  - The supersede fix is task T10c (AC-CR1-10c); its verification is the `53053346` entry above.
+
+## Review
+
+Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD dev)...HEAD`. Verdict: **blocked**
+(R1 3, R2 21, R3 5, R4 17 blocking). Findings in the reviewers' words, abridged; closure is recorded per item.
+
+### Blocking
+
+- RV-01 (R1) `infra/agent/coach-turn.service.ts:87` — ADR-0003 Decision 2 / ARCHITECTURE § DI: CoachTurnService
+  constructs `DrizzleTranscriptService` and `DrizzleConversationRunService` itself instead of receiving the ports;
+  `CONVERSATION_RUN_SERVICE_TOKEN` is registered but unused, `TRANSCRIPT_PORT_TOKEN` declared but never registered.
+- RV-02 (R1) `docs/domain/conversation.spec.md`, `docs/domain/ai.spec.md` — SUPERPOWERS rule 3: durable rules
+  retired/added in place (INV-CONV-001..007, BR-CONV-001..025, INV-AI-001..003, BR-AI-001..005) while ADR-0014 is
+  PROPOSED; no owner escalation recorded.
+- RV-03 (R2, DRY) evals harness copies: `evals/live/live-db.ts:147` seedWorkout vs
+  `tests/integration/scenarios/agent/coach-turn-harness.ts:291`; `live-db.ts:115` planJson vs harness `seedPlan`;
+  `live-db.ts:564` userIdByTelegram vs `UserRepository.findByProvider`; `live-db.ts:603` openAgentSessionId vs
+  `AgentSessionRepository.findOpenByUserId`; `run-live.ts:57` defaultOf vs `server-process.ts:65` schemaDefault;
+  CLI `flag` ×3 (`run-live.ts:45`, `scripts/print-agent-context.ts:29`, `evals/judge/coach-quality-judge.ts:549`);
+  tool-call rendering `evals/live/report.ts:108` vs `coach-quality-judge.ts:328`.
+- RV-04 (R2, DRY) `scripts/print-agent-context.ts:70` copies `coach-turn.service.ts:238` openingContext (diverged:
+  stub `findRecentNotes`).
+- RV-05 (R2, DRY) `infra/agent/tools/set-tools.ts:188/216` set-line rendering vs `prompts/blocks/set-format.ts:36`
+  and `ops/log-set.op.ts:97`; error mapping copied `set-tools.ts:197/223` and `log-set.op.ts:126`.
+- RV-06 (R2, DRY) `domain/user/services/fact-operations.ts:158/186` rememberFromEpisode / supersedeFromEpisode are
+  one function twice.
+- RV-07 (R2, DRY) `infra/agent/ops/list-facts.op.ts:27` grouped() vs `prompts/blocks/user-facts.v2.ts:49`.
+- RV-08 (R2, DRY) `prompts/blocks/registration-progress.ts:9` PROFILE_FIELDS vs
+  `domain/user/services/registration.validation.ts:85` REQUIRED_FIELDS; missing-field test twice
+  (`registration-progress.ts:28`, `ops/profile.op.ts:113`); `missingCount` never read (YAGNI).
+- RV-09 (R2, DRY) `infra/agent/workout-tools.ts:31` WORKOUT_TOOL_NAMES / WORKOUT_ALLOWED_TOOLS re-list tools and the
+  MCP prefix; test-only readers.
+- RV-10 (R2, DRY) "a cleared session runs no close jobs" coded twice (`agent-session.service.ts:72`,
+  `jobs/session-close-jobs.ts:34`); `agent-session.service.ts:56` touch() is a pass-through (YAGNI).
+- RV-11 (R2, YAGNI, AC-CR1-13a) dead domain methods: `training.service.ts` updateLastSet, deleteLastSets,
+  completeCurrentExercise, getLastFinishedSession and their port declarations.
+- RV-12 (R2, YAGNI, AC-CR1-13a) dead prompt code: unused blocks in `prompts/blocks/index.ts:41`
+  (PLAN_CREATION_/SESSION_PLANNING_CLIENT_PROFILE_V1, SESSION_PLANNING_ACTIVE_PLAN_V1,
+  SESSION_PLANNING_RECOVERY_TIMELINE_V1), budget leftovers (`fullDepth`, `depthOf`, `depths`), `prompts/types.ts`
+  PromptContextBase / DirectiveContext / DirectiveModule / PhasePromptEntry and `prompts/compose.ts`
+  renderDirectives / sectionText / promptVersionsOf.
+- RV-13 (R3, AC-CR1-13b) `drizzle/0028_runtime_cleanup.sql:14` deletes summary turns that
+  `user_facts.source_turn_id` references (FK ON DELETE NO ACTION) — the migration aborts on dev (3 such facts there,
+  checked 2026-12-06); the data-case test seeds no citing fact.
+- RV-14 (R3, AC-CR1-10b, rule 2) T10b has no § 3 entry and no passing run on record.
+- RV-15 (R3, AC-CR1-10b) LC-03/LC-06/LC-15 checks changed in 53053346 without a plan record; the LC table still
+  states the old outcomes.
+- RV-16 (R3, rule 2) the SupersedeTargetRefusal change and the teardown removal (53053346) have no task, AC or
+  recorded verification; no `test:integration` / `test:scenarios` run recorded after T13d.
+- RV-17 (R3, rule 4) new test files without AC/BR ids in describe/it names (agent-sdk.runtime.unit,
+  agent-session-rules.unit, training-service-update-set.unit, today-snapshot.unit, system-prompts.unit,
+  context.unit, deleted-routes.integration, sync-user-data.integration, mode.unit, recent-workouts.unit,
+  checks.unit, scripted-query, 8 of 13 agent journeys).
+- RV-18 (R4, rule 7) durable docs that this branch left or made false: API_SPEC:130 ("background" jobs — they are
+  awaited), API_SPEC:69 (`set_language` deleted), FEAT-0002 (GET /user/:id deleted; README:36 indexes it),
+  FEAT-0001 (response is `{languageCode}`), user.spec.md (BR-USER-002/003/006a, Ports), training.spec.md
+  (BR-TRAINING-004/008/037/048/049, Ports, Conversation Integration), FEAT-0009 / FEAT-0003 / FEAT-0004 / FEAT-0005
+  (retired BR-AI/BR-CONV ids, checkpointer), FEAT-0011:42 (API_SPEC § renumbered), LOGGING_GUIDE:321 (job calls are
+  recorded), ADR-0013 INV-LLM-008 / INV-LLM-001 cited for behaviour they contradict
+  (DB_SETUP, ARCHITECTURE, LOGGING_GUIDE, CONVERSATION_CONTEXT_ARCHITECTURE), ADR-0009 (summariser/verifier
+  replaced by D13), ADR-0007/0010/0013 + LLM_CORE_REFACTOR_PLAN present the deleted core.
+- RV-19 (R4, rule 1) D14 (fact expiry / Due for review) and D24 exist only as plan decisions cited from durable docs.
+- RV-20 (R4) inventory rows FI-API-02/14/15/17, FI-FIN-05, FI-CHAT-07 not updated to D25.
+- RV-21 (R4) BR-EVAL-003 cited by `evals/lib/redact.ts:4`, `evals/lib/draft-case.ts:5`, `evals/export.ts:6`, defined
+  nowhere after the PROMPT_EVAL_FRAMEWORK rewrite; export.ts points at deleted `evals/datasets/`.
+
+### Advisory (to BACKLOG via the backlog skill)
+
+R1: agent-sdk.runtime.ts carries the MCP naming convention; CoachTurnService owns recorder duties and lives in infra;
+workout-tools.ts outside tools/; buildCoachMcpServer scope typed loosely; domain cycle user ↔ conversation via
+FactOperation; eslint domain boundary bans `@langchain/*` instead of the SDK; jobs/audit read `db` directly; coach
+mode reaches set-writing tools by workout id (no durable scoping rule); durable docs cite plan D-ids.
+R2: cache-share formula twice (metrics.ts / cache-report.ts); assistant-event guard ×5; usage re-summed on success;
+`mcp__coach__` hard-coded in scripted-query; MUSCLE_GROUPS re-list; buildPlaceTools single tool; audit-importer
+two-shape userMessage.
+R3: max_turns / usage mismatch after committed writes → 500 and retry duplicates; facts-job evidence guard accepts a
+1-char quote; malformed fact ops dropped silently; close jobs + turn can exceed the 420 s timeout; crash between close
+and jobs leaves no marker; first-turn failure triggers close jobs on an empty session; recordSuccess outside try;
+run-audited-job uses Date.now(); deploy.sh does not check agent env before the destructive migration; VPS_SETUP
+cron still names prune-checkpoints; setup-env dummy env defaults; T10a/T5 evidence thin.
+R4: ADR-0014 says D1–D33; ADR-0014 would orphan INV-LLM-006/008, BR-LLM-011; proposal says jobs run after the reply
+and auth-agnostic; docs/README index, root README (LangChain), CICD Dockerfile section stale; code comments name
+edit_last_workout / log_set; prompt-doctor.md names the verifier; ARCHITECTURE:422 progress marker; INV-AI-002 has
+two meanings (REVIEW_FINDINGS:606).

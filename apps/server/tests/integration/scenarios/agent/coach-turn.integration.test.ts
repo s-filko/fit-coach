@@ -4,10 +4,13 @@
  * fake; the runtime, sessions, close jobs, context loaders, MCP tools, repositories and services are the real ones.
  *
  * Contract fixed here (`@infra/agent/coach-turn.service`):
- * - `new CoachTurnService(deps)` with `deps = {runtime, sessions: AgentSessionService, episodeNotes, userService,
- *   trainingService, exerciseRepository, workoutSessionRepo, workoutPlanRepository, embeddingService,
- *   userFactsService, settings: {model, effort, maxTurns}, now, logger: {info, warn, error}}`; it implements
- *   `ConversationRunPort`; `run({userId, text})` → `{text, runId, mode}`.
+ * - `new CoachTurnService(deps)` with `deps = {runtime, sessions: AgentSessionService,
+ *   agentSessions: Pick<IAgentSessionRepository, 'findRecentNotes' | 'touch'>, transcript: TranscriptPort,
+ *   runs: IConversationRunService, userService, trainingService, exerciseRepository, workoutSessionRepo,
+ *   workoutPlanRepository, embeddingService, userFactsService, settings: {model, effort, maxTurns}, now,
+ *   logger: {info, warn, error}}` (the transcript and the run store are injected, never built inside, RV-01; the
+ *   session row is touched through `agentSessions`, RV-10); it implements `ConversationRunPort`;
+ *   `run({userId, text})` → `{text, runId, mode}`.
  * - `run`: unknown user → `USER_NOT_FOUND`, nothing written; the user's stale workout is auto-closed first; the mode is
  *   `deriveMode` of the state after that; the agent session is resolved (resume / rollover with the close jobs); a new
  *   session gets the opening `<context>`, a resumed one the turn context (D23); the turn is ONE SDK user message with
@@ -40,6 +43,8 @@ import { conversationTurns, userFacts as userFactsTable, workoutSessions } from 
 
 import { contextOf, promptBlocks, SCRIPTED_MODEL, userTextOf, workoutIdIn } from '../../../helpers/scripted-query';
 
+import { seedWorkout, strengthSet } from '../../../helpers/seed-training';
+
 import {
   advance,
   agentSessionsOf,
@@ -56,7 +61,6 @@ import {
   SCRIPTED_NOTE,
   seedFact,
   seedPlan,
-  seedWorkout,
   turn,
   TURN_SETTINGS,
   turnsOfRun,
@@ -137,7 +141,7 @@ async function failureOf(p: Promise<unknown>): Promise<Record<string, unknown>> 
   throw new Error('expected the call to fail');
 }
 
-describe('mode derivation (deriveMode on the state after the stale auto-close)', () => {
+describe('AC-CR1-8a — mode derivation (deriveMode on the state after the stale auto-close)', () => {
   it('a user still in registration gets onboarding: its prompt, toolset, session and run mode, opening context', async () => {
     const userId = await newUser(h, 'onb', { complete: false });
     h.fake.enqueue([{ say: 'Welcome! How old are you?' }]);
@@ -164,11 +168,13 @@ describe('mode derivation (deriveMode on the state after the stale auto-close)',
 
   it('a registered user with a workout in progress gets workout mode, scoped to that workout', async () => {
     const userId = await newUser(h, 'wrk');
-    const workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 10 * MIN),
-    });
+    const workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 10 * MIN),
+      })
+    ).id;
     h.fake.enqueue([{ use: { tool: 'log_sets', input: BENCH_SET } }, { say: 'Logged.' }]);
 
     const result = await h.service.run({ userId, text: 'bench 80 for 8' });
@@ -198,7 +204,7 @@ describe('mode derivation (deriveMode on the state after the stale auto-close)',
   });
 });
 
-describe('run clock (D29)', () => {
+describe('AC-CR1-8a — run clock (D29)', () => {
   it('a workout started by start_workout is stamped with the run clock, not the database clock', async () => {
     const userId = await newUser(h, 'clock');
     const before = Date.now();
@@ -215,14 +221,16 @@ describe('run clock (D29)', () => {
   });
 });
 
-describe('a workout prepared in the app hours earlier is begun (D26, D30)', () => {
+describe('AC-CR1-8a — a workout prepared in the app hours earlier is begun (D26, D30)', () => {
   it('start_workout begins it at the run clock; the next turn stays in workout mode and logs into it', async () => {
     const userId = await newUser(h, 'prepared_3h');
-    const workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'planning',
-      startedAt: new Date(Date.now() - 3 * HOUR), // created (prepared) 3 h ago
-    });
+    const workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'planning',
+        startedAt: new Date(Date.now() - 3 * HOUR), // created (prepared) 3 h ago
+      })
+    ).id;
 
     const before = Date.now();
     const begin = await turn(h, userId, 'start the workout I prepared', [
@@ -252,24 +260,28 @@ describe('a workout prepared in the app hours earlier is begun (D26, D30)', () =
   });
 });
 
-describe('stale workout auto-close before the mode is derived (FI-FIN-04)', () => {
+describe('AC-CR1-8a — stale workout auto-close before the mode is derived (FI-FIN-04)', () => {
   it('a workout idle past 2 h is completed at its last activity; the turn runs in coach mode and its context says so', async () => {
     const userId = await newUser(h, 'stale');
     const lastActivityAt = new Date(Date.now() - 3 * HOUR);
-    const workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(lastActivityAt.getTime() - 30 * MIN),
-      lastActivityAt,
-      exercises: [{ id: BENCH_ID, sets: [{ reps: 8, weight: 80 }] }],
-    });
+    const workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(lastActivityAt.getTime() - 30 * MIN),
+        lastActivityAt,
+        exercises: [{ exerciseId: BENCH_ID, sets: [strengthSet(8, 80)] }],
+      })
+    ).id;
     const otherUser = await newUser(h, 'stale_other');
-    const otherWorkout = await seedWorkout(otherUser, {
-      key: 'lower_a',
-      status: 'in_progress',
-      startedAt: new Date(lastActivityAt.getTime() - 30 * MIN),
-      lastActivityAt,
-    });
+    const otherWorkout = (
+      await seedWorkout(otherUser, {
+        key: 'lower_a',
+        status: 'in_progress',
+        startedAt: new Date(lastActivityAt.getTime() - 30 * MIN),
+        lastActivityAt,
+      })
+    ).id;
     h.fake.enqueue([{ say: 'Welcome back.' }]);
 
     const result = await h.service.run({ userId, text: 'hi again' });
@@ -375,11 +387,13 @@ describe('agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', (
 
   it('a different workout in progress than the session holds closes it as workout_changed', async () => {
     const userId = await newUser(h, 'workout_changed');
-    const a = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 5 * MIN),
-    });
+    const a = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 5 * MIN),
+      })
+    ).id;
     h.fake.enqueue([{ say: 'Go.' }]);
     await h.service.run({ userId, text: 'starting' });
 
@@ -388,7 +402,7 @@ describe('agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', (
       .update(workoutSessions)
       .set({ status: 'completed', completedAt: new Date() })
       .where(eq(workoutSessions.id, a));
-    const b = await seedWorkout(userId, { key: 'lower_a', status: 'in_progress', startedAt: new Date() });
+    const b = (await seedWorkout(userId, { key: 'lower_a', status: 'in_progress', startedAt: new Date() })).id;
     advance(MIN);
     h.fake.enqueue([{ say: 'New workout.' }]);
     await h.service.run({ userId, text: 'next' });
@@ -405,7 +419,7 @@ describe('agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', (
       status: 'in_progress',
       startedAt: new Date(Date.now() - 40 * MIN),
       lastActivityAt: new Date(Date.now() - 2 * MIN),
-      exercises: [{ id: BENCH_ID, sets: [{ reps: 8, weight: 80 }] }],
+      exercises: [{ exerciseId: BENCH_ID, sets: [strengthSet(8, 80)] }],
     });
     h.fake.enqueue([{ use: { tool: 'finish_workout', input: {} } }, { say: 'Great work.' }]);
     await h.service.run({ userId, text: 'done for today' });
@@ -451,7 +465,7 @@ describe('opening vs turn context, two content blocks (D23, T8a)', () => {
       {
         key: 'upper_a',
         title: 'Upper A',
-        exercises: [{ id: BENCH_ID, name: 'Barbell Bench Press', sets: 3, reps: '8-10' }],
+        exercises: [{ exerciseId: BENCH_ID, exerciseName: 'Barbell Bench Press', sets: 3, reps: '8-10' }],
       },
     ]);
     h.fake.enqueue([{ say: 'Hi.' }]);
@@ -515,11 +529,13 @@ describe('opening vs turn context, two content blocks (D23, T8a)', () => {
 describe('persistence of a turn (FI-API-04, FI-AUD-01/02)', () => {
   it('stores the human turn, then the stream in order, one run row with the run facts, and llm_calls per API call', async () => {
     const userId = await newUser(h, 'persist');
-    const workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 10 * MIN),
-    });
+    const workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 10 * MIN),
+      })
+    ).id;
     h.fake.enqueue([{ say: 'Logging.', use: { tool: 'log_sets', input: BENCH_SET } }, { say: 'Set 1: 8 x 80 kg.' }]);
 
     const result = await h.service.run({ userId, text: 'bench 80 for 8' });
@@ -600,11 +616,13 @@ describe('persistence of a turn (FI-API-04, FI-AUD-01/02)', () => {
 describe('failed turns (FI-API-03/04, FI-AUD-02)', () => {
   const workoutUser = async (label: string) => {
     const userId = await newUser(h, label);
-    const workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 10 * MIN),
-    });
+    const workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 10 * MIN),
+      })
+    ).id;
     return { userId, workoutId };
   };
 

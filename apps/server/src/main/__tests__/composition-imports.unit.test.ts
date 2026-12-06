@@ -40,7 +40,7 @@ function linesMatching(files: string[], root: string, matches: (line: string) =>
   );
 }
 
-describe('no LangGraph / LangChain in src/main and src/app (T8c)', () => {
+describe('AC-CR1-8c — no LangGraph / LangChain in src/main and src/app (T8c)', () => {
   it('scans a non-empty set of files, this one included', () => {
     const files = SCANNED_DIRS.flatMap(d => tsFiles(path.join(SRC, d)));
     expect(files).toContain(__filename);
@@ -54,7 +54,7 @@ describe('no LangGraph / LangChain in src/main and src/app (T8c)', () => {
   });
 });
 
-describe('the old runtime is gone from src, evals and scripts (T13a)', () => {
+describe('AC-CR1-13a — the old runtime is gone from src, evals and scripts (T13a)', () => {
   it('no line names either package family', () => {
     const files = ['src', 'evals', 'scripts'].flatMap(d => tsFiles(path.join(SERVER, d)));
     expect(files).toContain(__filename);

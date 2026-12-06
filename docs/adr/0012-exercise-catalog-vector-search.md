@@ -1,5 +1,7 @@
 # ADR 0012: Exercise Catalog — Vector Search & LLM-Driven Discovery
 
+> **Note (2026-12-06):** the vector search, embeddings and the catalog schema stand. The LangGraph phases, subgraphs, `training.node.ts`, the tool priority map (§13) and `log_set` named below were deleted (ADR-0014): `search_exercises` is an MCP tool in `infra/agent/tools/search-tools.ts`, available in coach and workout mode (INV-CONV-008), and sets are logged with `log_sets`.
+
 **Status**: IMPLEMENTED  
 **Date**: 2026-03-12  
 **Deciders**: Product + Engineering  

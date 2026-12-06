@@ -128,7 +128,7 @@ CREATE TABLE user_accounts (
 ```
 
 #### agent_sessions
-One Claude Agent SDK session per row (claude-runtime-r1 D22); `id` is the SDK session id. At most one is open per user.
+One Claude Agent SDK session per row (ADR-0014, INV-CONV-005); `id` is the SDK session id. At most one is open per user.
 
 ```sql
 CREATE TYPE coach_mode AS ENUM('onboarding', 'coach', 'workout');
@@ -176,13 +176,13 @@ CREATE INDEX idx_conversation_turns_user_mode_created ON conversation_turns(user
 CREATE INDEX idx_conversation_turns_run_id ON conversation_turns(run_id);
 ```
 
-- **Not the prompt's history**: the model's memory is the SDK session; no code reads this table to build a prompt
-  (INV-LLM-001).
+- **Not the prompt's history**: the model's memory is the SDK session; no coach turn prompt is built from this table
+  (INV-CONV-009). The session-close jobs read a closed session's rows as their input.
 - **Ordered per run**: rows of a run carry its `run_id` and a `seq` number (`infra/conversation/seq.ts`).
 - **Cascade delete**: all conversation history is deleted when the user is removed.
 
 #### conversation_runs
-One row per coach turn (ADR-0013 §8; claude-runtime-r1 T8a).
+One row per coach turn (ADR-0014, kept from ADR-0013 §8; INV-LLM-009).
 
 ```sql
 CREATE TYPE conversation_run_outcome AS ENUM('ok', 'llm_unavailable', 'core_error', 'limit_reached');
@@ -215,8 +215,9 @@ CREATE INDEX idx_conversation_runs_user_created ON conversation_runs(user_id, cr
 ```
 
 #### llm_calls
-One row per model API call of a coach turn or a background job (claude-runtime-r1 T12a, D24, D27), written by
-`infra/agent/audit-importer.ts` regardless of `LOG_LEVEL` (INV-LLM-008). The SDK does not expose the raw HTTP request,
+One row per model API call of a coach turn or a session-close job, written by `infra/agent/audit-importer.ts`
+regardless of `LOG_LEVEL` (INV-LLM-008, restated in ADR-0014). A job's rows carry `job` (`note` | `facts`) and a run id
+of their own. The SDK does not expose the raw HTTP request,
 so `request` holds what the server added to the session: the user message for the first call of a turn, the tool
 results since the previous call for every later one; the system prompt is stored once in `prompt_blobs` and referenced
 by `prompt_hashes`. A failed call is one more row with the error and no response. Payload columns age out (see

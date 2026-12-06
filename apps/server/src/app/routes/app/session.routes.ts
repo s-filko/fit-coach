@@ -1,12 +1,23 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { errorCodeOf } from '@app/routes/route-error';
+
+import type { TrainingErrorCode } from '@domain/training/errors';
+
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
 const HTTP_CONFLICT = 409;
 
 const errorResponse = z.object({ error: z.object({ message: z.string() }) });
+const codedErrorResponse = z.object({ error: z.object({ message: z.string(), code: z.string() }) });
+
+/** The begin refusals (API_SPEC § 4.4): `code → HTTP status`. */
+const BEGIN_STATUS_BY_CODE: Record<TrainingErrorCode, typeof HTTP_CONFLICT> = {
+  SESSION_NOT_PLANNING: HTTP_CONFLICT,
+  ACTIVE_SESSION_EXISTS: HTTP_CONFLICT,
+};
 
 async function requireUserId(req: FastifyRequest, reply: FastifyReply): Promise<string | null> {
   const userId = req.telegramUserId;
@@ -69,7 +80,7 @@ export async function registerAppSessionRoutes(app: FastifyInstance): Promise<vo
       schema: {
         summary: 'Start a new workout session (planning phase)',
         security: [{ InitDataAuth: [] }],
-        response: { 401: errorResponse, 409: errorResponse },
+        response: { 401: errorResponse },
       },
     },
     async (req, reply) => {
@@ -78,17 +89,10 @@ export async function registerAppSessionRoutes(app: FastifyInstance): Promise<vo
         return;
       }
 
-      try {
-        const session = await app.services.trainingService.startSession(userId, {
-          status: 'planning',
-        });
-        return reply.send({ data: session });
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('already have an active session')) {
-          return reply.code(HTTP_CONFLICT).send({ error: { message: err.message } });
-        }
-        throw err;
-      }
+      const session = await app.services.trainingService.startSession(userId, {
+        status: 'planning',
+      });
+      return reply.send({ data: session });
     },
   );
 
@@ -100,7 +104,7 @@ export async function registerAppSessionRoutes(app: FastifyInstance): Promise<vo
         summary: 'Begin workout (planning → in_progress)',
         security: [{ InitDataAuth: [] }],
         params: z.object({ id: z.string().uuid() }),
-        response: { 401: errorResponse, 403: errorResponse, 404: errorResponse },
+        response: { 401: errorResponse, 403: errorResponse, 404: errorResponse, 409: codedErrorResponse },
       },
     },
     async (req, reply) => {
@@ -110,8 +114,16 @@ export async function registerAppSessionRoutes(app: FastifyInstance): Promise<vo
         return;
       }
 
-      const updated = await app.services.trainingService.beginSession(id);
-      return reply.send({ data: updated });
+      try {
+        const updated = await app.services.trainingService.beginSession(id);
+        return reply.send({ data: updated });
+      } catch (err) {
+        const code = errorCodeOf<TrainingErrorCode>(err, BEGIN_STATUS_BY_CODE);
+        if (code === undefined) {
+          throw err;
+        }
+        return reply.code(BEGIN_STATUS_BY_CODE[code]).send({ error: { message: (err as Error).message, code } });
+      }
     },
   );
 

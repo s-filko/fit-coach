@@ -8,8 +8,12 @@
  * and the CLI process: the SDK module is mapped to `scripted-sdk-module.ts`. The settings are given unusual values in
  * the environment so the test sees them reach the query, and the mutex wait is short so a busy user is seen quickly.
  *
- * That no graph or LangChain module is named by the composition is `src/main/__tests__/composition-imports.unit.test.ts`
- * (the T8c sentinels on the graph modules went with those modules in T13a).
+ * RV-01: the transcript and the run store are registered once (`TRANSCRIPT_PORT_TOKEN`,
+ * `CONVERSATION_RUN_SERVICE_TOKEN`) and the coach turn service writes through those very instances, not its own.
+ *
+ * That no graph or LangChain module is named by the composition is
+ * `src/main/__tests__/composition-imports.unit.test.ts` (the T8c sentinels on the graph modules went with those
+ * modules in T13a).
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -17,7 +21,14 @@ import * as path from 'node:path';
 
 import { desc, eq } from 'drizzle-orm';
 
-import { CONVERSATION_RUN_PORT_TOKEN, type ConversationRunPort } from '@domain/conversation/ports';
+import {
+  CONVERSATION_RUN_PORT_TOKEN,
+  CONVERSATION_RUN_SERVICE_TOKEN,
+  TRANSCRIPT_PORT_TOKEN,
+  type ConversationRunPort,
+  type IConversationRunService,
+  type TranscriptPort,
+} from '@domain/conversation/ports';
 import { USER_SERVICE_TOKEN, type IUserService } from '@domain/user/ports';
 
 import { db } from '@infra/db/drizzle';
@@ -40,7 +51,7 @@ const SETTINGS_ENV = {
   LLM_RUN_MUTEX_WAIT_MS: '150',
 } as const;
 
-describe('composition root: the coach turn service at the run port (T8c)', () => {
+describe('AC-CR1-8c — composition root: the coach turn service at the run port (T8c)', () => {
   const savedEnv: Record<string, string | undefined> = {};
   let configDir: string;
   let container: Container;
@@ -142,6 +153,28 @@ describe('composition root: the coach turn service at the run port (T8c)', () =>
     expect(run.agentSessionId).toBe(session.id);
     expect(session.id).toBe(query.sessionId);
     expect(session.closedAt).toBeNull();
+  });
+
+  it('RV-01: the transcript port is registered and the coach turn writes through the container instances', async () => {
+    const transcript = container.get<TranscriptPort>(TRANSCRIPT_PORT_TOKEN);
+    const runs = container.get<IConversationRunService>(CONVERSATION_RUN_SERVICE_TOKEN);
+    expect(transcript).toBeDefined();
+    expect(typeof transcript.appendRunMessages).toBe('function');
+
+    const appendSpy = jest.spyOn(transcript, 'appendRunMessages');
+    const recordSpy = jest.spyOn(runs, 'recordAgentRun');
+    try {
+      const userId = await coachUser();
+      scriptedSdk().enqueue([{ say: 'Through the shared stores.' }]);
+
+      const result = await port.run({ userId, text: 'hello' });
+
+      expect(appendSpy).toHaveBeenCalledWith(expect.objectContaining({ userId, runId: result.runId }));
+      expect(recordSpy).toHaveBeenCalledWith(expect.objectContaining({ userId, runId: result.runId }));
+    } finally {
+      appendSpy.mockRestore();
+      recordSpy.mockRestore();
+    }
   });
 
   it('the run port is serialised per user: a second call while a turn is running → THREAD_BUSY, no query', async () => {

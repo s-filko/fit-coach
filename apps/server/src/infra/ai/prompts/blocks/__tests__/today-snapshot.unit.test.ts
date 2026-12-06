@@ -49,7 +49,7 @@ function ex(orderIndex: number, id: string, name: string, sets: SessionSet[]): S
 const session = (exercises: SessionExerciseWithDetails[]): WorkoutSessionWithDetails =>
   ({ id: 'sess', exercises }) as unknown as WorkoutSessionWithDetails;
 
-describe('renderTodaySnapshot', () => {
+describe('AC-CR1-4 — renderTodaySnapshot', () => {
   it('empty session', () => {
     expect(renderTodaySnapshot(session([]))).toBe('# Today\nNo sets logged yet.');
   });

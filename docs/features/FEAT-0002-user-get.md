@@ -1,20 +1,6 @@
 FEAT-0002 Get User
 
-User Story
-
-As a client app, I want to fetch a user by id so that I can display the user’s basic profile.
-
-Scenarios
-• S-0005: Given user exists, When GET by id, Then 200 with { id } is returned [BR-USER-002]
-• S-0006: Given user does not exist, When GET by id, Then 404 is returned [BR-USER-002]
-• S-0007: Given missing/invalid API key, When GET by id, Then 401/403 is returned
-
-Acceptance Criteria
-• AC-0003: 200 { data: { id: string } }
-• AC-0004: 404 error { error: { message: "User not found" } }
-
-API Mapping
-• GET /api/user/:id → IUserService.getUser
-
-Domain Rules Reference
-• BR-USER-002 from /docs/domain/user.spec.md
+> Retired 2026-12-06 with all its IDs, not reused: `GET /api/bot/user/:id` was deleted (ADR-0014 Decision 9) — no
+> client called it, and bot routes no longer name users by internal id (BR-USER-029). Retired: S-0005, S-0006, S-0007,
+> AC-0003, AC-0004; the domain rule it implemented, BR-USER-002, is retired in docs/domain/user.spec.md. The web app
+> reads the authenticated user's profile through `GET /api/app/profile` (API_SPEC § 4.1).

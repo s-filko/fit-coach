@@ -65,8 +65,8 @@ The judge never judges its own fix: run it separately from the session that chan
 
 The model sees the assembled context, the tool schemas and the tool replies, not only the prompt file. The exact
 request of a turn is the agent session file (the transcript, including what each turn carried in `<context>`) plus
-the `llm_calls` rows (response, request id, input delta, usage; D24 — the raw HTTP request is not capturable through
-the SDK). Helpers: `apps/server/scripts/print-transcript.ts`, `apps/server/scripts/print-agent-context.ts`. A
+the `llm_calls` rows (response, request id, input delta, usage; INV-LLM-008 — the raw HTTP request is not capturable
+through the SDK). Helpers: `apps/server/scripts/print-transcript.ts`, `apps/server/scripts/print-agent-context.ts`. A
 harness run keeps the same material in `<report-dir>/transcripts/`.
 
 ---
@@ -86,3 +86,16 @@ harness run keeps the same material in `<report-dir>/transcripts/`.
 
 Unit tests (`npm run test:unit`, `test:scenarios`, `test:integration`) cover plumbing and run on every change; the
 live harness answers only questions they cannot.
+
+---
+
+## 6. Rules
+
+- **BR-EVAL-003**: Eval material contains no real user data. `npm run evals:export` (`apps/server/evals/export.ts`)
+  writes expectation-less draft cases in which the run id is dropped, the user id appears only as a stable pseudonym,
+  and e-mail addresses, UUIDs, phone numbers and the user's first and last names are redacted from every text
+  (`evals/lib/redact.ts`, `evals/lib/draft-case.ts`); live scenarios seed synthetic users only.
+- Retired 2026-12-06 and not reused (superseded by the live harness and § 5): BR-EVAL-001 (baselined L1 cases are
+  immutable), BR-EVAL-002 (every model-behaviour bug gets a dataset case tagged with its ID before it is marked
+  fixed), BR-EVAL-004 (a minimum L1/L3 case count per phase) — the L1/L3 datasets, baselines and phases they governed
+  were deleted.

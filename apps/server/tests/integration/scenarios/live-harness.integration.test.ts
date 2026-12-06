@@ -124,7 +124,7 @@ async function newestWorkoutId(userId: string): Promise<string> {
   return rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]!.id;
 }
 
-describe('live harness against the real server, scripted model (T10a)', () => {
+describe('AC-CR1-10a — live harness against the real server, scripted model (T10a)', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let deps: RunnerDeps;
   const liveDb = createLiveDb();

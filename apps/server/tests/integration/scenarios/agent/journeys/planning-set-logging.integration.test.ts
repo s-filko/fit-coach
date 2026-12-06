@@ -29,7 +29,7 @@ const T0 = new Date('2026-09-20T10:00:00.000Z');
 const SET_REPORT = 'I already did 2 sets of bench, 80 for 12';
 const CLOSING_TEXT = 'Logged: 2 x 12 at 80 kg. Pull-ups next?';
 
-describe('sets reported before the workout exists (BUG-022) on the agent runtime', () => {
+describe('AC-CR1-8a — sets reported before the workout exists (BUG-022) on the agent runtime', () => {
   let h: CoachTurnHarness;
   let userId: string;
   let report: TurnOutcome;

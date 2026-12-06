@@ -28,7 +28,7 @@ const T0 = new Date('2026-09-25T09:00:00.000Z');
 const GYM_TEXT = 'bench 80 for 10, set 1';
 const GYM_REPLY = 'Your workout closed after the pause; I added the bench set to it.';
 
-describe('retro-timestamps (BUG-043/BUG-053) on the agent runtime', () => {
+describe('AC-CR1-8a — retro-timestamps (BUG-043/BUG-053) on the agent runtime', () => {
   let h: CoachTurnHarness;
   let workoutId: string;
   let startedAtClock: number;

@@ -9,6 +9,8 @@
  * chat path in the new design — a turn with a workout in progress is in workout mode, which has no `start_workout`;
  * the service-level suite scenarios/review-training keeps proving it. FI: WRK-01, WRK-11.
  */
+import { seedWorkout } from '../../../../helpers/seed-training';
+
 import {
   advance,
   BENCH_ID,
@@ -17,7 +19,6 @@ import {
   exercisesOf,
   MIN,
   newUser,
-  seedWorkout,
   SQUAT_ID,
   useClock,
 } from '../coach-turn-harness';
@@ -35,11 +36,13 @@ describe('logging by exercise name on the agent runtime (AC-RRP-1)', () => {
     useClock(T0);
     h = buildCoachTurnHarness();
     const userId = await newUser(h, 'by_name');
-    workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 5 * MIN),
-    });
+    workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 5 * MIN),
+      })
+    ).id;
     const byName = (name: string, weight: number) => ({ sets: [{ exerciseName: name, reps: 8, weight }] });
 
     s.first = await turn(h, userId, 'bench 70 for 8', [

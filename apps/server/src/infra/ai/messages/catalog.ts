@@ -11,7 +11,7 @@ export type Lang = 'en' | 'ru';
 
 /**
  * Catalog language driven by the user's PROFILE language (`users.language_code`); English fallback.
- * Telegram only seeds the profile at creation; `set_language` changes it afterwards.
+ * Telegram only seeds the profile at creation; `save_profile`'s `language` field changes it afterwards (BR-USER-030).
  */
 export function langOf(languageCode: string | null | undefined): Lang {
   return languageCode === 'ru' ? 'ru' : 'en';

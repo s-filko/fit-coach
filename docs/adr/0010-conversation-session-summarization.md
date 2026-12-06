@@ -1,6 +1,8 @@
 # ADR 0010: Conversation Thread Summarization
 
-**Status**: PROPOSED  
+> **Superseded by ADR-0014 (2026-12-06).** Thread summarization was deleted; a closed agent session leaves an episode note instead (BR-CONV-022). Kept as history only.
+
+**Status**: SUPERSEDED by ADR-0014 (2026-12-06)  
 **Date**: 2026-03-01  
 **Deciders**: Product + Engineering  
 **Supersedes**: Extends ADR-0005 (sliding window → thread-based history with summarization)

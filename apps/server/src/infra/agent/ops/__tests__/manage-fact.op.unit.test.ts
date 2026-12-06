@@ -58,7 +58,7 @@ function portWith(rememberFact: jest.Mock): IUserFactsService {
   return { rememberFact } as unknown as IUserFactsService;
 }
 
-describe('manageFactOp — save with supersedesFactId', () => {
+describe('AC-CR1-10c — manageFactOp — save with supersedesFactId', () => {
   it('an ACTIVE target: llm_error saying the fact is still active and that a correction is a save with its factId', async () => {
     const rememberFact = jest.fn().mockRejectedValue(new SupersedeTargetRefusal('active', ACTIVE_ID));
 

@@ -125,13 +125,14 @@ describe('agent session service (AC-CR1-7b)', () => {
     expect(jobs).toEqual([]);
   });
 
-  it('touch moves the gap clock: a turn 2 h after the touched one resumes', async () => {
+  it('a touch of the row (repository) moves the gap clock: a turn 2 h after the touched one resumes', async () => {
     const { sessions, files } = build();
     const userId = await newUser('touch');
     const first = await sessions.resolveForTurn(userId, { mode: 'coach', workoutId: null, now: T0 });
     files.add(first.id);
 
-    await sessions.touch(first.id, at(2 * HOUR_MS));
+    // RV-10: the service has no touch pass-through; the coach turn touches the row through the repository.
+    await repo.touch(first.id, at(2 * HOUR_MS));
 
     expect((await rowOf(first.id))?.lastTurnAt).toEqual(at(2 * HOUR_MS));
     const next = await sessions.resolveForTurn(userId, { mode: 'coach', workoutId: null, now: at(4 * HOUR_MS) });

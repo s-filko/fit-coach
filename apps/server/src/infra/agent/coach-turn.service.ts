@@ -11,7 +11,6 @@ import { randomUUID } from 'node:crypto';
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 
 import { COACH_SESSION_GAP_MS } from '@domain/conversation/agent-session-rules';
-import type { IEpisodeNoteSource } from '@domain/conversation/episode-note';
 import { type CoachMode, deriveMode } from '@domain/conversation/mode';
 import {
   AgentLimitError,
@@ -26,27 +25,28 @@ import {
   type ConversationRunPort,
   CoreError,
   eventsOfFailure,
+  type IAgentSessionRepository,
+  type IConversationRunService,
   LimitReachedError,
   LlmUnavailableError,
   type RunInput,
   type RunResult,
   type TranscriptMessage,
+  type TranscriptPort,
   UserNotFoundError,
 } from '@domain/conversation/ports';
-import type { WorkoutSessionWithDetails } from '@domain/training/types';
 import type { User } from '@domain/user/services/user.service';
 
 import { shortToolName } from '@infra/agent/agent-sdk.runtime';
 import type { AgentSessionService, ResolvedSession } from '@infra/agent/agent-session.service';
 import { importAgentCalls } from '@infra/agent/audit-importer';
 import { buildCoachMcpServer, type CoachMcpDeps } from '@infra/agent/coach-mcp-server';
-import { loadCoachContext, loadDueForReview, loadWorkoutContext } from '@infra/agent/context/load-context';
+import { loadDueForReview } from '@infra/agent/context/load-context';
+import { buildOpeningContext, type OpeningContextState } from '@infra/agent/context/opening-context';
 import type { WorkoutScope } from '@infra/agent/tools/set-tools';
 import { langOf, t } from '@infra/ai/messages';
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
-import { renderOpeningContext, renderTurnContext, type TurnContextInput } from '@infra/ai/prompts/agent/context';
-import { DrizzleConversationRunService } from '@infra/conversation/drizzle-conversation-run.service';
-import { DrizzleTranscriptService } from '@infra/conversation/drizzle-transcript.service';
+import { renderTurnContext, type TurnContextInput } from '@infra/ai/prompts/agent/context';
 
 import { classifyError } from '@shared/classify-error';
 
@@ -61,16 +61,16 @@ export interface CoachTurnSettings {
 export interface CoachTurnServiceDeps extends Omit<CoachMcpDeps, 'timezone'> {
   runtime: CoachRuntime<McpSdkServerConfigWithInstance>;
   sessions: AgentSessionService;
-  episodeNotes: IEpisodeNoteSource;
+  /** The agent-session repository: the episode notes of the opening context; a completed turn touches its row. */
+  agentSessions: Pick<IAgentSessionRepository, 'findRecentNotes' | 'touch'>;
+  transcript: TranscriptPort;
+  runs: IConversationRunService;
   settings: CoachTurnSettings;
   logger: { info: LogFn; warn: LogFn; error: LogFn };
 }
 
 /** The user's state a turn runs in: the mode and, in workout mode, the workout in progress. */
-interface TurnState {
-  mode: CoachMode;
-  workout: WorkoutSessionWithDetails | null;
-}
+type TurnState = OpeningContextState;
 
 /** What a turn sent: the facts its run row and audit rows are built from. */
 interface SentTurn {
@@ -84,9 +84,6 @@ interface SentTurn {
 }
 
 export class CoachTurnService implements ConversationRunPort {
-  private readonly transcript = new DrizzleTranscriptService();
-  private readonly runs = new DrizzleConversationRunService();
-
   constructor(private readonly deps: CoachTurnServiceDeps) {}
 
   async run(input: RunInput): Promise<RunResult> {
@@ -99,7 +96,7 @@ export class CoachTurnService implements ConversationRunPort {
 
     // INV-LLM-009: the client's message is stored before anything can fail.
     const sent: SentTurn = { runId: randomUUID(), userId, mode: state.mode, startedAt, session: null, request: null };
-    await this.transcript.appendRunMessages({
+    await this.deps.transcript.appendRunMessages({
       userId,
       runId: sent.runId,
       mode: state.mode,
@@ -140,7 +137,7 @@ export class CoachTurnService implements ConversationRunPort {
     const now = this.deps.now();
     const { mode } = await this.turnState(user);
     await this.deps.sessions.close(userId, 'cleared', now);
-    await this.transcript.appendSystemNote({
+    await this.deps.transcript.appendSystemNote({
       userId,
       mode,
       at: now,
@@ -162,7 +159,19 @@ export class CoachTurnService implements ConversationRunPort {
     const dueForReview =
       mode === 'onboarding' ? [] : await loadDueForReview({ userFacts: this.deps.userFactsService }, { userId, now });
     const base: TurnContextInput = { user, now, gapMs, dueForReview };
-    const context = session.opening ? await this.openingContext(base, state) : renderTurnContext(base);
+    const context = session.opening
+      ? await buildOpeningContext(
+          {
+            userFacts: this.deps.userFactsService,
+            workoutPlanRepo: this.deps.workoutPlanRepository,
+            workoutSessionRepo: this.deps.workoutSessionRepo,
+            exerciseRepository: this.deps.exerciseRepository,
+            episodeNotes: this.deps.agentSessions,
+          },
+          base,
+          state,
+        )
+      : renderTurnContext(base);
     const scope: WorkoutScope = workout ? { kind: 'active', userId, workoutId: workout.id } : { kind: 'byId', userId };
     const { server, allowedTools } = buildCoachMcpServer(mode, scope, {
       ...this.deps,
@@ -190,7 +199,7 @@ export class CoachTurnService implements ConversationRunPort {
     const { session, result, dueIds } = turn;
     await this.persistEvents(sent, result.events);
     await this.audit(sent, result.events);
-    await this.runs.recordAgentRun({
+    await this.deps.runs.recordAgentRun({
       ...this.runFacts(sent, result.events),
       model: modelOf(result.events),
       costUsd: result.costUsd,
@@ -200,7 +209,7 @@ export class CoachTurnService implements ConversationRunPort {
       errorClass: null,
       errorMessage: null,
     });
-    await this.deps.sessions.touch(session.id, this.deps.now());
+    await this.deps.agentSessions.touch(session.id, this.deps.now());
     if (dueIds.length > 0) {
       await this.deps.userFactsService.markReviewAsked(sent.userId, dueIds, this.deps.now());
     }
@@ -227,53 +236,12 @@ export class CoachTurnService implements ConversationRunPort {
 
   /** Time since the client's previous message when it is at least the episode gap; null otherwise. */
   private async gapBefore(userId: string, now: Date): Promise<number | null> {
-    const previous = await this.transcript.lastHumanTurnAt(userId);
+    const previous = await this.deps.transcript.lastHumanTurnAt(userId);
     if (previous === null) {
       return null;
     }
     const gapMs = now.getTime() - previous.getTime();
     return gapMs >= COACH_SESSION_GAP_MS ? gapMs : null;
-  }
-
-  private async openingContext(base: TurnContextInput, state: TurnState): Promise<string> {
-    const { user, now } = base;
-    const userId = user.id;
-    const { mode, workout } = state;
-    switch (mode) {
-      case 'onboarding':
-        return renderOpeningContext({ ...base, mode });
-      case 'coach':
-        return renderOpeningContext({
-          ...base,
-          mode,
-          data: await loadCoachContext(
-            {
-              userFacts: this.deps.userFactsService,
-              workoutPlanRepo: this.deps.workoutPlanRepository,
-              workoutSessionRepo: this.deps.workoutSessionRepo,
-              episodeNotes: this.deps.episodeNotes,
-            },
-            { userId, now },
-          ),
-        });
-      case 'workout':
-        if (workout === null) {
-          throw new Error(`Workout mode without a workout in progress (user ${userId})`);
-        }
-        return renderOpeningContext({
-          ...base,
-          mode,
-          data: await loadWorkoutContext(
-            {
-              exerciseRepository: this.deps.exerciseRepository,
-              workoutSessionRepo: this.deps.workoutSessionRepo,
-              userFacts: this.deps.userFactsService,
-            },
-            // The opening message is the first the session's model sees: nothing in it was replied to yet.
-            { userId, session: workout, now, coachReplied: false },
-          ),
-        });
-    }
   }
 
   /** The turn's rows after the human one, in stream order: text, tool calls (short names), tool results. */
@@ -291,7 +259,7 @@ export class CoachTurnService implements ConversationRunPort {
           ]
         : [{ kind: 'tool_result', toolCallId: e.toolUseId, text: e.result, status: e.isError ? 'error' : 'ok' }],
     );
-    await this.transcript.appendRunMessages({
+    await this.deps.transcript.appendRunMessages({
       userId: sent.userId,
       runId: sent.runId,
       mode: sent.mode,
@@ -376,7 +344,7 @@ export class CoachTurnService implements ConversationRunPort {
     try {
       await this.persistEvents(sent, events);
       await this.audit(sent, events, { errorClass, errorMessage });
-      await this.runs.recordAgentRun({
+      await this.deps.runs.recordAgentRun({
         ...this.runFacts(sent, events),
         model: modelOf(events),
         costUsd: null,

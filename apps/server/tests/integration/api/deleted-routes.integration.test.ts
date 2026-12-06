@@ -22,7 +22,7 @@ const describeIfDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip
 
 type Method = 'GET' | 'POST';
 
-describeIfDb('deleted routes (T13d)', () => {
+describeIfDb('AC-CR1-13d — deleted routes (T13d)', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
   let initData: string;
   let sessionId: string;

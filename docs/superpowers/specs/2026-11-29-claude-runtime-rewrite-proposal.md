@@ -1,6 +1,6 @@
 # Claude Runtime Rewrite — Proposal (sessions + MCP tools instead of LangGraph)
 
-- Status: proposal (not accepted)
+- Status: accepted as ADR-0014 (owner, 2026-12-06); where this proposal and ADR-0014 / the plan differ, ADR-0014 wins
 - Date: 2026-11-29
 - Branch: `plan/claude-cli-rewrite`
 - Supersedes nothing yet. Reopens the 2026-09-26 owner decision "Claude subscription as the production
@@ -13,7 +13,9 @@
 1. **Subscription auth is allowed only for the owner's own use.** Anthropic's terms forbid routing other people's
    requests through Pro/Max/Ultra credentials (§ 2). Therefore the runtime must be **auth-agnostic**: the same code runs
    on the owner's subscription token (owner-only bot, evals) and on an API key (any second user). Multi-tenancy and
-   "subscription only" are mutually exclusive; the design keeps the switch a config change.
+   "subscription only" are mutually exclusive; the design keeps the switch a config change. **As built (ADR-0014,
+   D1):** the runtime requires the subscription token (`CLAUDE_CODE_OAUTH_TOKEN`, a missing one fails the boot); it is
+   not auth-agnostic yet — provider-neutral auth (an API key path) is left for the backlog.
 2. **Sessions are working memory, not the source of truth.** The DB stays the single source of facts and state. A Claude
    session lives for one episode (one workout, one coaching conversation); it is resumable and disposable. Months-long
    continuity comes from DB facts rendered at session start, not from an endless auto-compacted transcript.
@@ -21,7 +23,9 @@
 **What replaces the graph:** one agent loop (Claude Agent SDK, which drives the `claude` CLI) per user turn, a fixed
 coach prompt, an in-process MCP server with ~12 task-shaped tools bound to the authenticated user, and a phase that is
 *derived from the DB* instead of stored and transitioned. Background work (post-workout summary, fact extraction) runs
-after the reply as separate headless calls. No subagents on the reply path; no Claude Code "workflows" in the product
+as separate headless calls. **As built (ADR-0014, BR-CONV-022):** the close jobs (episode note, facts) of a closed
+session are awaited inside the request that closes it — the turn that rolls the session over, or `/compact` — not
+after the reply. No subagents on the reply path; no Claude Code "workflows" in the product
 runtime (§ 5.4).
 
 **What it buys** (numbers in § 3):

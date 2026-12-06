@@ -1,8 +1,10 @@
 /**
  * claude-runtime-r1 T12d (AC-CR1-12d, D21): `AgentSessionCloseJobs`, the `SessionCloseJobs` port T7b calls with every
- * closed session, over the real test database. For every close reason except `cleared` it runs the episode note job
- * and the facts job in parallel. Both succeeded → `jobs_finished_at`. A failed job → its error stored in `jobs_error`,
- * logged at `error`, and `run` still resolves (the user's turn goes on, D21); the other job's result is kept.
+ * closed session, over the real test database. For every session it is handed it runs the episode note job and the
+ * facts job in parallel; it does not look at the close reason (RV-10: that a `cleared` session runs no close jobs is
+ * `AgentSessionService`'s rule, pinned in agent-session.integration.test.ts). Both succeeded → `jobs_finished_at`.
+ * A failed job → its error stored in `jobs_error`, logged at `error`, and `run` still resolves (the user's turn goes
+ * on, D21); the other job's result is kept.
  * FI: BG-01, MEM-02.
  *
  * Contract fixed here (test agent 2026-12-06): `new AgentSessionCloseJobs({jobs, sessions, userFacts, model, now,
@@ -127,18 +129,6 @@ describe('session close jobs (AC-CR1-12d)', () => {
       expect(new Set(audit.map(r => r.runId)).size).toBe(2);
     },
   );
-
-  it('a session closed as cleared runs no job and stays unfinished', async () => {
-    const userId = await newUser('cleared');
-    const { session } = await seedClosedSession(userId, RUNS, { startedAt: T0, closeReason: 'cleared' });
-    const { closeJobs, jobs } = build(successAnswer);
-
-    await closeJobs.run(session);
-
-    expect(jobs).toEqual([]);
-    expect(await sessionRow(session.id)).toMatchObject({ note: null, jobsFinishedAt: null, jobsError: null });
-    expect(await factsOf(userId)).toEqual([]);
-  });
 
   it('runs the two jobs in parallel: both are asked before either answers', async () => {
     const userId = await newUser('parallel');

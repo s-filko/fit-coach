@@ -98,12 +98,6 @@ _Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen
 
 ## Blocked / waiting on owner
 
-- **Durable specs describing the deleted runtime** (owner-only edits): ADR-0001, 0004, 0006, 0007,
-  0008, 0009, 0010, 0011, 0012, 0013; `LLM_CORE_REFACTOR_PLAN.md`; FEAT-0003, 0004, 0005, 0006, 0008,
-  0009, 0010; `domain/training.spec.md` (BR-TRAINING-003, 036–047, phase wording); `API_SPEC.md`
-  (§ 3.3 says the close jobs run in the background — they are awaited; shared types lack
-  `WorkoutSession.place`, `SessionSet.setKind`, `setData.perHand`). ADR-0014 is to supersede
-  0007/0010/0013 and partly 0001/0011 once accepted.
 - **`coach-simplification` plan** (Status: in progress): its I2–I4 are largely carried out by
   `claude-runtime-r1-workout`; closing it is the owner's call.
 

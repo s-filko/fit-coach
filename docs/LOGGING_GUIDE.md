@@ -317,9 +317,9 @@ calls are in the audit tables (`conversation_runs`, `llm_calls`), not in the log
 `json-file` driver captures up to 10 MB × 3 files per container, and that is it — the
 log lines above are for debugging a live process, not for answering "what did we send
 the model on 2026-09-21?" days later. **The authoritative record of every model
-invocation a conversation run makes lives in Postgres, in `llm_calls` (+ `prompt_blobs`), not in
-the log**, since INV-LLM-008 (ADR-0013 §8): logs are a hint, the tables are the record. (A
-background job's call carries no `runId` and is logged only — the same invariant says so.) If you need to know what a run said,
+invocation — of a coach turn or of a session-close job — lives in Postgres, in `llm_calls` (+ `prompt_blobs`), not
+in the log**, per INV-LLM-008 (restated in ADR-0014): logs are a hint, the tables are the record. (A job's calls get a
+run id of their own and `llm_calls.job` = `note` | `facts`.) If you need to know what a run said,
 sent, or received, query the database; treat a log line as a hint, never as the source.
 
 ### Why a `volumes:` mount cannot fix a lost container log

@@ -1,7 +1,7 @@
 /**
  * set-kind plan Task 1 (D2, D3, D5, AC-SK-1, AC-SK-4, AC-SK-8): `logSetWithContext` defaults
  * `setKind` to 'working' and resolves the exercise's equipment once to decide `perHand`;
- * `updateLastSet` accepts `setKind`. RED today: `logSet`/`sessionSetRepo.create` are never called
+ * `updateSet` accepts `setKind`. RED today: `logSet`/`sessionSetRepo.create` are never called
  * with a `setKind`, and no equipment lookup happens for `perHand`.
  */
 import type { EnsureExerciseResult } from '@domain/training/ports';
@@ -145,7 +145,7 @@ describe('TrainingService.logSetWithContext — perHand load basis (set-kind pla
   });
 });
 
-describe('TrainingService.updateLastSet — setKind (set-kind plan D3, AC-SK-8)', () => {
+describe('TrainingService.updateSet — setKind (set-kind plan D3, AC-SK-8)', () => {
   it('merges setKind into the update and reports before/after', async () => {
     const { trainingService, mockSessionRepo, mockSessionSetRepo } = createMocks();
     const set = makeSessionSet({ id: 'set-1', sessionExerciseId: 'se-1', setNumber: 1, setKind: 'warmup' });
@@ -155,7 +155,7 @@ describe('TrainingService.updateLastSet — setKind (set-kind plan D3, AC-SK-8)'
     } as unknown as Awaited<ReturnType<TrainingService['getSessionDetails']>>);
     mockSessionSetRepo.update.mockResolvedValue({ ...set, setKind: 'working' });
 
-    const result = await trainingService.updateLastSet('session-1', 'ex-1', { setKind: 'working' });
+    const result = await trainingService.updateSet('session-1', 'ex-1', 1, { setKind: 'working' });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith('set-1', expect.objectContaining({ setKind: 'working' }));
     expect(result.before.setKind).toBe('warmup');

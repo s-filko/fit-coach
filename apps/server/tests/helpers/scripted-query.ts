@@ -24,13 +24,13 @@
  */
 import { z } from 'zod';
 
-import type { AgentQueryFn, AgentSessionInfoFn } from '@infra/agent/agent-sdk.runtime';
+import { type AgentQueryFn, type AgentSessionInfoFn, MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
 
 type Msg = Record<string, unknown>;
 
 /** A tool call of a scripted API call; `input` may be computed from the replies of the turn's earlier tool calls. */
 export interface ScriptedToolUse {
-  /** The tool name without the `mcp__coach__` prefix. */
+  /** The tool name without the `MCP_TOOL_PREFIX` (`mcp__coach__`). */
   tool: string;
   input: Record<string, unknown> | ((turn: TurnSoFar) => Record<string, unknown> | Promise<Record<string, unknown>>);
 }
@@ -126,7 +126,6 @@ const ZERO_USAGE: Msg = {
   cache_read_input_tokens: 0,
   cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
 };
-const MCP_PREFIX = 'mcp__coach__';
 
 interface ToolDefinitionLike {
   name: string;
@@ -240,7 +239,7 @@ export function createScriptedQuery(): ScriptedQuery {
         subtype: 'init',
         cwd: options.cwd,
         session_id: sessionId,
-        tools: serverTools.map(t => `${MCP_PREFIX}${t.name}`),
+        tools: serverTools.map(t => `${MCP_TOOL_PREFIX}${t.name}`),
         mcp_servers: server ? [{ name: 'coach', status: 'connected', source: 'sdk' }] : [],
         model: SCRIPTED_MODEL,
         permissionMode: options.permissionMode,
@@ -308,7 +307,7 @@ export function createScriptedQuery(): ScriptedQuery {
         const text = step.say ?? '';
         const resolved: { id: string; name: string; input: Record<string, unknown> }[] = [];
         for (const [i, use] of uses.entries()) {
-          const name = `${MCP_PREFIX}${use.tool}`;
+          const name = `${MCP_TOOL_PREFIX}${use.tool}`;
           if (!allowed.includes(name)) {
             throw new Error(
               `scripted query: tool ${use.tool} is not offered in this turn (allowed: ${allowed.join(', ')})`,
@@ -392,7 +391,7 @@ export function createScriptedQuery(): ScriptedQuery {
 
         // The tools run: the real handlers, behind the schema check the MCP layer does.
         for (const use of resolved) {
-          const shortName = use.name.slice(MCP_PREFIX.length);
+          const shortName = use.name.slice(MCP_TOOL_PREFIX.length);
           const def = serverTools.find(t => t.name === shortName);
           if (!def) {
             throw new Error(`scripted query: the MCP server has no tool ${shortName}`);

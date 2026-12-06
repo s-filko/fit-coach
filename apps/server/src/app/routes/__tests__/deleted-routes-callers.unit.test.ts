@@ -46,7 +46,7 @@ const DELETED_BOT_PATHS: Array<[string, RegExp]> = [
   ['test.plugin endpoints', /['"`]\/test(-config|-di|-profile-save)?['"`]/],
 ];
 
-describe('no client calls a route T13d deletes (D20)', () => {
+describe('AC-CR1-13d — no client calls a route T13d deletes (D20)', () => {
   it('the scan reads the clients’ request code (positive controls)', () => {
     expect(webapp.length).toBeGreaterThan(0);
     expect(bot.length).toBeGreaterThan(0);

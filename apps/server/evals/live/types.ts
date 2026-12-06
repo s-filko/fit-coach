@@ -446,8 +446,10 @@ export interface CheckResult {
   name: string;
   passed: boolean;
   detail?: string;
-  /** A coaching-quality check (D34): reported, never fails the scenario. */
+  /** A coaching-quality check (D34, D35): reported, never fails the scenario. */
   advisory?: true;
+  /** The banned-jargon check: every `JARGON_PATTERNS` entry the reply hit, as `String(pattern)`. */
+  jargonHits?: string[];
 }
 
 export interface StepRecord {

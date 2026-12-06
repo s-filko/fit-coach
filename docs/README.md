@@ -14,31 +14,37 @@ This repository follows a strict docs‑first workflow. Start here to navigate d
 ## Technical References
 
 - **ADRs**: `docs/adr/` - Architecture Decision Records
-  - ADR-0001: AI system integration via LangChain
+  - ADR-0001: AI system integration via LangChain (partly superseded by ADR-0014)
   - ADR-0002: Interface organization by functional areas
   - ADR-0003: Config layer with Zod validation
   - ADR-0004: User profile and context storage model
-  - ADR-0005: Conversation context with sliding window
-  - ADR-0007 … ADR-0013: see `docs/adr/` (ADR-0013 describes the deleted LangGraph core; parts of it still apply)
-  - ADR-0014: Claude Agent SDK runtime (PROPOSED) — **start here for the coach runtime** (with `ARCHITECTURE.md` § Conversation runtime)
-- **LLM Core Refactor Plan**: `docs/LLM_CORE_REFACTOR_PLAN.md` - Phased path from current code to ADR-0013 (P0–P7, acceptance criteria, rollback)
-- **Prompt Eval Framework**: `docs/PROMPT_EVAL_FRAMEWORK.md` - Datasets, rubrics, LLM-as-judge, CI gates, promptVersion traceability
+  - ADR-0005: Conversation context with sliding window (partly superseded by ADR-0014)
+  - ADR-0006, ADR-0008, ADR-0009, ADR-0011, ADR-0012: see `docs/adr/` (ADR-0009 and ADR-0011 partly superseded by ADR-0014)
+  - ADR-0007, ADR-0010, ADR-0013: superseded by ADR-0014 (history; ADR-0014 names the parts of ADR-0013 kept in force)
+  - ADR-0014: Claude Agent SDK runtime (ACCEPTED 2026-12-06) — **start here for the coach runtime** (with `ARCHITECTURE.md` § Conversation runtime); restates the INV-LLM/BR-LLM rules in force
+- **LLM Core Refactor Plan**: `docs/LLM_CORE_REFACTOR_PLAN.md` - superseded by ADR-0014 (history only)
+- **Prompt Eval Framework**: `docs/PROMPT_EVAL_FRAMEWORK.md` - How coach behaviour is measured: live runs of the agent runtime, the judge, the prompt change protocol
 - **Domain Specs**: `docs/domain/` - Domain rules and invariants
   - `user.spec.md` - User domain rules
-  - `ai.spec.md` - AI/LLM domain rules
-  - `conversation.spec.md` - Conversation context rules
-  - `training.spec.md` - Training domain rules (planned)
+  - `ai.spec.md` - Coach behaviour rules (model-facing)
+  - `conversation.spec.md` - Coach modes, agent sessions, close jobs, tool scoping
+  - `training.spec.md` - Training domain rules
+  - `speech.spec.md` - Speech-to-text rules
 
 ## Feature Documentation
 
 - **Feature Specs**: `docs/features/` - Detailed feature specifications
   - **FEAT-0001**: User upsert
-  - **FEAT-0002**: User retrieval
-  - **FEAT-0003**: AI Chat (updated with conversation context)
-  - **FEAT-0006**: Registration data collection (unified JSON mode)
-  - **FEAT-0007**: Registration quick setup
-  - **FEAT-0008**: Training plan generation (planned)
-  - **FEAT-0009**: Conversation context architecture
+  - **FEAT-0002**: User retrieval (retired 2026-12-06, route deleted)
+  - **FEAT-0003**: AI Chat (one coach turn per message on the agent runtime)
+  - **FEAT-0004**: Telegram onboarding start
+  - **FEAT-0005**: Registration conversation v0 (retired 2026-12-06)
+  - **FEAT-0006**: Registration data collection (onboarding mode)
+  - **FEAT-0007**: Registration quick setup (specified, not implemented)
+  - **FEAT-0008**: Training plan generation
+  - **FEAT-0009**: Conversation context (agent sessions, episode notes)
+  - **FEAT-0010**: Training session management
+  - **FEAT-0011**: Voice messages
 
 ## Implementation Guides
 

@@ -23,17 +23,14 @@ export interface AgentSessionCloseJobsDeps {
 
 /**
  * What runs when an agent session closes (claude-runtime-r1 T12d, D21): the episode note job and the facts job, in
- * parallel. A session closed as `cleared` runs nothing. Both succeeded: `jobs_finished_at`. A failed job never fails
- * the caller (the user's turn goes on): its name and message are stored in `jobs_error` and logged at `error`, and the
- * other job's result stays.
+ * parallel, whatever the close reason (that a `cleared` session is never handed here is `AgentSessionService`'s rule).
+ * Both succeeded: `jobs_finished_at`. A failed job never fails the caller (the user's turn goes on): its name and
+ * message are stored in `jobs_error` and logged at `error`, and the other job's result stays.
  */
 export class AgentSessionCloseJobs implements SessionCloseJobs {
   constructor(private readonly deps: AgentSessionCloseJobsDeps) {}
 
   async run(session: AgentSession): Promise<void> {
-    if (session.closeReason === 'cleared') {
-      return;
-    }
     const { jobs, sessions, userFacts, model, now, logger } = this.deps;
     const settled = await Promise.allSettled([
       runEpisodeNoteJob(session, { jobs, sessions, model }),

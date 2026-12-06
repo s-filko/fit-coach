@@ -18,7 +18,7 @@ import { ensureCatalogRows, seedSharedPast, START_UPPER_A, turn } from './journe
 
 const T0 = new Date('2026-09-20T10:00:00.000Z');
 
-describe('isometric hold — plank and bike durations on the agent runtime', () => {
+describe('AC-CR1-8a — isometric hold — plank and bike durations on the agent runtime', () => {
   let h: CoachTurnHarness;
   let workoutId: string;
 

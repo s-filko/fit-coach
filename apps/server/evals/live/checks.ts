@@ -97,8 +97,10 @@ export function leakChecks(reply: string): CheckResult[] {
 const samePattern = (a: RegExp, b: RegExp): boolean => a.source === b.source && a.flags === b.flags;
 
 /**
- * The banned-jargon check. `allowed` names entries of `JARGON_PATTERNS` one step exempts (`reply.jargonAllowed`); a
- * pattern that is not in the list is a scenario error and throws — an exemption never widens silently.
+ * The banned-jargon check (internal terms and Markdown). Coaching quality, not function (D35): the result is advisory —
+ * reported with every pattern it hit (`jargonHits`, counted per run in the report metrics), never failing a scenario.
+ * `allowed` names entries of `JARGON_PATTERNS` one step exempts (`reply.jargonAllowed`); a pattern that is not in the
+ * list is a scenario error and throws — an exemption never widens silently.
  */
 export function jargonCheck(reply: string, allowed: readonly RegExp[] = []): CheckResult {
   for (const a of allowed) {
@@ -109,9 +111,17 @@ export function jargonCheck(reply: string, allowed: readonly RegExp[] = []): Che
   const name = allowed.length === 0 ? 'no banned jargon' : `no banned jargon (allowed here: ${allowed.join(', ')})`;
   const hits = JARGON_PATTERNS.filter(p => !allowed.some(a => samePattern(p, a))).flatMap(p => {
     const m = p.exec(reply);
-    return m === null ? [] : [`"${m[0]}" (${p.source})`];
+    return m === null ? [] : [{ pattern: p, match: m[0] }];
   });
-  return hits.length === 0 ? { name, passed: true } : { name, passed: false, detail: hits.join('; ') };
+  return hits.length === 0
+    ? { name, passed: true, advisory: true }
+    : {
+        name,
+        passed: false,
+        advisory: true,
+        detail: hits.map(h => `"${h.match}" (${h.pattern.source})`).join('; '),
+        jargonHits: hits.map(h => String(h.pattern)),
+      };
 }
 
 /** Every number tagged as kilograms in a reply (`82.5 kg`, `82,5кг`). */

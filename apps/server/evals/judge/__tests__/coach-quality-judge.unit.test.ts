@@ -5,11 +5,11 @@
  */
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
 
+import { formatToolCall } from '../../live/report';
 import type { LoadExpectation, RunDetail, ScenarioResult } from '../../live/types';
 import {
   buildJudgePrompt,
   evidenceFromReport,
-  formatToolCall,
   hitRateLine,
   judgeReplyVia,
   parseJudgeVerdict,

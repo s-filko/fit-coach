@@ -40,7 +40,7 @@ export async function exerciseHistoryOp(
     } catch (err) {
       // A genuine miss (nothing resolved) is llm_error — the model can recover via
       // search_exercises. Anything else (DB or embedding failure) is systemic — no retry by
-      // the model can fix it (close-out review item 4, mirrors log_set's DB/not-found split).
+      // the model can fix it (close-out review item 4, mirrors log_sets' DB/not-found split).
       if (err instanceof ExerciseNotFoundError) {
         log.warn({ exerciseName: input.exerciseName }, 'get_exercise_history: exercise name not found');
         return llmError(`Exercise "${input.exerciseName}" not found in the catalog.`);

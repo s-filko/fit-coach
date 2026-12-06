@@ -28,7 +28,7 @@ import { seedSharedPast, START_UPPER_A, turn, type TurnOutcome } from './journey
 const T0 = new Date('2026-09-20T10:00:00.000Z');
 const PLACE = 'Fitness House on Lenin Street';
 
-describe('BUG-042 skipped plan items and the place, on the agent runtime', () => {
+describe('AC-CR1-8a — BUG-042 skipped plan items and the place, on the agent runtime', () => {
   let h: CoachTurnHarness;
   let workoutId: string;
   const s: Record<string, TurnOutcome> = {};

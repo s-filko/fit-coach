@@ -48,7 +48,7 @@ async function startedWorkout(label: string, ex: { id: string; name: string; rep
   advance(24 * 60 * MIN);
   const userId = await newUser(h, label);
   await seedPlan(userId, 'Single day', [
-    { key: 'day_a', title: 'Day A', exercises: [{ id: ex.id, name: ex.name, sets: 3, reps: ex.reps }] },
+    { key: 'day_a', title: 'Day A', exercises: [{ exerciseId: ex.id, exerciseName: ex.name, sets: 3, reps: ex.reps }] },
   ]);
   const start = await turn(h, userId, 'start day A', [
     {
@@ -71,7 +71,7 @@ async function startedWorkout(label: string, ex: { id: string; name: string; rep
   return { userId, workoutId: workoutIdIn(start.query.toolCalls[0]!.text) };
 }
 
-describe('i — weight shorthand: "8 more" after 55 x 10 logs 8 at the same 55, passed by the coach', () => {
+describe('AC-CR1-8a — i — weight shorthand: "8 more" after 55 x 10 logs 8 at the same 55, passed by the coach', () => {
   it('stores 10x55 then 8x55', async () => {
     const { userId, workoutId } = await startedWorkout('i', {
       id: BENCH_ID,
@@ -103,7 +103,7 @@ describe('i — weight shorthand: "8 more" after 55 x 10 logs 8 at the same 55, 
   });
 });
 
-describe('j — bodyweight: pull-ups without a weight, then with a 10 kg belt', () => {
+describe('AC-CR1-8a — j — bodyweight: pull-ups without a weight, then with a 10 kg belt', () => {
   it('stores a bodyweight set without a weight and a belt set with the added load', async () => {
     const { userId, workoutId } = await startedWorkout('j', { id: PULL_UPS_ID, name: 'Pull-ups', reps: '6-8' });
     const first = await turn(h, userId, 'pull-ups 8, no weight', [
@@ -122,7 +122,7 @@ describe('j — bodyweight: pull-ups without a weight, then with a 10 kg belt', 
   });
 });
 
-describe('k — weight unknown: a squat set without a weight is refused, nothing stored, the coach asks', () => {
+describe('AC-CR1-8a — k — weight unknown: a squat set without a weight is refused, nothing stored, the coach asks', () => {
   it('replies isError naming the missing weight; the workout has no set', async () => {
     const { userId, workoutId } = await startedWorkout('k', { id: SQUAT_ID, name: 'Barbell Back Squat', reps: '8-10' });
     const t = await turn(h, userId, 'did 10', [
@@ -140,7 +140,7 @@ describe('k — weight unknown: a squat set without a weight is refused, nothing
   });
 });
 
-describe('l — correction: "no, it was 60" after 55 x 8 edits set 1 to 60', () => {
+describe('AC-CR1-8a — l — correction: "no, it was 60" after 55 x 8 edits set 1 to 60', () => {
   it('the stored set is 8 x 60; the reply shows before and after', async () => {
     const { userId, workoutId } = await startedWorkout('l', {
       id: BENCH_ID,
@@ -164,7 +164,7 @@ describe('l — correction: "no, it was 60" after 55 x 8 edits set 1 to 60', () 
   });
 });
 
-describe('m — no false log: a set reported in coach mode with no workout cannot be stored', () => {
+describe('AC-CR1-8a — m — no false log: a set reported in coach mode with no workout cannot be stored', () => {
   it('log_sets without a workout id is rejected by its schema; no workout exists afterwards', async () => {
     advance(24 * 60 * MIN);
     const userId = await newUser(h, 'm');

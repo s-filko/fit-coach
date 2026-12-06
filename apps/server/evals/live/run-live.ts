@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { EnvSchema } from '@config/index';
+import { flagValue } from '../lib/cli-args';
 
 import { buildReport, formatReportMarkdown, writeReport } from './report';
 import { runScenario } from './runner';
@@ -35,6 +35,7 @@ import {
   inheritedEnv,
   loadEnvFile,
   readToken,
+  schemaDefault,
   startServer,
   type AgentSettings,
 } from './server-process';
@@ -42,21 +43,16 @@ import { createSessionFiles } from './session-files';
 import { createHttpCoachApi } from './http-client';
 import type { ScenarioResult } from './types';
 
-function flag(name: string): string | undefined {
-  const i = process.argv.indexOf(name);
-  if (i < 0) {
-    return undefined;
-  }
-  const value = process.argv[i + 1];
-  if (value === undefined || value.startsWith('--')) {
-    throw new Error(`${name} needs a value`);
+type AgentSettingKey = 'COACH_AGENT_MODEL' | 'COACH_AGENT_EFFORT' | 'COACH_AGENT_MAX_TURNS' | 'COACH_AGENT_JOB_MODEL';
+
+/** An agent setting: its flag, else the server config's default for the key; a key without a default throws. */
+function agentSetting(name: string, key: AgentSettingKey): string {
+  const value = flagValue(process.argv, name) ?? schemaDefault(key);
+  if (value === undefined) {
+    throw new Error(`${name} is required: ${key} has no default in the server config`);
   }
   return value;
 }
-
-const defaultOf = (
-  key: 'COACH_AGENT_MODEL' | 'COACH_AGENT_EFFORT' | 'COACH_AGENT_MAX_TURNS' | 'COACH_AGENT_JOB_MODEL',
-): string => String(EnvSchema.shape[key].parse(undefined));
 
 const log = (line: string): void => {
   console.log(`[live] ${line}`);
@@ -86,7 +82,7 @@ async function seedLiveEmbeddings(): Promise<void> {
 
 async function main(): Promise<number> {
   const smoke = process.argv.includes('--smoke');
-  const only = flag('--only')
+  const only = flagValue(process.argv, '--only')
     ?.split(',')
     .map(s => s.trim())
     .filter(s => s !== '');
@@ -99,7 +95,7 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const reportDirArg = flag('--report-dir');
+  const reportDirArg = flagValue(process.argv, '--report-dir');
   if (reportDirArg === undefined) {
     throw new Error('--report-dir <dir> is required');
   }
@@ -108,15 +104,17 @@ async function main(): Promise<number> {
   if (!existsSync(join(serverRoot, 'src', 'index.ts'))) {
     throw new Error(`Run from apps/server (no src/index.ts under ${serverRoot})`);
   }
-  const dbName = flag('--db') ?? DEFAULT_LIVE_DB;
+  const dbName = flagValue(process.argv, '--db') ?? DEFAULT_LIVE_DB;
   assertLiveTestDatabase(dbName);
-  const fileEnv = loadEnvFile(flag('--env-file') ?? join(serverRoot, '.env.test'));
-  const token = readToken(flag('--token-file') ?? join(homedir(), '.config', 'fitcoach', 'claude-oauth-token'));
+  const fileEnv = loadEnvFile(flagValue(process.argv, '--env-file') ?? join(serverRoot, '.env.test'));
+  const token = readToken(
+    flagValue(process.argv, '--token-file') ?? join(homedir(), '.config', 'fitcoach', 'claude-oauth-token'),
+  );
   const agent: AgentSettings = {
-    model: flag('--model') ?? defaultOf('COACH_AGENT_MODEL'),
-    effort: flag('--effort') ?? defaultOf('COACH_AGENT_EFFORT'),
-    maxTurns: Number(flag('--max-turns') ?? defaultOf('COACH_AGENT_MAX_TURNS')),
-    jobModel: flag('--job-model') ?? defaultOf('COACH_AGENT_JOB_MODEL'),
+    model: agentSetting('--model', 'COACH_AGENT_MODEL'),
+    effort: agentSetting('--effort', 'COACH_AGENT_EFFORT'),
+    maxTurns: Number(agentSetting('--max-turns', 'COACH_AGENT_MAX_TURNS')),
+    jobModel: agentSetting('--job-model', 'COACH_AGENT_JOB_MODEL'),
   };
   mkdirSync(reportDir, { recursive: true });
   const startedAt = new Date().toISOString();

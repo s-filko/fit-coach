@@ -5,6 +5,8 @@
  * unreachable from coach mode and nothing of it changes. The service-level suite scenarios/set-edit stays as it is.
  * FI: EDIT-01, EDIT-02, EDIT-04, EDIT-07, WRK-02.
  */
+import { seedWorkout, strengthSet } from '../../../../helpers/seed-training';
+
 import {
   advance,
   BENCH_ID,
@@ -13,7 +15,6 @@ import {
   exercisesOf,
   MIN,
   newUser,
-  seedWorkout,
   useClock,
 } from '../coach-turn-harness';
 
@@ -21,7 +22,7 @@ import { turn, type TurnOutcome } from './journey-world';
 
 const T0 = new Date('2026-12-06T09:00:00.000Z');
 
-describe('set edit / delete by exercise + set number through coach turns', () => {
+describe('AC-CR1-8a — set edit / delete by exercise + set number through coach turns', () => {
   let h: CoachTurnHarness;
   let workoutId: string;
   let otherWorkoutId: string;
@@ -36,26 +37,27 @@ describe('set edit / delete by exercise + set number through coach turns', () =>
     useClock(T0);
     h = buildCoachTurnHarness();
     const userId = await newUser(h, 'edit_owner');
-    workoutId = await seedWorkout(userId, {
-      key: 'upper_a',
-      status: 'in_progress',
-      startedAt: new Date(Date.now() - 5 * MIN),
-    });
+    workoutId = (
+      await seedWorkout(userId, {
+        key: 'upper_a',
+        status: 'in_progress',
+        startedAt: new Date(Date.now() - 5 * MIN),
+      })
+    ).id;
     const otherId = await newUser(h, 'edit_other');
-    otherWorkoutId = await seedWorkout(otherId, {
-      key: 'upper_a',
-      status: 'completed',
-      startedAt: new Date(Date.now() - 26 * 60 * MIN),
-      exercises: [
-        {
-          id: BENCH_ID,
-          sets: [
-            { reps: 10, weight: 80 },
-            { reps: 10, weight: 90 },
-          ],
-        },
-      ],
-    });
+    otherWorkoutId = (
+      await seedWorkout(otherId, {
+        key: 'upper_a',
+        status: 'completed',
+        startedAt: new Date(Date.now() - 26 * 60 * MIN),
+        exercises: [
+          {
+            exerciseId: BENCH_ID,
+            sets: [strengthSet(10, 80), strengthSet(10, 90)],
+          },
+        ],
+      })
+    ).id;
 
     s.log = await turn(h, userId, 'bench: 50, 60 and 70 for 10', [
       {

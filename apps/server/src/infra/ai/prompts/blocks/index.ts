@@ -9,13 +9,13 @@
  *    directory as the standalone blocks, not under `context/`, so all prompt
  *    text stays inside `src/infra/ai/prompts` (BR-LLM-009 — enforced by
  *    eslint.config.js's no-restricted-syntax override and
- *    evals/levels/__tests__/no-inline-prompts.unit.test.ts).
+ *    src/infra/agent/__tests__/no-inline-prompts.unit.test.ts).
  */
 import { compose } from '@infra/ai/prompts/compose';
 import type { PromptModule } from '@infra/ai/prompts/types';
 
 import { EPISODE_SUMMARIES_V2 } from './episode-summaries.v2';
-import type { ContextBlockCtx, RenderableBlock, RenderedBlock } from './types';
+import type { ContextBlock, ContextBlockCtx, RenderedBlock } from './types';
 import { USER_FACTS_V2 } from './user-facts.v2';
 
 export { EPISODE_SUMMARIES_V2, USER_FACTS_V2 };
@@ -34,24 +34,12 @@ export type { UserFactsContext } from './user-facts.v2';
 export { USER_FACTS_HEADER } from './user-facts.v2';
 export { EPISODE_SUMMARIES_HEADER } from './episode-summaries.v2';
 
-export type { ContextBlock, ContextBlockCtx, RenderableBlock, RenderedBlock } from './types';
+export type { ContextBlock, ContextBlockCtx, RenderedBlock } from './types';
 
-export {
-  buildClientProfileText,
-  PLAN_CREATION_CLIENT_PROFILE_V1,
-  SESSION_PLANNING_CLIENT_PROFILE_V1,
-} from './client-profile.v1';
-export {
-  buildActivePlanSection,
-  SESSION_PLANNING_ACTIVE_PLAN_V1,
-  type SessionPlanningActivePlanData,
-} from './session-planning-active-plan.v1';
-export {
-  buildRecoverySection,
-  SESSION_PLANNING_RECOVERY_TIMELINE_V1,
-  type SessionPlanningRecoveryTimelineData,
-} from './session-planning-recovery-timeline.v1';
-export { formatExerciseSets, formatSetData } from './set-format';
+export { buildClientProfileText } from './client-profile.v1';
+export { buildActivePlanSection } from './session-planning-active-plan.v1';
+export { buildRecoverySection } from './session-planning-recovery-timeline.v1';
+export { formatExerciseSets, formatSet, formatSetData } from './set-format';
 export {
   formatSetShort,
   formatSetsLine,
@@ -78,39 +66,21 @@ export function renderBlock<TCtx>(module: PromptModule<TCtx>, ctx: TCtx): string
 }
 
 /**
- * The default (full) depth for a block: its largest declared step, or 0 for a
- * single-depth block. Task 3's budget resolver picks a smaller step from
- * `depths` when trimming; Task 2 always renders at full depth. Takes the
- * `depths` shape structurally so both `ContextBlock<D>` (Task 2) and the
- * budget resolver's own `RenderableBlock<D>` (Task 3, ./types.ts) satisfy it.
- */
-export function fullDepth(block: { depths?: readonly number[] }): number {
-  return block.depths?.[0] ?? 0;
-}
-
-/**
- * Renders every domain block in spec order at `depthOf(block)` (default:
- * full depth). `null` renders are dropped — the block is absent this run
- * (e.g. no previous session). `data` is the phase's single loaded object;
- * each block reads the slice it declares via its own `D`. Takes the minimal
- * `RenderableBlock<D>` shape (./types.ts) structurally, so both
- * `ContextBlock<D>` (Task 2, which extends it) and the budget resolver's
- * narrower callers (Task 3) satisfy it.
+ * Renders every domain block in the given order. `null` renders are dropped — the block is absent this run (e.g. no
+ * previous session). `data` is the single loaded object; each block reads the slice it declares via its own `D`.
  */
 export function renderBlocks<D>(
-  blocks: ReadonlyArray<RenderableBlock<D>>,
+  blocks: ReadonlyArray<ContextBlock<D>>,
   data: D,
   ctx: ContextBlockCtx,
-  depthOf: (block: RenderableBlock<D>) => number = fullDepth,
 ): RenderedBlock[] {
   const rendered: RenderedBlock[] = [];
   for (const block of blocks) {
-    const depth = depthOf(block);
-    const text = block.render(data, ctx, depth);
+    const text = block.render(data, ctx);
     if (text === null) {
       continue;
     }
-    rendered.push({ id: block.id, text, depth });
+    rendered.push({ id: block.id, text });
   }
   return rendered;
 }

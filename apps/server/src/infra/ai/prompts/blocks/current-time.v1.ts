@@ -29,7 +29,6 @@ export interface CurrentTimeContext {
 export const CURRENT_TIME_V1: PromptModule<CurrentTimeContext> = {
   id: 'block.current_time',
   version: 'v1',
-  directives: [],
   render({ now, timezone }): Section[] {
     const { weekday, dateOnly, time, label } = formatInUserTz(now, timezone);
     const text = timezone

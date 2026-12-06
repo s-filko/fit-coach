@@ -89,8 +89,9 @@ export function toTurnRows(input: AppendRunMessagesInput, startSeq = 1): TurnRow
 }
 
 /**
- * TranscriptPort adapter — appends only; its one read is the INV-LLM-009 dedup
- * below, not a domain read (INV-LLM-001 is about the prompt, not this).
+ * TranscriptPort adapter. Its reads are the INV-LLM-009 dedup and the time of
+ * the user's last message (the episode gap); no prompt is built from them
+ * (INV-CONV-009).
  */
 export class DrizzleTranscriptService implements TranscriptPort {
   async appendRunMessages(input: AppendRunMessagesInput): Promise<void> {
@@ -145,7 +146,6 @@ export class DrizzleTranscriptService implements TranscriptPort {
     });
   }
 
-  /** When the user's latest message was stored (any run, failed ones included); null when there is none. */
   async lastHumanTurnAt(userId: string): Promise<Date | null> {
     const { db } = await import('@infra/db/drizzle');
     const { conversationTurns } = await import('@infra/db/schema');

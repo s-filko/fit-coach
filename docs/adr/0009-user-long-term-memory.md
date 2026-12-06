@@ -1,6 +1,8 @@
 # ADR 0009: User Long-Term Memory (Persistent Facts)
 
-**Status**: PROPOSED  
+> **Partly superseded by ADR-0014 (2026-12-06).** Automatic extraction through compaction with a summariser and a verifier model call (amendments 2026-09-27/28 and 2026-10-04, and the LangGraph integration sections) is replaced by the session-close facts job whose operations must quote the user's words verbatim, checked in code (BR-CONV-023). The fact model, categories, durability and lifecycle stay; `remember_fact` is now `manage_fact`, available in every coach mode; expiry and review dates work through BR-CONV-026.
+
+**Status**: PROPOSED; partly superseded by ADR-0014 (2026-12-06)  
 **Date**: 2026-02-24  
 **Deciders**: Product + Engineering
 

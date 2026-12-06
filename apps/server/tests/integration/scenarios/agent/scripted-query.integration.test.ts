@@ -29,7 +29,7 @@ import { catalogWithWordSearch } from './tool-call';
 /** Barbell Bench Press, a fixed test-catalog id (src/app/test/setup.ts). */
 const BENCH_ID = 'c7b0899c-a0f9-47ca-a69d-4bcd531b0c95';
 
-describe('scripted query (test helper) against the real runtime', () => {
+describe('AC-CR1-8a — scripted query (test helper) against the real runtime', () => {
   const training = buildRealTrainingService();
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(training.exerciseRepo);
   const deps = {

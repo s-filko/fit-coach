@@ -31,7 +31,6 @@ function formatHours(gapMs: number): string {
 export const TIME_GAP_V1: PromptModule<TimeGapContext> = {
   id: 'block.time_gap',
   version: 'v1',
-  directives: [],
   render({ gapMs }): Section[] {
     return [
       {

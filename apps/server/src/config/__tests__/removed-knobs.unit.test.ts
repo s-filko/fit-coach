@@ -64,7 +64,7 @@ function withEnv<T>(env: Record<string, string>, fn: () => T): T {
   }
 }
 
-describe('removed runtime knobs (T13c)', () => {
+describe('AC-CR1-13c — removed runtime knobs (T13c)', () => {
   it('EnvSchema declares none of the removed knobs; the two kept LLM_* tunables stay', () => {
     const keys = Object.keys(EnvSchema.shape);
     expect(keys.filter(isRemovedKnob)).toEqual([]);
@@ -106,7 +106,7 @@ describe('removed runtime knobs (T13c)', () => {
   });
 });
 
-describe('package.json after the graph runtime (T13c)', () => {
+describe('AC-CR1-13c — package.json after the graph runtime (T13c)', () => {
   const pkg = JSON.parse(readFileSync(path.join(SERVER_ROOT, 'package.json'), 'utf8')) as {
     scripts: Record<string, string>;
     dependencies: Record<string, string>;

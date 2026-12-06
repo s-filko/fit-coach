@@ -24,7 +24,7 @@ async function humanTurns(userId: string, text?: string) {
   return text === undefined ? rows : rows.filter(r => r.content === text);
 }
 
-describe('a failed turn still leaves the client message in the transcript (BUG-022)', () => {
+describe('AC-CR1-8a — a failed turn still leaves the client message in the transcript (BUG-022)', () => {
   let h: CoachTurnHarness;
 
   beforeAll(() => {

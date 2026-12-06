@@ -2,17 +2,17 @@
  * log a set — the implementation behind the agent `log_sets` tool
  * (claude-runtime-r1 T5). Same validation, same retro timing, same weight-mode rules (those live in TrainingService).
  */
-import { llmError, ok, systemError, type ToolOutcome } from '@domain/conversation/tool-outcome';
+import { llmError, ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { ITrainingService } from '@domain/training/ports';
 import { isRetroLog, lastActivityOf, RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 import { SetDataSchema } from '@domain/training/set-data.types';
 
 import { formatExerciseSummary } from '@infra/agent/ops/format-exercise-summary';
 import { flatSetData, type FlatSetFields } from '@infra/agent/ops/set-input';
-import { formatSetData } from '@infra/ai/prompts/blocks/set-format';
+import { setWriteFailure } from '@infra/agent/ops/write-failure';
+import { formatSet } from '@infra/ai/prompts/blocks/set-format';
 
 import { createLogger } from '@shared/logger';
-import { isDatabaseFailure } from '@shared/pg-error-cause';
 import { roundRpeToHalf } from '@shared/rpe';
 
 const log = createLogger('training-tools');
@@ -90,15 +90,10 @@ export async function logSetOp(
       log.warn({ err: nameErr, sessionId }, 'log_set: could not resolve exercise name for confirmation');
     }
 
-    // B1 (close-out review): the strength confirmation is the same text as every other set
-    // listing — one formatter, no second copy of the per-hand note.
-    const summary = formatSetData(set.setData);
-
-    const kindNote = set.setKind === 'warmup' ? ' (warm-up)' : '';
-    const rpeNote = rpe != null ? ` | RPE ${rpe}` : '';
+    // The confirmation's set text is the one every set listing prints (formatSet), warm-up mark in its long form.
     const retroNote = isRetro ? ' (retro-logged)' : '';
     const namePart = exerciseName ? ` — ${exerciseName}` : '';
-    const setConfirmation = `Set ${setNumber} logged${namePart}: ${summary}${kindNote}${rpeNote}${retroNote}.`;
+    const setConfirmation = `Set ${setNumber} logged${namePart}: ${formatSet(set, 'long')}${retroNote}.`;
 
     log.info(
       {
@@ -124,12 +119,10 @@ export async function logSetOp(
 
     return ok(setConfirmation);
   } catch (err) {
-    if (isDatabaseFailure(err)) {
-      log.error({ err, sessionId }, 'log_set failed: repository/DB error');
-      return systemError('Could not save the set — a database error occurred.');
-    }
-    const message = err instanceof Error ? err.message : 'Unknown error';
-    log.error({ err, sessionId }, 'log_set failed');
-    return llmError(message);
+    return setWriteFailure(log, err, {
+      tool: 'log_set',
+      sessionId,
+      databaseFailureText: 'Could not save the set — a database error occurred.',
+    });
   }
 }

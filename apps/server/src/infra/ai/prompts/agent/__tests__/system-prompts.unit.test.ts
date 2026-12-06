@@ -61,7 +61,7 @@ const OLD_RUNTIME_TOOLS = [
 /** Size pins: measured characters plus a small margin; growth must be a deliberate edit of this table. */
 const SIZE_PIN: Record<CoachMode, number> = { onboarding: 3200, coach: 7300, workout: 4350 };
 
-describe('agent system prompts', () => {
+describe('AC-CR1-6a — agent system prompts', () => {
   it('has exactly one prompt per mode', () => {
     expect(Object.keys(AGENT_SYSTEM_PROMPTS).sort()).toEqual([...COACH_MODES].sort());
   });

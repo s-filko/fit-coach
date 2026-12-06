@@ -12,8 +12,9 @@ PR to any ──► GitHub Actions (CI only)     ──► lint, format, types, 
 
 Each deploy workflow calls CI as a reusable workflow first. If CI fails, deploy is skipped.
 
-On the VPS, `deploy.sh` pulls the latest code, builds Docker images, runs `docker compose up -d`,
-executes database migrations (drizzle-kit push), and verifies health.
+On the VPS, `deploy.sh` pulls the latest code, backs up the database, builds Docker images, applies the SQL
+migrations in `apps/server/drizzle/` (a one-shot `migrate` container, before any new container starts), runs
+`docker compose up -d`, and verifies health.
 
 ### Three environments
 
@@ -44,8 +45,8 @@ deploy/
 └── VPS_SETUP.md        # One-time VPS setup guide
 
 apps/server/
-├── Dockerfile          # Server image (node:22-slim + expect + tsx)
-├── docker-entrypoint.sh # Runs drizzle push then starts server
+├── Dockerfile          # Server image (webapp build stage + node:22-slim runtime, tsx, bundled Agent SDK binary)
+├── docker-entrypoint.sh # pgvector extension, exercise + embedding seeds, then starts the server
 ├── .dockerignore       # Excludes tests, docs, .env from build context
 └── public/             # Static files (webapp.html for Telegram Mini App)
 
@@ -119,16 +120,19 @@ Located at `deploy/deploy.sh`. Executed on the VPS by GitHub Actions via SSH.
 3. git fetch + checkout + reset --hard origin/{branch}
 4. Export DEPLOY_ENV, DB_USER, DB_PASSWORD, DB_NAME
 5. Create data/{env}/postgres directory
-6. Backup database (pg_dump) if DB container is running
+6. Backup database (pg_dump | gzip) if DB container is running; a failed dump aborts the deploy before anything changes
 7. Capture the running containers' logs to `logs/{env}/{service}_{ts}.log` before they are recreated (a deploy replaces the container, and dockerd deletes the old one's json-file log with it); a failed capture never aborts the deploy
 8. Read VERSION file, compute GIT_SHA and BUILD_TIME
 9. Export GIT_SHA, APP_VERSION, BUILD_TIME
 10. docker compose build (with build args)
-11. docker compose up -d
-12. Health check: 12 attempts × 5s = 60s timeout
-13. On failure: print last 30 lines of server logs, exit 1
-14. Prune Docker images and builder cache older than 72h
-15. Release deploy lock (trap on EXIT)
+11. Apply migrations: `docker compose --profile migrate run --rm migrate` on the just-built server image
+    (`scripts/stamp-baseline.ts --through <tag>` where migration history is missing, then `drizzle-kit migrate`);
+    a failed migration aborts the deploy and the old containers keep serving
+12. docker compose up -d
+13. Health check: 12 attempts × 5s = 60s timeout
+14. On failure: print last 30 lines of server logs, exit 1
+15. Prune Docker images and builder cache older than 72h
+16. Release deploy lock (trap on EXIT)
 ```
 
 ### Deploy lock
@@ -157,67 +161,33 @@ a second deploy.
 
 ### Server Dockerfile
 
-```dockerfile
-FROM node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends expect postgresql-client && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --ignore-scripts            # --ignore-scripts bypasses husky prepare
-COPY src ./src
-COPY public ./public                   # Static files (Telegram Mini App)
-COPY tsconfig.json ./
-COPY drizzle ./drizzle
-COPY drizzle.config.ts ./
-COPY docker-entrypoint.sh ./
-RUN chmod +x docker-entrypoint.sh
+Two stages (`apps/server/Dockerfile`, build context = repo root):
 
-ARG GIT_SHA=unknown                    # Passed from docker-compose build args
-ARG APP_VERSION=0.0.0
-ARG BUILD_TIME=unknown
-ENV APP_GIT_SHA=$GIT_SHA
-ENV APP_VERSION=$APP_VERSION
-ENV APP_BUILD_TIME=$BUILD_TIME
+1. **webapp-build** (`node:22-slim`): `npm ci` in `apps/webapp`, type-check, `vite build` → `dist/`.
+2. **runtime** (`node:22-slim` + `postgresql-client` + `wget`): `npm ci --ignore-scripts` for the server, then the
+   musl variant of the Agent SDK's per-platform CLI package is removed in the same layer (the image is glibc; the SDK
+   uses the glibc binary — the bundled agent binary, no separately installed `claude`); copies `src/`, `scripts/`,
+   `public/`, the webapp `dist/` into `public/webapp`, `tsconfig.json`, `drizzle/`, `drizzle.config.ts` and the
+   entrypoint; creates `/var/lib/coach-agent` (the agent config directory, `COACH_AGENT_CONFIG_DIR`, mounted as a
+   volume — see docker-compose). Build args `GIT_SHA`, `APP_VERSION`, `BUILD_TIME` become `APP_*` env vars.
 
-EXPOSE 3000
-CMD ["./docker-entrypoint.sh"]
-```
+**Why no tsup build:** the server's `tsup` config uses `nativeNodeModulesPlugin`, which conflicts with `.node.ts`
+file extensions in the codebase. The server runs directly via `npx tsx src/index.ts`.
 
-**Why no tsup build:** The server's `tsup` config uses `nativeNodeModulesPlugin` which
-conflicts with `.node.ts` file extensions in the codebase. The server runs directly
-via `npx tsx src/index.ts` instead. This is a known issue to fix later.
-
-**Why --ignore-scripts:** The `prepare` lifecycle script runs `husky`, which is a dev
-tool and fails in Docker where git hooks are irrelevant.
-
-**Why expect is installed:** `drizzle-kit push` shows interactive prompts for new tables
-that cannot be auto-confirmed via stdin (it uses raw terminal mode). `expect` provides
-a pseudo-TTY to answer these prompts automatically.
+**Why --ignore-scripts:** the `prepare` lifecycle script runs `husky`, a dev tool that fails in Docker.
 
 ### Server Entrypoint (docker-entrypoint.sh)
 
-```sh
-#!/bin/sh
-set -e
+Runs on every container start, with `set -e`, so any failing step stops the container (seeds fail loudly; nothing is
+skipped silently):
 
-# expect script auto-confirms "created or renamed?" prompts
-expect <<'EXPECT_SCRIPT'
-set timeout 120
-spawn npx drizzle-kit push --force
-expect {
-  -re "created or renamed" {
-    send "\r"
-    exp_continue
-  }
-  eof
-}
-lassign [wait] pid spawnid os_error value
-exit $value
-EXPECT_SCRIPT
+1. `CREATE EXTENSION IF NOT EXISTS vector;` through `psql`.
+2. `npx tsx src/infra/db/seeds/exercises.seed.ts` — the exercise catalog (skips existing rows).
+3. `npx tsx src/infra/db/seeds/seed-embeddings.ts` — exercise embeddings (skips if present).
+4. `exec npx tsx src/index.ts`.
 
-exec npx tsx src/index.ts
-```
-
-Runs on **every container start** (idempotent — drizzle push is a no-op if schema matches).
+The entrypoint runs no schema change: migrations are applied by `deploy.sh` before the container starts (§ 7).
+`drizzle-kit push` is not used anywhere and is blocked by CI.
 
 ### Bot Dockerfile
 
@@ -227,7 +197,7 @@ Multi-stage build:
 
 ### docker-compose.yml
 
-Three services, all parameterized by `DEPLOY_ENV`:
+Three services plus the one-shot `migrate` runner, all parameterized by `DEPLOY_ENV`:
 
 **db:**
 - Image: `ankane/pgvector` (PostgreSQL with vector extension)
@@ -244,7 +214,13 @@ Three services, all parameterized by `DEPLOY_ENV`:
 - Networks: `default` + `nginx-proxy-manager_default` (for NPM access)
 - Health check: `wget --spider http://127.0.0.1:3000/health`
 - `stop_grace_period: 30s` for graceful shutdown
+- Volume: `./data/{env}/coach-agent:/var/lib/coach-agent` — the Agent SDK's session files must survive container
+  restarts; losing it closes open agent sessions as `missing` (BR-CONV-025)
 - Depends on: `db` (condition: `service_healthy`)
+
+**migrate** (profile `migrate`, run by `deploy.sh` only):
+- Image: the just-built server image (`${PROJECT}-server:latest`)
+- Command: `npx tsx scripts/stamp-baseline.ts --through ${STAMP_THROUGH} && npx drizzle-kit migrate`
 
 **bot:**
 - Built from `apps/bot/Dockerfile`
@@ -289,47 +265,16 @@ Locally (no Docker): `version: "local"`, `commit: "dev"`, `buildTime: null`.
 
 ## 7. Database Migrations (Drizzle)
 
-Uses **`drizzle-kit push`** (schema-first approach, no SQL migration files).
+Schema changes go through SQL migrations only (HB-01): `apps/server/drizzle/*.sql` with `drizzle/meta/_journal.json`.
 
-### How it works
-
-- Schema defined in `apps/server/src/infra/db/schema.ts`
-- On container start, entrypoint runs `drizzle-kit push --force`
-- Drizzle compares TypeScript schema with actual database and applies diffs
-- `--force` auto-confirms data loss statements (column type changes, etc.)
-- Idempotent: if schema matches DB, it's a no-op
-
-### Adding a new table
-
-1. Add table definition to `schema.ts`
-2. Commit and push
-3. On deploy, `drizzle-kit push` detects new table → `expect` auto-confirms "create table"
-4. Table is created
-
-### Removing a table
-
-`drizzle-kit push` does **NOT** drop tables that are removed from the schema.
-
-1. Remove table from `schema.ts`
-2. Commit and push (deploy succeeds, table remains in DB)
-3. **Manually** drop the table on VPS:
-   ```bash
-   docker exec fitcoach-{env}-db psql -U {user} -d {dbname} -c 'DROP TABLE IF EXISTS {table}'
-   ```
-
-### Adding/removing columns
-
-- Adding columns: automatic (push creates them)
-- Removing columns: `drizzle-kit push` does **NOT** drop columns removed from schema
-- Renaming: drizzle-kit prompts "created or renamed?" — `expect` picks "create" (first option),
-  so renames are treated as drop + create. To truly rename, do it manually via SQL.
-
-### Interactive prompts issue
-
-`drizzle-kit push` uses `@clack/prompts` for interactive questions. These use raw terminal
-mode (`process.stdin.setRawMode()`), so piping stdin does not work. The `expect` utility
-creates a pseudo-TTY to handle this. Without it, the container hangs indefinitely on
-new table creation.
+- Create: change `apps/server/src/infra/db/schema.ts`, then `npm run drizzle:generate`; review the generated SQL
+  (data-moving or destructive steps are written by hand, e.g. `0028_runtime_cleanup`).
+- Apply locally: `npm run db:local:migrate`.
+- Apply on dev/prod: `deploy.sh` runs the `migrate` service before starting the new containers (§ 4); a failed
+  migration aborts the deploy with the old containers still serving, and the pre-deploy backup is kept by `deploy.sh` (gzipped `pg_dump`).
+- `drizzle-kit push` is removed and blocked by CI.
+- The baseline stamp (`scripts/stamp-baseline.ts`) only writes migration history where none exists; once history
+  exists it is a no-op and `drizzle-kit migrate` applies only new files.
 
 ## 7a. LLM call payload pruning (BR-LLM-011)
 
@@ -452,10 +397,6 @@ The script updates itself via `git reset --hard`, but bash keeps the old version
 extensions as native Node modules. Server runs via `tsx` in Docker instead of a compiled build.
 This adds ~2-3s to container startup but is functionally equivalent.
 
-### drizzle-kit push hangs without expect
-Creating new tables triggers an interactive "created or renamed?" prompt. Without a
-pseudo-TTY (provided by `expect`), the process hangs indefinitely.
-
 ### Global deploy lock
 Dev and prod deployments share a single lock file. They cannot run simultaneously.
 If one deploy takes >10 minutes, the lock is considered stale and removed.
@@ -473,21 +414,20 @@ Proxy hosts in Nginx Proxy Manager must be created manually through the web UI.
 There is no automated provisioning.
 
 ### Backup on first deploy
-First deploy has no database to back up — the warning "Backup failed" is expected
-and harmless.
+The backup runs only when the DB container is running, so a first deploy (no database yet) skips it; a running
+database whose dump fails aborts the deploy.
 
 ## 12. Checklists
 
 ### Add a new database table
-1. Add table definition to `apps/server/src/infra/db/schema.ts`
-2. Commit and push to `dev` (or `main`)
-3. Deploy runs → drizzle-kit push → `expect` auto-confirms → table created
+1. Add the table definition to `apps/server/src/infra/db/schema.ts`, run `npm run drizzle:generate`, review the SQL
+2. Apply locally (`npm run db:local:migrate`), commit the migration with the schema, push to `dev` (or `main`)
+3. Deploy runs the `migrate` service before the new containers start → table created
 4. Verify: `docker exec fitcoach-{env}-db psql -U {user} -d {dbname} -c '\dt'`
 
 ### Remove a database table
-1. Remove from `schema.ts`, commit, push
-2. Deploy succeeds (drizzle push ignores missing tables)
-3. Manually: `docker exec fitcoach-{env}-db psql -U {user} -d {dbname} -c 'DROP TABLE {name}'`
+1. Remove it from `schema.ts`, generate the migration (`DROP TABLE`), review it, commit, push
+2. Deploy backs up the database, then the `migrate` service drops the table
 
 ### Update environment variables on VPS
 1. SSH to VPS: `ssh filko.dev`

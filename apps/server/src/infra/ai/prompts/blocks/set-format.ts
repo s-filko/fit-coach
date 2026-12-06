@@ -1,6 +1,6 @@
 /**
- * Set formatters shared by the `log_set`, `update_last_set`, `delete_last_sets` and
- * `get_exercise_history` tool results (moved from the retired training-workout-overview block).
+ * Set formatters shared by the `log_sets`, `edit_set`, `delete_set` and `get_history` tool results and the facts
+ * blocks (moved from the retired training-workout-overview block).
  */
 import type { WorkoutSessionWithDetails } from '@domain/training/types';
 
@@ -33,16 +33,30 @@ export function formatExerciseSets(
     return '  No sets logged.';
   }
 
-  const setsText = sets.map(s => {
-    const base = formatSetData(s.setData);
-    const kindNote = s.setKind === 'warmup' ? ' (w/u)' : '';
-    const rpe = s.rpe ? ` | RPE ${s.rpe}` : '';
-    const fb = s.userFeedback ? ` | "${s.userFeedback}"` : '';
-    return `  Set ${s.setNumber}: ${base}${kindNote}${rpe}${fb}`;
-  });
+  const setsText = sets.map(s => `  Set ${s.setNumber}: ${formatSet(s, 'short')}`);
 
   const feedbackLine = userFeedback ? `\n  Overall feedback: "${userFeedback}"` : '';
   return `${setsText.join('\n')}${feedbackLine}`;
+}
+
+/** The warm-up mark of a set: short in set listings, long in the `log_sets` confirmation. */
+const WARMUP_MARK = { short: '(w/u)', long: '(warm-up)' } as const;
+
+type StoredSet = WorkoutSessionWithDetails['exercises'][number]['sets'][number];
+
+/**
+ * One stored set as every set listing and set write reply prints it: data, warm-up mark, RPE, the set's comment —
+ * `10 reps @ 40 kg (w/u) | RPE 8 | "felt heavy"`. The warm-up mark is `(w/u)` in the short form (set listings) and
+ * `(warm-up)` in the long form (the `log_sets` confirmation).
+ */
+export function formatSet(
+  s: Pick<StoredSet, 'setData' | 'setKind' | 'rpe'> & Partial<Pick<StoredSet, 'userFeedback'>>,
+  form: 'short' | 'long',
+): string {
+  const kindNote = s.setKind === 'warmup' ? ` ${WARMUP_MARK[form]}` : '';
+  const rpe = s.rpe != null ? ` | RPE ${s.rpe}` : '';
+  const fb = s.userFeedback ? ` | "${s.userFeedback}"` : '';
+  return `${formatSetData(s.setData)}${kindNote}${rpe}${fb}`;
 }
 
 export function formatSetData(

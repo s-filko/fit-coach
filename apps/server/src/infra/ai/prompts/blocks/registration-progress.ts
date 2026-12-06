@@ -3,32 +3,29 @@
  * renders.
  * Pure (BR-LLM-007).
  */
-import { FIELD_HINTS, FIELD_LABELS, type ProfileDataKey } from '@domain/user/services/registration.validation';
+import {
+  FIELD_HINTS,
+  FIELD_LABELS,
+  isProfileFieldMissing,
+  REQUIRED_FIELDS,
+} from '@domain/user/services/registration.validation';
 import type { User } from '@domain/user/services/user.service';
-
-const PROFILE_FIELDS: ProfileDataKey[] = ['age', 'gender', 'height', 'weight', 'fitnessLevel', 'fitnessGoal'];
 
 export interface RegistrationProgress {
   nameContext: string;
   collectedSection: string;
   missingSection: string;
-  /** How many fields (name included) are still missing. */
-  missingCount: number;
 }
 
 export function registrationProgress(user: User | null): RegistrationProgress {
   const collected: string[] = [];
   const missing: string[] = [];
 
-  for (const key of PROFILE_FIELDS) {
-    const value = user?.[key as keyof User];
-    const label = FIELD_LABELS[key];
-    const hint = FIELD_HINTS[key];
-
-    if (value !== undefined && value !== null && value !== '') {
-      collected.push(`  - ${label}: ${value}`);
+  for (const key of REQUIRED_FIELDS) {
+    if (isProfileFieldMissing(user, key)) {
+      missing.push(`  - ${FIELD_LABELS[key]} (${FIELD_HINTS[key]})`);
     } else {
-      missing.push(`  - ${label} (${hint})`);
+      collected.push(`  - ${FIELD_LABELS[key]}: ${user?.[key]}`);
     }
   }
 
@@ -50,6 +47,5 @@ export function registrationProgress(user: User | null): RegistrationProgress {
     nameContext: telegramName
       ? `USER NAME (from Telegram): '${telegramName}'. Greet them by name. Include it in the final summary.`
       : 'USER NAME: not provided. Ask for their name early in the conversation.',
-    missingCount: missing.length,
   };
 }

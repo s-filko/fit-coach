@@ -17,7 +17,6 @@ import * as path from 'node:path';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 
 import type { EpisodeNoteLists } from '@domain/conversation/episode';
-import type { WorkoutPlanJson } from '@domain/training/types';
 import { UserService } from '@domain/user/services/user.service';
 
 import { AgentSdkRuntime } from '@infra/agent/agent-sdk.runtime';
@@ -25,6 +24,8 @@ import { AgentSessionService } from '@infra/agent/agent-session.service';
 import { CoachTurnService } from '@infra/agent/coach-turn.service';
 import { AgentSessionCloseJobs } from '@infra/agent/jobs/session-close-jobs';
 import { EPISODE_NOTE_PROMPT } from '@infra/ai/prompts/agent/episode-note';
+import { DrizzleConversationRunService } from '@infra/conversation/drizzle-conversation-run.service';
+import { DrizzleTranscriptService } from '@infra/conversation/drizzle-transcript.service';
 import { db } from '@infra/db/drizzle';
 import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
@@ -34,10 +35,7 @@ import {
   conversationRuns,
   conversationTurns,
   llmCalls,
-  sessionExercises,
-  sessionSets,
   userFacts as userFactsTable,
-  workoutPlans,
   workoutSessions,
 } from '@infra/db/schema';
 
@@ -48,6 +46,7 @@ import {
   type ScriptedCall,
   type ScriptedQuery,
 } from '../../../helpers/scripted-query';
+import { buildPlanJson, insertActivePlan, type PlanSessionSeed } from '../../../helpers/seed-training';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
@@ -135,7 +134,9 @@ export function buildCoachTurnHarness(opts: { jobAnswer?: (job: RecordedJob) => 
   const service = new CoachTurnService({
     runtime,
     sessions,
-    episodeNotes: agentSessionRepo,
+    agentSessions: agentSessionRepo,
+    transcript: new DrizzleTranscriptService(),
+    runs: new DrizzleConversationRunService(),
     userService,
     trainingService: training.service,
     exerciseRepository,
@@ -231,117 +232,15 @@ export async function newUser(h: CoachTurnHarness, label: string, o: NewUserOpti
   return user.id;
 }
 
-export interface PlanSessionSeed {
-  key: string;
-  title: string;
-  exercises: { id: string; name: string; sets: number; reps: string }[];
-}
-
-/** An active plan with the given session templates (the shape `save_plan` stores). */
+/** An active plan with the given session templates (the shape `save_plan` stores), created at the run clock. */
 export async function seedPlan(userId: string, name: string, sessions: PlanSessionSeed[]): Promise<string> {
-  const planJson: WorkoutPlanJson = {
+  const planJson = buildPlanJson({
     goal: 'Build strength',
     trainingStyle: 'Upper-Lower Split',
-    targetMuscleGroups: [],
-    recoveryGuidelines: {
-      majorMuscleGroups: { minRestDays: 2, maxRestDays: 3 },
-      smallMuscleGroups: { minRestDays: 1, maxRestDays: 2 },
-      highIntensity: { minRestDays: 3 },
-      customRules: [],
-    },
     progressionRules: ['Add 2.5 kg when every set reaches the top of the range'],
-    sessionTemplates: sessions.map(s => ({
-      key: s.key,
-      name: s.title,
-      focus: s.title,
-      energyCost: 'high',
-      estimatedDuration: 60,
-      exercises: s.exercises.map(e => ({
-        exerciseId: e.id,
-        exerciseName: e.name,
-        energyCost: 'high',
-        targetSets: e.sets,
-        targetReps: e.reps,
-        restSeconds: 120,
-        estimatedDuration: 15,
-      })),
-    })),
-  } as WorkoutPlanJson;
-  const [row] = await db
-    .insert(workoutPlans)
-    .values({ userId, name, status: 'active', planJson } as typeof workoutPlans.$inferInsert)
-    .returning({ id: workoutPlans.id });
-  return row!.id;
-}
-
-export interface WorkoutSeed {
-  key: string;
-  status: 'completed' | 'in_progress' | 'planning';
-  startedAt: Date;
-  /** Completed workouts: minutes from start to completion (default 60). */
-  minutes?: number;
-  /** Activity moment of an in-progress workout (default: startedAt). */
-  lastActivityAt?: Date;
-  exercises?: { id: string; sets: { reps: number; weight: number }[] }[];
-  /** `session_plan_json.exercises` of the workout. */
-  plan?: { id: string; name: string; sets: number; reps: string }[];
-}
-
-/** One workout row with its exercises and sets, every timestamp explicit. */
-export async function seedWorkout(userId: string, w: WorkoutSeed): Promise<string> {
-  const minutes = w.minutes ?? 60;
-  const completedAt = w.status === 'completed' ? new Date(w.startedAt.getTime() + minutes * MIN) : null;
-  const activity = completedAt ?? w.lastActivityAt ?? w.startedAt;
-  const [row] = await db
-    .insert(workoutSessions)
-    .values({
-      userId,
-      sessionKey: w.key,
-      status: w.status,
-      startedAt: w.status === 'planning' ? null : w.startedAt,
-      completedAt,
-      durationMinutes: completedAt ? minutes : null,
-      lastActivityAt: activity,
-      createdAt: w.startedAt,
-      updatedAt: activity,
-      sessionPlanJson: w.plan
-        ? {
-            sessionKey: w.key,
-            sessionName: w.key,
-            reasoning: 'seed',
-            estimatedDuration: 45,
-            exercises: w.plan.map(p => ({
-              exerciseId: p.id,
-              exerciseName: p.name,
-              targetSets: p.sets,
-              targetReps: p.reps,
-              restSeconds: 90,
-            })),
-          }
-        : null,
-    } as typeof workoutSessions.$inferInsert)
-    .returning({ id: workoutSessions.id });
-  for (const [orderIndex, ex] of (w.exercises ?? []).entries()) {
-    const [se] = await db
-      .insert(sessionExercises)
-      .values({
-        sessionId: row!.id,
-        exerciseId: ex.id,
-        orderIndex,
-        status: w.status === 'completed' ? 'completed' : 'in_progress',
-      } as typeof sessionExercises.$inferInsert)
-      .returning({ id: sessionExercises.id });
-    for (const [i, set] of ex.sets.entries()) {
-      await db.insert(sessionSets).values({
-        sessionExerciseId: se!.id,
-        setNumber: i + 1,
-        createdAt: activity,
-        completedAt: activity,
-        setData: { type: 'strength', reps: set.reps, weight: set.weight, weightUnit: 'kg' },
-      } as typeof sessionSets.$inferInsert);
-    }
-  }
-  return row!.id;
+    sessions,
+  });
+  return insertActivePlan(userId, name, planJson, new Date());
 }
 
 export async function seedFact(

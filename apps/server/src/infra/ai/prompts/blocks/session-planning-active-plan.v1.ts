@@ -1,11 +1,8 @@
 /**
- * `session_planning.active_plan` block (D-B) — moved verbatim from
- * `prompts/phases/session_planning/v1.ts`'s `active_plan` section (P4
- * context-budget plan, Task 2).
+ * The active plan text of the coach context and the `get_plan` tool reply (moved from the retired session-planning
+ * phase prompt).
  */
 import type { SessionPlanningContextData } from '@domain/training/services/session-planning-context.builder';
-
-import type { ContextBlock } from './types';
 
 type ActivePlanJson = NonNullable<SessionPlanningContextData['activePlan']>['planJson'];
 
@@ -41,19 +38,3 @@ export function buildActivePlanSection(
 
   return lines.join('\n');
 }
-
-export interface SessionPlanningActivePlanData {
-  context: SessionPlanningContextData;
-}
-
-export const SESSION_PLANNING_ACTIVE_PLAN_V1: ContextBlock<SessionPlanningActivePlanData> = {
-  id: 'session_planning.active_plan',
-  version: 'v1',
-  render(data) {
-    const { activePlan } = data.context;
-    const planSection = activePlan
-      ? buildActivePlanSection(activePlan.name, activePlan.planJson)
-      : 'No active workout plan. The user should create a plan first (use chat to navigate to plan creation).';
-    return `=== ACTIVE WORKOUT PLAN ===\n\n${planSection}`;
-  },
-};

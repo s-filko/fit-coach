@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 import { isFailure } from './checks';
 import { computeMetrics, type RunMetrics } from './metrics';
-import type { ScenarioResult, StepRecord } from './types';
+import type { ScenarioResult, StepRecord, ToolCallView } from './types';
 
 export interface ReportMeta {
   startedAt: string;
@@ -60,6 +60,12 @@ export function buildReport(meta: ReportMeta, results: ScenarioResult[]): LiveRe
 const ms = (v: number | null): string => (v === null ? '—' : `${(v / 1000).toFixed(1)} s`);
 const pct = (v: number | null): string => (v === null ? '—' : `${(v * 100).toFixed(1)} %`);
 
+/** One tool call as text: name, JSON arguments, the reply indented below (the transcript and the judge's evidence). */
+export function formatToolCall(call: ToolCallView): string {
+  const head = `${call.name}${call.isError ? ' (error)' : ''} ${JSON.stringify(call.args ?? {})}`;
+  return call.result === null ? head : `${head}\n  → ${call.result.replace(/\n/g, '\n    ')}`;
+}
+
 function indent(label: string, text: string): string {
   const [first, ...rest] = text.split('\n');
   const pad = ' '.repeat(label.length);
@@ -102,10 +108,7 @@ export function formatTranscript(result: ScenarioResult): string {
           `cost=${run.costUsd === null ? '—' : `$${run.costUsd.toFixed(4)}`} latency=${ms(run.latencyMs)}`,
       );
       for (const call of run.toolCalls) {
-        lines.push(`  tool ${call.name}${call.isError ? ' (error)' : ''} ${JSON.stringify(call.args)}`);
-        if (call.result !== null) {
-          lines.push(indent('    → ', call.result));
-        }
+        lines.push(indent('  tool ', formatToolCall(call)));
       }
     }
     for (const check of step.checks) {
@@ -164,6 +167,14 @@ export function formatReportMarkdown(report: LiveReport): string {
     ...(metrics.rateLimits.length > 0
       ? metrics.rateLimits.map(r => `| ${r.rateLimitType} | ${pct(r.maxUtilization)} | ${r.statuses.join(', ')} |`)
       : ['| (none reported) | — | — |']),
+    '',
+    `Banned jargon and Markdown (advisory, D35): ${metrics.jargonHits.reduce((n, j) => n + j.replies, 0)} hit(s).`,
+    '',
+    '| jargon pattern | replies |',
+    '|---|---|',
+    ...(metrics.jargonHits.length > 0
+      ? metrics.jargonHits.map(j => `| \`${j.pattern.replace(/\|/g, '\\|')}\` | ${j.replies} |`)
+      : ['| (no hits) | 0 |']),
     '',
     '## Inventory coverage',
     '',

@@ -107,7 +107,7 @@ const COACH_DATA: CoachContextData = {
 /** T8a: the renderers return the `<context>` block only; the client's text is a separate content block. */
 const base = { user: USER, now: NOW, gapMs: null, dueForReview: [] as UserFact[] };
 
-describe('renderTurnContext', () => {
+describe('AC-CR1-6b — renderTurnContext', () => {
   it('carries only the NOW line, and nothing after the context block', () => {
     expect(renderTurnContext(base)).toBe(
       "<context>\nNOW (user's local time): Sunday 2026-12-06 10:00 (UTC)\n</context>",
@@ -138,7 +138,7 @@ describe('renderTurnContext', () => {
   });
 });
 
-describe('renderOpeningContext', () => {
+describe('AC-CR1-6b — renderOpeningContext', () => {
   it('onboarding: language, name, what is collected and what is missing, NOW', () => {
     const out = renderOpeningContext({
       ...base,

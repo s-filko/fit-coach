@@ -43,7 +43,8 @@ components:
 ## 1. Health
 
 - GET `/health`
-- Response 200: `{ "status": "ok" }`
+- Response 200: `{ status: "ok", version: string, commit: string, buildTime: string | null, env: string, uptime: number }`
+  (`version` / `commit` / `buildTime` from `APP_VERSION` / `APP_GIT_SHA` / `APP_BUILD_TIME`, `uptime` in seconds)
 
 ## 2. Users
 
@@ -65,11 +66,12 @@ components:
 ```
 
 - `languageCode` seeds the profile language only when the user is created; an existing
-  user's profile language is never overwritten by it (it changes only through the
-  `set_language` tool, on the user's explicit request — owner rule 2026-09-25).
+  user is returned unchanged — no field of the body overwrites it (BR-USER-001). The profile
+  language changes only through the `language` field of the coach's `save_profile` tool, on the
+  user's explicit request (BR-USER-030).
 - Responses:
   - 200 `{ data: { languageCode: string | null } }` — `languageCode` is the profile language
-    (the bot uses it for its own fixed texts); no internal id leaves the server (claude-runtime-r1 D10)
+    (the bot uses it for its own fixed texts); no internal id leaves the server (BR-USER-029)
   - 400 `{ error: { message: string } }`
   - 401 `{ error: { message: string } }`
   - 403 `{ error: { message: string } }`
@@ -127,7 +129,8 @@ components:
 
 - POST `/api/bot/chat/compact`
 - Request body (strict): `{ telegramId: number(int, positive) }`
-- Closes the user's open agent session (`/compact`); its episode note and facts jobs run in the background.
+- Closes the user's open agent session (`/compact`); its episode note and facts jobs run inside the request and are
+  awaited before the response (a failed job is recorded on the session and does not fail the request, BR-CONV-022).
 - Responses: 200 `{ data: { outcome: "compacted" | "nothing_to_compact" } }` (`nothing_to_compact`: no open session);
   errors as § 3.1.
 
@@ -198,6 +201,7 @@ User identity is extracted from the signed initData — no userId in request bod
 ```
 
 - 401 `{ error: { message: string } }` — missing or invalid initData
+- 404 `{ error: { message: "User not found" } }` — no user row for the authenticated id
 
 ### 4.2 Get Active Session
 
@@ -226,12 +230,13 @@ User identity is extracted from the signed initData — no userId in request bod
 ```
 
 - 401 `{ error: { message: string } }`
-- 409 `{ error: { message: string } }` — active session already exists
+- A start never conflicts: it creates a `planning` session even while another workout is `in_progress`; the
+  conflict is checked by Begin (§ 4.4).
 
 ### 4.4 Begin Session
 
 - POST `/api/app/session/:id/begin`
-- Transitions session from `planning` → `in_progress` (sets `startedAt`)
+- Transitions session from `planning` → `in_progress` (sets `startedAt` and `lastActivityAt` to now)
 - Response 200:
 
 ```ts
@@ -240,7 +245,10 @@ User identity is extracted from the signed initData — no userId in request bod
 }
 ```
 
-- 401, 403, 404, 409
+- 401, 403 (not the user's session), 404 (no such session) — `{ error: { message: string } }`
+- 409 `{ error: { message: string, code: "SESSION_NOT_PLANNING" } }` — the session is not in `planning` status
+- 409 `{ error: { message: string, code: "ACTIVE_SESSION_EXISTS" } }` — another workout of the user is already
+  `in_progress` (INV-TRAINING-002)
 
 ### 4.5 Update Session Plan
 
@@ -272,8 +280,8 @@ User identity is extracted from the signed initData — no userId in request bod
 - 401 `{ error: { message: string } }`
 
 Every other workout write (logging sets, finishing, editing a past workout) is a coach turn through
-`/api/bot/chat`. The routes that duplicated it, and the two retired 410 routes, were deleted on 2026-12-06
-(claude-runtime-r1 T13d, D20): no client called them.
+`/api/bot/chat`. The routes that duplicated it, the two retired 410 routes, `GET /api/bot/user/:id` and the dev-only
+`/test*` endpoints were deleted on 2026-12-06 (ADR-0014 Decision 9): no client called them.
 
 ### Shared Types (Session API)
 
@@ -281,21 +289,36 @@ Every other workout write (logging sets, finishing, editing a past workout) is a
 type SessionStatus = 'planning' | 'in_progress' | 'completed' | 'skipped';
 
 interface WorkoutSession {
-  id: string, userId: string, planId?: string, sessionKey?: string,
-  status: SessionStatus, startedAt?: string, completedAt?: string,
-  durationMinutes?: number, createdAt: string, updatedAt: string,
+  id: string, userId: string, planId: string | null, sessionKey: string | null,
+  status: SessionStatus,
+  place: string | null,              // where the workout happened, in the user's words; null = not stated
+  startedAt: string | null, completedAt: string | null, durationMinutes: number | null,
+  userContextJson: object | null, sessionPlanJson: SessionRecommendation | null,
+  lastActivityAt: string,
+  autoCloseReason: 'timeout' | 'new_session_started' | 'manual' | null,
+  createdAt: string, updatedAt: string,
 }
 
 interface WorkoutSessionWithDetails extends WorkoutSession {
-  exercises: SessionExerciseWithDetails[],
+  exercises: SessionExerciseWithDetails[],   // each: session exercise + exercise (with muscles) + sets: SessionSet[]
+}
+
+interface SessionSet {
+  id: string, sessionExerciseId: string, setNumber: number,
+  rpe: number | null, userFeedback: string | null,
+  createdAt: string, completedAt: string | null,
+  setData: SetData,
+  setKind?: 'warmup' | 'working' | null,   // null = recorded before set kinds existed (counts as working)
 }
 
 type SetData =
-  | { type: 'strength', reps: number, weight?: number, weightUnit?: 'kg'|'lbs', restSeconds?: number }
-  | { type: 'cardio_distance', distance: number, distanceUnit: string, duration: number, ... }
-  | { type: 'cardio_duration', duration: number, intensity?: string, ... }
-  | { type: 'functional_reps', reps: number, ... }
-  | { type: 'isometric', duration: number, ... }
+  | { type: 'strength', reps: number, weight?: number, weightUnit?: 'kg'|'lbs', restSeconds?: number,
+      perHand?: boolean }   // true: dumbbell/kettlebell weight is per hand (set by the server from the catalog)
+  | { type: 'cardio_distance', distance: number, distanceUnit: 'km'|'miles'|'meters', duration: number,
+      inclinePct?: number /* 0–30 */, pace?: number, restSeconds?: number }
+  | { type: 'cardio_duration', duration: number, intensity?: 'low'|'moderate'|'high', restSeconds?: number }
+  | { type: 'functional_reps', reps: number, restSeconds?: number }
+  | { type: 'isometric', duration: number, restSeconds?: number }
   | { type: 'interval', workDuration: number, restDuration: number, rounds?: number }
 ```
 

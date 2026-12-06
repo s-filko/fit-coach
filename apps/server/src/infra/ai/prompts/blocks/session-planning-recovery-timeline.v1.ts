@@ -1,15 +1,7 @@
-/**
- * `session_planning.recovery_timeline` block (D-B) — moved verbatim from
- * `prompts/phases/session_planning/v1.ts`'s `buildRecoverySection` helper and
- * `recovery_timeline` section (P4 context-budget plan, Task 2). The `date`
- * section (Current Date + days-since-last-workout) stays in the phase prompt
- * per D-B — this block carries only the muscle-group recovery timeline.
- */
+/** The muscle-group recovery timeline of the coach context (moved from the retired session-planning phase prompt). */
 import type { WorkoutSessionWithDetails } from '@domain/training/types';
 
 import { calendarDaysAgo, humanTimeAgo } from '@shared/date-utils';
-
-import type { ContextBlock, ContextBlockCtx } from './types';
 
 export function buildRecoverySection(sessions: WorkoutSessionWithDetails[], now: Date, tz?: string | null): string {
   const lastTrainedByMuscle = new Map<string, { daysAgo: number; date: Date }>();
@@ -42,16 +34,3 @@ export function buildRecoverySection(sessions: WorkoutSessionWithDetails[], now:
     })
     .join('\n');
 }
-
-export interface SessionPlanningRecoveryTimelineData {
-  recentSessions: WorkoutSessionWithDetails[];
-}
-
-export const SESSION_PLANNING_RECOVERY_TIMELINE_V1: ContextBlock<SessionPlanningRecoveryTimelineData> = {
-  id: 'session_planning.recovery_timeline',
-  version: 'v1',
-  render(data, ctx: ContextBlockCtx) {
-    const recoverySection = buildRecoverySection(data.recentSessions, ctx.now, ctx.user?.timezone);
-    return `=== RECOVERY TIMELINE (muscle groups) ===\n\n${recoverySection}`;
-  },
-};

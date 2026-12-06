@@ -6,7 +6,7 @@ import type { ITrainingService } from '@domain/training/ports';
 
 import { logSetOp } from '@infra/agent/ops/log-set.op';
 
-describe('logSetOp — a database failure is reported as a plain fact', () => {
+describe('AC-CR1-13a — logSetOp — a database failure is reported as a plain fact', () => {
   it('a Postgres-coded failure is a system error that says the set was not saved, and nothing more', async () => {
     const connectionLost = Object.assign(new Error('terminating connection due to administrator command'), {
       code: '57P01',

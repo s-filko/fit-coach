@@ -28,6 +28,23 @@ function factLine(fact: UserFact): string {
 }
 
 /**
+ * Facts grouped by category in the port's category-then-recency order: a `category:` header line before each run of
+ * one category, then `line(fact)` per fact. Shared by this block and the `list_facts` tool reply.
+ */
+export function groupedFactLines(facts: UserFact[], line: (fact: UserFact) => string): string[] {
+  const lines: string[] = [];
+  let lastCategory: string | null = null;
+  for (const fact of facts) {
+    if (fact.category !== lastCategory) {
+      lines.push(`${fact.category}:`);
+      lastCategory = fact.category;
+    }
+    lines.push(line(fact));
+  }
+  return lines;
+}
+
+/**
  * `## User Facts` v2 (fact-lifecycle plan Task 1, AC-FL-1): v1's grouped
  * one-line-per-fact layout, extended so every fact carries its absolute date
  * and confirmation count (and, for long_term, its phase note) — without those,
@@ -40,20 +57,11 @@ function factLine(fact: UserFact): string {
 export const USER_FACTS_V2: PromptModule<UserFactsContext> = {
   id: 'block.user_facts',
   version: 'v2',
-  directives: [],
   render({ facts }): Section[] {
     if (facts.length === 0) {
       return [];
     }
-    const lines: string[] = [];
-    let lastCategory: string | null = null;
-    for (const fact of facts) {
-      if (fact.category !== lastCategory) {
-        lines.push(`${fact.category}:`);
-        lastCategory = fact.category;
-      }
-      lines.push(factLine(fact));
-    }
+    const lines = groupedFactLines(facts, factLine);
     return [
       {
         id: 'user_facts',

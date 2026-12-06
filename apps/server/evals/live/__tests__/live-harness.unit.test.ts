@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createHttpCoachApi } from '../http-client';
-import { buildReport, writeReport } from '../report';
+import { buildReport, formatReportMarkdown, writeReport } from '../report';
 import { runScenario, type RunnerDeps } from '../runner';
 import { anyOf, toolCallWhere } from '../scenarios/shared';
 import type { LiveDb, LiveScenario, RunDetail, SeededRefs, WorldSnapshot, WorldSpec } from '../types';
@@ -302,7 +302,7 @@ const SCENARIO: LiveScenario = {
   ],
 };
 
-describe('live harness on a fake server (T10a)', () => {
+describe('AC-CR1-10a — live harness on a fake server (T10a)', () => {
   let backend: FakeBackend;
   let server: Server;
   let deps: RunnerDeps;
@@ -402,6 +402,7 @@ describe('live harness on a fake server (T10a)', () => {
     expect(result.steps[2]!.checks).toEqual([]);
     expect(backend.requests.filter(r => r.path === '/api/bot/chat')).toHaveLength(3);
     expect(result.steps[3]!.checks.filter(c => c.advisory === true).map(c => [c.name, c.passed])).toEqual([
+      ['no banned jargon', true],
       ['reply matches /82\\.5/', false],
       ['load proposal: up (easy double)', false],
     ]);
@@ -485,8 +486,49 @@ describe('live harness on a fake server (T10a)', () => {
     const result = await runScenario(scenario, deps);
 
     const jargon = result.steps.map(s => s.checks.find(c => c.name.startsWith('no banned jargon')));
-    expect(jargon[0]).toEqual({ name: 'no banned jargon (allowed here: /\\bsystems?\\b/i)', passed: true });
-    expect(jargon[1]).toMatchObject({ name: 'no banned jargon', passed: false });
+    expect(jargon[0]).toEqual({
+      name: 'no banned jargon (allowed here: /\\bsystems?\\b/i)',
+      passed: true,
+      advisory: true,
+    });
+    expect(jargon[1]).toMatchObject({
+      name: 'no banned jargon',
+      passed: false,
+      advisory: true,
+      jargonHits: [String(/\bsystems?\b/i)],
+    });
+  });
+
+  it('D35: a jargon hit is advisory — the scenario passes and the report counts the hit by pattern', async () => {
+    const scenario: LiveScenario = {
+      ...SCENARIO,
+      steps: [
+        { kind: 'say', text: 'show me your internals' },
+        { kind: 'say', text: 'show me your internals' },
+      ],
+    };
+
+    const result = await runScenario(scenario, deps);
+    const report = buildReport(
+      {
+        startedAt: '2026-12-06T10:00:00.000Z',
+        finishedAt: '2026-12-06T10:05:00.000Z',
+        run: 'evals',
+        database: 'fitcoach_live_test',
+        model: 'sonnet',
+        jobModel: 'haiku',
+        effort: 'low',
+        maxTurns: 8,
+      },
+      [result],
+    );
+
+    expect(result.passed).toBe(true);
+    expect(report.summary).toMatchObject({ passedScenarios: 1, failedChecks: 0, advisoryMisses: 2 });
+    expect(report.metrics.jargonHits).toEqual([{ pattern: String(/\bsystems?\b/i), replies: 2 }]);
+    const md = formatReportMarkdown(report);
+    expect(md).toContain('Banned jargon and Markdown (advisory, D35): 2 hit(s).');
+    expect(md).toContain('| `/\\bsystems?\\b/i` | 2 |');
   });
 
   it('a failing DB expectation fails the step with the stored state in the detail', async () => {
@@ -600,6 +642,7 @@ describe('live harness on a fake server (T10a)', () => {
     const md = readFileSync(join(dir, 'report.md'), 'utf8');
     expect(md).toContain('| unit-fake | unit | FAIL | #2 no leak: uuid<br>#2 no leak: absolute path |');
     expect(md).toContain('| workout | 4 | 2.0 s | 4.0 s | 4.0 s |');
+    expect(md).toContain('| (no hits) | 0 |');
     const transcript = readFileSync(join(dir, 'transcripts', 'unit-fake.md'), 'utf8');
     expect(transcript).toContain('#0 user: bench 80 for 8');
     expect(transcript).toContain('coach: Logged: bench press 80 kg for 8. Nice and steady.');

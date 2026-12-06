@@ -37,6 +37,13 @@ export interface RateLimitSummary {
   statuses: string[];
 }
 
+export interface JargonHits {
+  /** A `JARGON_PATTERNS` entry, as `String(pattern)`. */
+  pattern: string;
+  /** The replies that hit it. */
+  replies: number;
+}
+
 export interface RunMetrics {
   runs: number;
   failedRuns: number;
@@ -48,6 +55,8 @@ export interface RunMetrics {
   costUsd: number;
   unpricedRuns: number;
   rateLimits: RateLimitSummary[];
+  /** Banned-jargon hits by pattern, most frequent first (advisory, D35); only patterns that were hit. */
+  jargonHits: JargonHits[];
 }
 
 function totals(
@@ -93,6 +102,11 @@ export function computeMetrics(results: ScenarioResult[]): RunMetrics {
     byType.set(type, entry);
   }
 
+  const jargon = new Map<string, number>();
+  for (const pattern of results.flatMap(r => r.steps.flatMap(s => s.checks.flatMap(c => c.jargonHits ?? [])))) {
+    jargon.set(pattern, (jargon.get(pattern) ?? 0) + 1);
+  }
+
   return {
     runs: runs.length,
     failedRuns: runs.filter(r => r.outcome !== 'ok').length,
@@ -117,5 +131,8 @@ export function computeMetrics(results: ScenarioResult[]): RunMetrics {
       maxUtilization: e.max,
       statuses: [...e.statuses].sort(),
     })),
+    jargonHits: [...jargon.entries()]
+      .map(([pattern, replies]) => ({ pattern, replies }))
+      .sort((a, b) => b.replies - a.replies || a.pattern.localeCompare(b.pattern)),
   };
 }

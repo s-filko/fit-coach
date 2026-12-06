@@ -29,7 +29,7 @@ const FILE_ENV = {
   COACH_AGENT_MODEL: 'from-file-must-lose',
 };
 
-describe('database guard', () => {
+describe('AC-CR1-10a — database guard', () => {
   it('accepts only lower-case names ending in _test; the default is the harness own database', () => {
     expect(DEFAULT_LIVE_DB).toBe('fitcoach_live_test');
     expect(() => assertLiveTestDatabase('fitcoach_live_test')).not.toThrow();
@@ -39,7 +39,7 @@ describe('database guard', () => {
   });
 });
 
-describe('the server child environment', () => {
+describe('AC-CR1-10a — the server child environment', () => {
   const env = buildServerEnv({
     fileEnv: FILE_ENV,
     dbName: 'fitcoach_live_test',
@@ -108,7 +108,7 @@ describe('the server child environment', () => {
   });
 });
 
-describe('small helpers', () => {
+describe('AC-CR1-10a — small helpers', () => {
   it('durations and percentiles', () => {
     expect(durationMs('2.5h')).toBe(9_000_000);
     expect(durationMs('4d')).toBe(4 * 86_400_000);
@@ -119,7 +119,7 @@ describe('small helpers', () => {
   });
 });
 
-describe('the scenario set (T10b groups 1-10, LC-01…22)', () => {
+describe('AC-CR1-10b — the scenario set (T10b groups 1-10, LC-01…22)', () => {
   const inventory = readFileSync(
     join(__dirname, '../../../../../docs/superpowers/specs/2026-12-06-functionality-inventory.md'),
     'utf8',

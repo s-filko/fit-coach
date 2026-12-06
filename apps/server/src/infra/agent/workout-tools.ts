@@ -17,7 +17,6 @@ import type {
 } from '@domain/training/ports';
 import type { IUserFactsService } from '@domain/user/ports';
 
-import { MCP_SERVER_NAME } from '@infra/agent/agent-sdk.runtime';
 import { finishWorkoutOp } from '@infra/agent/ops/finish-workout.op';
 import { buildFactTools } from '@infra/agent/tools/fact-tools';
 import { buildSearchTools } from '@infra/agent/tools/search-tools';
@@ -27,21 +26,6 @@ import { guarded, outcomeText, reply, todaySnapshot } from '@infra/agent/tools/t
 import { createLogger } from '@shared/logger';
 
 const log = createLogger('workout-tools');
-
-export const WORKOUT_TOOL_NAMES = [
-  'log_sets',
-  'edit_set',
-  'delete_set',
-  'get_today',
-  'get_history',
-  'search_exercises',
-  'finish_workout',
-  'manage_fact',
-  'list_facts',
-] as const;
-
-/** Exact names for `CoachTurn.allowedTools`. */
-export const WORKOUT_ALLOWED_TOOLS: readonly string[] = WORKOUT_TOOL_NAMES.map(n => `mcp__${MCP_SERVER_NAME}__${n}`);
 
 export interface WorkoutToolDeps {
   trainingService: ITrainingService;

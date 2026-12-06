@@ -78,6 +78,10 @@ Rules:
       The rest of the 2026-09-11 tone wish (earned praise only, concise during a workout) is in
       `infra/ai/prompts/agent/workout.ts`. Source: TODO coach-tone review (2026-09-11); narrowed
       2026-12-06.
+- [ ] **Provider-neutral agent auth** (owner 2026-12-06): allow `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`
+      (Anthropic-compatible endpoints such as Z.AI GLM, OpenRouter) as an explicit config alternative to
+      `CLAUDE_CODE_OAUTH_TOKEN`; needs a probe of MCP tool use, structured job output, `cache_control` and usage
+      accounting per provider. Today the runtime requires the subscription token (ADR-0014 Decision 2).
 
 ## Findings
 
@@ -151,11 +155,6 @@ Rules:
       agent tools use `logSetWithContext`, `updateSet` and `deleteSet`). Deleting them removes their
       contract lines, implementations and tests. Source: rule-3 review (2026-09-14); recounted after the
       SDK runtime (2026-12-06).
-- [ ] **Registration-era feature specs reference the deleted `LLMService`**:
-      FEAT-0004:23 and FEAT-0005:30 (generateResponse never existed; no named downstream
-      owner — P7 names only FEAT-0003). Extend the existing FEAT-0006 entry below with its
-      LLMService mentions (lines 40, 96-97, 326, 347-348). Source: refactor-P1 close-out
-      review R4 (2026-09-16).
 - [ ] **Prune the archival docs cluster**: MVP_TRAINING_SESSION_MANAGEMENT.md (draft
       posing as a durable spec, references a prompt path that never existed),
       PLAN-implementation.md (executed TODOs reading as live debt), BUGS.md Fixed sections
@@ -207,12 +206,6 @@ plan/refactor-p0-run-log`) or define the merge-first flow as the contract.
       `registerInfraServices()` against `.env.test`. Consider: deletion plans touching DI name
       `npm run test:integration` in their verification line.
       Source: close-out-review, R3 (2026-09-12).
-- [ ] `docs/features/FEAT-0006-registration-data-collection.md` is marked `Status: ✅ Implemented`
-      while describing `PromptService.buildUnifiedRegistrationPrompt(user)` as the live mechanism
-      (:20, :38, :77, :83-84, :324, :346, :348). The method was a stub returning `''` before it was
-      deleted in refactor-p0-dead-code. P7 scope item 1 names FEAT-0003 but not FEAT-0006, so this
-      file has no downstream owner.
-      Source: close-out-review, R4 (2026-09-12).
 - [ ] `docs/CHAT_PHASE_JSON_FIX.md` is a one-off fix note describing edits to a `prompt.service.ts`
       that no longer exists. It is a root-level `docs/` file governed by no document type in
       `DOCUMENTATION_GUIDE` § Structure and owned by no phase — archive it to `docs/archive/` or
@@ -261,6 +254,10 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
       PLAN-dual-llm-training.md, PLAN-muscle-centric-history.md, PLAN-implementation.md,
       PLAN-retrospective-subgraph.md, LLM_CORE_REFACTOR_PLAN.md:87, ADR-0007, ADR-0010, ADR-0012 — the
       durable ones are owner edits. Source: P2 review R4 (2026-09-16); re-listed 2026-12-06.
+
+- [ ] **User model in FEAT-0007 / user.spec INV-USER-002–009 is specified but not implemented** (schema stores
+      `registration` | `complete` only) — implement or retire (owner). The current implementation is described by
+      INV-USER-010…012 and BR-USER-029…031 in `docs/domain/user.spec.md`. Source: durable-spec alignment, 2026-12-06.
 
 ## Wishes
 

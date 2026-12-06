@@ -50,11 +50,11 @@ apps/server/src/
       agent-session-rules.ts   # decideSession: resume the open agent session or close it (mode change, other workout, 3 h gap)
       episode-note.ts          # EpisodeNote (mode, closedAt, five lists) + IEpisodeNoteSource — the last 3 ride in the coach <context>
       episode.ts               # EpisodeNoteLists, FactOperationSchema (the fact operation shape of the facts job and manage_fact)
-      tool-outcome.ts          # ToolOutcome/ToolReturn — pure tool contract (ADR-0013 §6)
+      tool-outcome.ts          # ToolOutcome/ToolReturn — pure tool contract (ADR-0014, kept from ADR-0013 §6)
       errors.ts                # LlmUnavailableError/LimitReachedError/ThreadBusyError/UserNotFoundError/CoreError + HTTP_STATUS_BY_CODE — mapped by the bot routes
       ports/
         coach-runtime.ports.ts        # CoachRuntime — one coach turn on the agent runtime (the MCP server is opaque to the domain)
-        agent-session.ports.ts        # Agent session repository + close reasons (D15, D16)
+        agent-session.ports.ts        # Agent session repository + close reasons (BR-CONV-020, BR-CONV-021)
         transcript.ports.ts           # TranscriptPort (appendRunMessages, appendSystemNote) + TranscriptMessage — labelled { mode, at }
         conversation-run.ports.ts     # IConversationRunService.recordAgentRun (run rows, §8) + ConversationRunPort (run, clearContext, compact; token CONVERSATION_RUN_PORT_TOKEN)
         index.ts                      # Re-exports (incl. errors.ts's exports)
@@ -72,7 +72,7 @@ apps/server/src/
         workout-session.ports.ts   # Session / session-exercise / session-set repositories
         training-service.ports.ts  # ITrainingService + result types (standing exception, rule 3)
       services/
-        training.service.ts    # Workouts, sets, plans; set edit by exercise + set number (D4)
+        training.service.ts    # Workouts, sets, plans; set edit by exercise + set number (BR-TRAINING-051)
       sets.ts                  # workingSets() — the one working-set rule (warm-ups excluded, legacy NULL counts as working)
       types.ts                 # Training DTOs (SessionSet.setData inferred from set-data.types.ts Zod)
       set-data.types.ts        # Zod schemas for set_data — single source of truth for the SetData union
@@ -88,7 +88,7 @@ apps/server/src/
       ops/                      # Business logic behind the tools, one op per action (log-set, save-plan, start-workout, manage-fact, …)
       context/load-context.ts   # What each mode's <context> is rendered from
       audit-importer.ts         # One llm_calls row per model API call of a turn; the system prompt stored once in prompt_blobs
-      jobs/                     # Session close jobs (D21): episode note + facts extraction (D13), audited structured calls on COACH_AGENT_JOB_MODEL
+      jobs/                     # Session close jobs (BR-CONV-022): episode note + facts extraction (BR-CONV-023), audited structured calls on COACH_AGENT_JOB_MODEL (INV-LLM-008)
     ai/
       prompts/agent/            # System prompts per mode (onboarding, coach, workout), shared directives, the <context> renderer, job prompts
       prompts/blocks/           # Pure context blocks rendered into <context> (profile, facts, episode notes, # Today, recent workouts, time gap, NOW)
@@ -272,7 +272,7 @@ Standing exceptions (each names the task that closes it):
   - Error: `{ error: { message, code? } }` (general routes); the chat routes are the
     documented exception — see below.
 - Names: plural resources (e.g., `/users/:id`). Custom actions are subresources (e.g., `/messages`).
-- **`POST /api/bot/chat` error codes** (ADR-0013 §6, P5, INV-LLM-006): the catch block maps
+- **`POST /api/bot/chat` error codes** (ADR-0014, kept from ADR-0013 §6; INV-LLM-006): the catch block maps
   a typed `ConversationError` (`domain/conversation/errors.ts`) through `HTTP_STATUS_BY_CODE`
   and replies `{ error: { code } }` — **no `message` field, no exception text, no stack**.
 
@@ -322,42 +322,43 @@ These rules are for any AI assistant working in this repo:
 9) For non-trivial changes, add an ADR entry under `docs/adr/` (see below).
 10) Preserve `tsconfig.json` path aliases and update imports accordingly if files move.
 
-## Conversation runtime (claude-runtime-r1) [FEAT-0009]
+## Conversation runtime (ADR-0014) [FEAT-0009]
 - **One turn = one Claude Agent SDK `query()`** (`infra/agent/coach-turn.service.ts`), behind `ConversationRunPort`
   and `withRunMutex`. The turn's **mode** (`onboarding`, `coach`, `workout`) is derived from the user's state on every
   turn (`deriveMode`); it picks the system prompt (`infra/ai/prompts/agent/`), the `<context>` and the toolset.
 - **Memory between turns is the SDK session**, resumed by the id stored in `agent_sessions`. At most one session is
   open per user; it closes by rule (`decideSession`): a mode change, another workout, a gap over 3 h in coach or
   onboarding mode, `/compact`, `/clear_context`, or a lost session file (the one designed recovery, logged at `warn`).
-- **Session close jobs** (D21): a closed session (except `cleared`) gets an episode note (five lists) and a facts job;
-  each fact operation must quote the user's words, and an operation whose quote is not in a user message of that
-  session is rejected (D13). The last three episode notes ride in the coach `<context>`. Facts the user asks to keep
+- **Session close jobs** (BR-CONV-022): a closed session (except `cleared`) gets an episode note (five lists) and a
+  facts job, awaited in the request that closed the session; each fact operation must quote the user's words, and an
+  operation whose quote is not a verbatim span of one user message of that session is dropped (BR-CONV-023). The last three episode notes ride in the coach `<context>`. Facts the user asks to keep
   are written in conversation through `manage_fact`.
-- **Tools** are in-process MCP tools (`coach-mcp-server.ts`), fixed per mode; user and workout ids are closed over,
-  never in a schema. Tool replies state facts only; every workout write answers with the `# Today` snapshot.
+- **Tools** are in-process MCP tools (`coach-mcp-server.ts`), fixed per mode (INV-CONV-008); the user id and, in
+  workout mode, the active workout are closed over; in coach mode the set tools take a `workoutId` resolved among the
+  user's own workouts. Tool replies state facts only; every workout write answers with the `# Today` snapshot.
   A `physical_constraint` fact with a `muscleGroup` is checked when a plan is saved or a workout started
   (`infra/agent/ops/fact-constraint-guard.ts` over `domain/user/services/fact-conflicts.ts`): a `permanent` one hit by
   a primary muscle rejects the call, any other conflict is stated in the tool reply.
-- **Fact expiry** (D14): `forget` facts past their TTL are archived when the context is built; `ask_once` facts past
-  TTL and long-term facts past their review date are listed in a `Due for review` line and marked asked once the turn
-  completes.
+- **Fact expiry** (BR-CONV-026): `forget` facts past their TTL are archived when the context is built; `ask_once` facts
+  past TTL and long-term facts past their review date are listed in a `Due for review` line and marked asked once the
+  turn completes.
 - **Transcript** (`conversation_turns`, append-only): the human row is written before the runtime runs (a failed turn
   still keeps what the user wrote), then one row per streamed message in stream order (`kind` human / ai / tool_call /
   tool_result; `system_note` from `/clear_context`, the one row with no `run_id`). Every row carries the turn's `mode`
   and the run clock; rows of a run are numbered by `seq` (`infra/conversation/seq.ts`).
-- **Audit**: one `conversation_runs` row per turn (mode, agent session, tokens, the SDK's `cost_usd` and `num_turns`,
+- **Audit** (INV-LLM-008, INV-LLM-009): one `conversation_runs` row per turn (mode, agent session, tokens, the SDK's `cost_usd` and `num_turns`,
   rate-limit state, tool calls, outcome, error class/message); one `llm_calls` row per model API call
   (`audit-importer.ts`: what the server added to the session — the user message for the first call, the tool results
   for later ones — and the response with its usage; a failed call is one more row with the error); the system prompt is
-  stored once in `prompt_blobs`.
+  stored once in `prompt_blobs`. The close jobs' calls are rows too, with `llm_calls.job` set and a run id of their own.
 - **Database storage**: `agent_sessions`, `conversation_turns`, `conversation_runs`, `llm_calls`, `prompt_blobs`,
   `user_facts`. The LangGraph checkpoint tables, `conversation_summaries` and `load_recommendations` were dropped by
-  migration `0028_runtime_cleanup` (T13b).
+  migration `0028_runtime_cleanup`.
 
 ## LLM Integration
 - **Claude Agent SDK** (`@anthropic-ai/claude-agent-sdk`, exact version pinned) with the agent binary bundled as its
   platform optional dependency. Auth is the personal subscription token `CLAUDE_CODE_OAUTH_TOKEN` (`claude
-  setup-token`) with a dedicated, never logged-in `COACH_AGENT_CONFIG_DIR` (D1); both are required at boot.
+  setup-token`) with a dedicated, never logged-in `COACH_AGENT_CONFIG_DIR` (ADR-0014); both are required at boot.
 - Models: `COACH_AGENT_MODEL` (default `sonnet`) for turns, `COACH_AGENT_JOB_MODEL` (default `haiku`) for the close
   jobs; `COACH_AGENT_EFFORT` (default `low`), `COACH_AGENT_MAX_TURNS` (default `8`).
 - No fallbacks: a missing token, an MCP server that is not `connected`, or an SDK error result fails the turn with a
@@ -369,22 +370,21 @@ These rules are for any AI assistant working in this repo:
 - Example: `docs/adr/0001-fastify-as-web-framework.md` with context, decision, consequences.
 
 ### Current ADRs
-- **ADR-0001**: AI system integration via LangChain
+- **ADR-0001**: AI system integration via LangChain (partly superseded by ADR-0014)
 - **ADR-0002**: Interface organization by functional areas (modular ports)
 - **ADR-0003**: Config layer with Zod validation
 - **ADR-0004**: User profile and context storage model
-- **ADR-0005**: Conversation context with sliding window and phase transitions
+- **ADR-0005**: Conversation context with sliding window and phase transitions (partly superseded by ADR-0014)
 - **ADR-0006**: Session plan storage
-- **ADR-0007**: LangGraph migration
+- **ADR-0007**: LangGraph migration (superseded by ADR-0014)
 - **ADR-0008**: Centralized logging with Grafana/Loki
-- **ADR-0009**: User long-term memory (PROPOSED; amended)
-- **ADR-0010**: Conversation thread summarization (PROPOSED)
-- **ADR-0011**: Training tool execution hardening (PROPOSED, partially implemented)
+- **ADR-0009**: User long-term memory (PROPOSED; amended; extraction path superseded by ADR-0014)
+- **ADR-0010**: Conversation thread summarization (superseded by ADR-0014)
+- **ADR-0011**: Training tool execution hardening (PROPOSED; partly superseded by ADR-0014)
 - **ADR-0012**: Exercise catalog vector search
-- **ADR-0013**: LLM core target architecture (PROPOSED)
-- **ADR-0014**: Claude Agent SDK runtime (PROPOSED, claude-runtime-r1). It describes the runtime this codebase runs
-  on; if accepted it supersedes ADR-0007, ADR-0010 and ADR-0013 and partly ADR-0001, ADR-0005 and ADR-0011 — the
-  owner decides, the older ADRs are not edited until then.
+- **ADR-0013**: LLM core target architecture (superseded by ADR-0014, except the parts ADR-0014 keeps in force)
+- **ADR-0014**: Claude Agent SDK runtime (ACCEPTED 2026-12-06) — the runtime this codebase runs on; restates the
+  INV-LLM/BR-LLM rules still in force
 
 ## Docs-first Workflow (mandatory)
 All changes go through docs before code:
@@ -412,14 +412,13 @@ Change control:
 - Prefer multi-line, readable code over clever one-liners.
 
 ## Current Architecture State
-- ✅ Fastify is fully implemented with plugin architecture
-- ✅ Clean DI pattern using `app.decorate('services', {...})` in composition root
-- ✅ All environment configuration centralized in `@config/index`
-- ✅ Proper layering with strict import boundaries enforced by ESLint
-- ✅ 275 passing tests (unit + integration)
-- ✅ OpenAPI documentation generation with Swagger UI
-- ✅ Security plugin with API key authentication for `/api/*` routes
-- ✅ Coach turns run on the Claude Agent SDK runtime (claude-runtime-r1); the LangGraph runtime is deleted
+- Fastify with a plugin architecture.
+- DI through `app.decorate('services', {...})` in the composition root.
+- All environment configuration is centralized in `@config/index`.
+- Layering with import boundaries enforced by ESLint.
+- OpenAPI documentation generated, served by Swagger UI.
+- API key authentication for `/api/bot/*`, Telegram `initData` authentication for `/api/app/*`.
+- Coach turns run on the Claude Agent SDK runtime (ADR-0014).
 
 ---
 This document defines architectural contract for the backend. Changes to this contract must be explicit, reviewed, and documented via ADR.

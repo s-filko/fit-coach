@@ -2,8 +2,8 @@ import type { CoachMode } from '../mode';
 
 /**
  * TranscriptPort (ADR-0013 §11, D-G): the append-only projection of every
- * message into `conversation_turns`. The prompt never reads this port
- * (INV-LLM-001).
+ * message into `conversation_turns`. No coach turn prompt is built from it
+ * (INV-CONV-009).
  */
 export const TRANSCRIPT_PORT_TOKEN = Symbol('TranscriptPort');
 
@@ -31,4 +31,6 @@ export interface TranscriptPort {
   appendRunMessages(input: AppendRunMessagesInput): Promise<void>;
   /** Out-of-band note (clear-context, future app writes) — no run id. */
   appendSystemNote(input: AppendSystemNoteInput): Promise<void>;
+  /** When the user's latest message was stored (any run, failed ones included); null when there is none. */
+  lastHumanTurnAt(userId: string): Promise<Date | null>;
 }

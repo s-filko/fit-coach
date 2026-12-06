@@ -2,6 +2,8 @@
 import { ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { IUserFactsService, UserFact } from '@domain/user/ports';
 
+import { groupedFactLines } from '@infra/ai/prompts/blocks/user-facts.v2';
+
 /** Absolute UTC day — same deterministic format the prompt block renders. */
 function day(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -23,20 +25,6 @@ function archivedLine(fact: UserFact): string {
   return `- id ${fact.id}: ${fact.fact} — closed ${day(fact.archivedAt ?? fact.updatedAt)} (reason: ${fact.archivedReason})`;
 }
 
-/** Grouped by category in the port's category-then-recency order, one section per category. */
-function grouped(facts: UserFact[], line: (fact: UserFact) => string): string[] {
-  const lines: string[] = [];
-  let lastCategory: string | null = null;
-  for (const fact of facts) {
-    if (fact.category !== lastCategory) {
-      lines.push(`${fact.category}:`);
-      lastCategory = fact.category;
-    }
-    lines.push(line(fact));
-  }
-  return lines;
-}
-
 export async function listFactsOp(
   deps: { userFactsService: IUserFactsService },
   ctx: { userId: string; now: Date },
@@ -53,11 +41,11 @@ export async function listFactsOp(
 
   const sections: string[] = [];
   if (active.length > 0) {
-    sections.push(['Active facts:', ...grouped(active, activeLine)].join('\n'));
+    sections.push(['Active facts:', ...groupedFactLines(active, activeLine)].join('\n'));
   }
   if (archived.length > 0) {
     sections.push(
-      ['Archived facts (closed — never used or asked about):', ...grouped(archived, archivedLine)].join('\n'),
+      ['Archived facts (closed — never used or asked about):', ...groupedFactLines(archived, archivedLine)].join('\n'),
     );
   }
   return ok(sections.join('\n\n'));

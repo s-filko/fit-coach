@@ -334,8 +334,8 @@ Trigger points for migration:
 - `docs/domain/user.spec.md` - User domain rules
 
 ### Related ADRs
-- ADR-0005: Conversation context with sliding window
-- ADR-0001: AI system integration via LangChain
+- ADR-0005: Conversation context with sliding window (partly superseded by ADR-0014, 2026-12-06)
+- ADR-0001: AI system integration via LangChain (partly superseded by ADR-0014, 2026-12-06: the coach runs on the Claude Agent SDK runtime)
 
 ### Future Feature References
 - `docs/features/FEAT-0007-registration-quick-setup.md` - Onboarding plans

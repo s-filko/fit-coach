@@ -61,9 +61,7 @@ export const users = pgTable('users', {
   weight: numeric('weight', { precision: 5, scale: 1 }), // e.g., 72.5 kg
   fitnessGoal: text('fitness_goal'),
   fitnessLevel: text('fitness_level'), // 'beginner', 'intermediate', 'advanced'
-  // Registration-related fields
-  // MVP uses simplified status model: 'incomplete' | 'complete'
-  // Future: 'registration' | 'onboarding' | 'planning' | 'active' (see ADR-0004, user.spec.md)
+  // Registration status: 'registration' until the onboarding completes, then 'complete'.
   profileStatus: text('profile_status').default('registration'), // 'registration' | 'complete'
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
@@ -221,10 +219,13 @@ export const llmCalls = pgTable(
     userId: uuid('user_id'),
     callIndex: integer('call_index').notNull(),
     model: text('model').notNull(),
-    // The request actually sent (messages, tools, temperature, reasoning effort) — every system
-    // message's `content` is replaced with `{ contentHash }` pointing at prompt_blobs. Nullable since
-    // BR-LLM-011: the prune drops the payload after LLM_CALLS_RETENTION_DAYS, keeping every other column
-    // (this row's metadata) forever — it is never absent for a fresh, unpruned call.
+    // Not the request actually sent (the Agent SDK does not expose it; ADR-0014, INV-LLM-008 as amended):
+    // `{ agentSessionId, resume, input }`, where `input` is the delta this server added to the session for
+    // this call — the user message (`<context>` + the client's text, or the job input) for the first call,
+    // the tool results since the previous call for every later one. The system prompt is in prompt_blobs,
+    // referenced by `prompt_hashes`. Nullable since BR-LLM-011: the prune drops the payload after
+    // LLM_CALLS_RETENTION_DAYS, keeping every other column (this row's metadata) forever — it is never
+    // absent for a fresh, unpruned call.
     request: jsonb('request'),
     // Null until the call succeeds, or once the prune has dropped it — a failed-but-unpruned call still
     // has `request` (D-F-style: the cause, not the reply, is missing).

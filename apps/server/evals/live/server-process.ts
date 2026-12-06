@@ -62,7 +62,7 @@ export function inheritedEnv(source: NodeJS.ProcessEnv = process.env): Record<st
 }
 
 /** The schema's default for a key, or undefined when the key has none. */
-function schemaDefault(key: keyof typeof EnvSchema.shape): string | undefined {
+export function schemaDefault(key: keyof typeof EnvSchema.shape): string | undefined {
   const parsed = EnvSchema.shape[key].safeParse(undefined);
   return parsed.success && parsed.data !== undefined ? String(parsed.data) : undefined;
 }

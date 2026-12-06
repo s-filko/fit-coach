@@ -57,7 +57,7 @@ cd apps/bot && npm run serve-bot
 ```
 fit_coach/
 ├── apps/
-│   ├── server/        # Backend (Fastify, Drizzle ORM, LangChain)
+│   ├── server/        # Backend (Fastify, Drizzle ORM, Claude Agent SDK)
 │   └── bot/           # Telegram bot client
 ├── packages/
 │   └── shared/        # Shared types
@@ -83,7 +83,7 @@ RUN_DB_TESTS=1 npm run test:integration
 
 - **Backend**: Node.js, TypeScript, Fastify
 - **Database**: PostgreSQL with Drizzle ORM
-- **AI**: LangChain with OpenAI-compatible APIs
+- **AI**: Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) with in-process MCP tools; Google AI Studio for speech-to-text
 - **Testing**: Jest (Unit, Integration, E2E)
 - **Architecture**: Layered (app → domain → infra) with DI
 

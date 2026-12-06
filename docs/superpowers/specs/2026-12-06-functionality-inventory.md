@@ -38,8 +38,8 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-BOT-11 | Voice: download retried up to 3 times on network errors, transcribed by the server, transcript sent to the coach as the user's message | bot/handlers.ts:169 | bot:handlers.voice, voice.route.unit | KEEP | STT stays Gemini (proposal § 5.6) |
 | FI-BOT-12 | Voice reply = quote of the transcript (expandable > 500 chars, cut at 3500) + coach reply, threaded to the voice note; split in two over 4096 chars; quote alone if the reply is empty; quote precedes the error text on a chat failure | bot/voice.ts | bot:voice, bot:handlers.voice | KEEP | |
 | FI-BOT-13 | STT failure → localized notice (NO_SPEECH 422 / STT_UNAVAILABLE), the coach is not called | bot/handlers.ts:201 | bot:handlers.voice | KEEP | |
-| FI-BOT-14 | `/clear_context` → conversation context wiped, "Context cleared" reply, note in the transcript | bot/handlers.ts:390 | api/chat.routes | REPLACED-BY clearing the stored agent session ids (next turn starts a fresh session from DB facts) | DB data and facts untouched, as today |
-| FI-BOT-15 | `/compact` → "folded into memory" / "nothing to fold" reply | bot/handlers.ts:407 | bot:handlers.compact, chat-compact.route.unit | REPLACED-BY ending the current coach session with an episode note (proposal § 5.3) — see open question 3 | |
+| FI-BOT-14 | `/clear_context` → conversation context wiped, "Context cleared" reply, note in the transcript | bot/handlers.ts:390 | api/chat.routes | REPLACED-BY closing the open agent session without a note (D15) | route `POST /api/bot/chat/clear-context` kept; system note in the transcript (BR-CONV-021) |
+| FI-BOT-15 | `/compact` → "folded into memory" / "nothing to fold" reply | bot/handlers.ts:407 | bot:handlers.compact, chat-compact.route.unit | REPLACED-BY closing the open agent session with its close jobs (D15) | route `POST /api/bot/chat/compact` kept; `compacted` / `nothing_to_compact` (BR-CONV-021) |
 | FI-BOT-16 | Polling watchdog exits the process on EFATAL or 10 errors in 2 min so Docker restarts the bot | bot/watchdog.ts:43 | bot:watchdog | KEEP | |
 | FI-BOT-17 | Non-text, non-voice messages (photos, files, video notes) are ignored | bot/handlers.ts:455 | none | KEEP | |
 
@@ -48,22 +48,22 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | ID | Capability | Where today | Tests | Fate | Notes |
 |---|---|---|---|---|---|
 | FI-API-01 | `POST /api/bot/user` upsert user by provider id, returns id + profile language | app/routes/user.routes.ts:16 | api/user.routes | KEEP | shape may change (D10) |
-| FI-API-02 | `GET /api/bot/user/:id` | app/routes/user.routes.ts:50 | api/user.routes | KEEP | no caller in the bot; may go with the identity fix |
+| FI-API-02 | `GET /api/bot/user/:id` | app/routes/user.routes.ts:50 | api/user.routes | DROP (D25) | deleted 2026-12-06 (T13d): no caller; the bot names users by Telegram id (BR-USER-029) |
 | FI-API-03 | `POST /api/bot/chat` one coach turn → `{content}`; errors return only `{code}` (404/409/500/503) | app/routes/chat.routes.ts:86 | api/chat.routes, api/chat-error-mapping | KEEP | runtime = Agent SDK turn; error mapping becomes SDK error / exit / timeout mapping (proposal § 4 #8) |
 | FI-API-04 | Inbound message persisted before the run, survives a failed run; failed run recorded | infra/ai/graph/conversation-run.adapter.ts:97 | scn/failed-run-transcript, api/chat-run-log | KEEP | plan T8 |
 | FI-API-05 | Per-user mutex: a second message during a run → 409 THREAD_BUSY | infra/conversation/with-run-mutex.ts:32 | api/chat-concurrency, with-run-mutex.unit | KEEP | mandatory: concurrent resume corrupts a session |
-| FI-API-06 | `POST /api/bot/chat/clear-context` | app/routes/chat.routes.ts:22 | api/chat.routes | REPLACED-BY agent session reset (FI-BOT-14) | |
-| FI-API-07 | `POST /api/bot/chat/compact` | app/routes/chat.routes.ts:52 | chat-compact.route.unit | REPLACED-BY coach session rollover (FI-BOT-15) | open question 3 |
+| FI-API-06 | `POST /api/bot/chat/clear-context` | app/routes/chat.routes.ts:22 | api/chat.routes | KEEP (D15) | closes the agent session without a note (BR-CONV-021) |
+| FI-API-07 | `POST /api/bot/chat/compact` | app/routes/chat.routes.ts:52 | chat-compact.route.unit | KEEP (D15) | closes the agent session with its close jobs, awaited in the request (BR-CONV-021, BR-CONV-022) |
 | FI-API-08 | `POST /api/bot/voice/transcribe` base64 OGG → text; 422 NO_SPEECH, 503 STT_UNAVAILABLE (also when `AISTUDIO_API_KEY` unset) | app/routes/voice.routes.ts:32 | voice.route.unit, gemini-transcriber.unit | KEEP | |
 | FI-API-09 | Bot routes authenticated by `X-Api-Key` | app/middlewares/api-key.ts:25 | middleware/auth | KEEP | key authenticates the bot process only after T11 |
 | FI-API-10 | Web-app routes authenticated by Telegram `initData` (HMAC + expiry) | app/middlewares/init-data.ts:128 | init-data.unit, middleware/auth | KEEP | |
 | FI-API-11 | `GET /api/app/profile` | app/routes/app/profile.routes.ts:25 | middleware/auth | KEEP | |
 | FI-API-12 | `GET /api/app/plan` active plan or null | app/routes/app/plan.routes.ts:11 | db/workout-plan.repository | KEEP | |
 | FI-API-13 | `GET /api/app/session/active`, `POST /session/start` (planning status), `PATCH /session/:id/plan` (reorder/delete), `POST /session/:id/begin` | app/routes/app/session.routes.ts:88 | svc/training.service | KEEP | depends on the `planning` status the proposal removes — open question 5 |
-| FI-API-14 | `POST /session/:id/complete`, `/skip`, `GET /session/:id`, `POST /session/:id/exercise`, `POST /session/:id/set`, `GET /session/history` | app/routes/app/session.routes.ts:162 | svc/training.service | KEEP | no web-app caller today |
-| FI-API-15 | Retired `POST /api/app/plan` and `POST /session/:id/recommend` answer 410 RETIRED | app/routes/app/session.routes.ts:304 | api/app-retired-endpoints | KEEP | removable under D10 only by owner choice |
-| FI-API-16 | `GET /health`, `GET /debug`; `/docs` Swagger UI; static web app under `/public/` | app/plugins/health.plugin.ts:8 | api/server | KEEP | deploy health check uses `/health` |
-| FI-API-17 | Dev endpoints `/test`, `/test-config`, `/test-di`, `/test-profile-save` | app/plugins/test.plugin.ts:12 | none | KEEP | not runtime-specific |
+| FI-API-14 | `POST /session/:id/complete`, `/skip`, `GET /session/:id`, `POST /session/:id/exercise`, `POST /session/:id/set`, `GET /session/history` | app/routes/app/session.routes.ts:162 | svc/training.service | DROP (D25) | deleted 2026-12-06 (T13d): no web-app caller; workout writes are coach tools (BR-TRAINING-052) |
+| FI-API-15 | Retired `POST /api/app/plan` and `POST /session/:id/recommend` answer 410 RETIRED | app/routes/app/session.routes.ts:304 | api/app-retired-endpoints | DROP (D25) | deleted 2026-12-06 (T13d): no caller |
+| FI-API-16 | `GET /health`, `GET /debug`; `/docs` Swagger UI; static web app under `/public/` | app/plugins/health.plugin.ts:8 | api/server | KEEP (`/health`, `/docs`, `/public/`); `GET /debug` DROP | `GET /debug` redirected to a page calling the non-existent `/api/debug/llm`; removed on this branch. Deploy health check uses `/health` |
+| FI-API-17 | Dev endpoints `/test`, `/test-config`, `/test-di`, `/test-profile-save` | app/plugins/test.plugin.ts:12 | none | DROP (D25) | deleted 2026-12-06 (T13d): dev-only, `/test-profile-save` trusted `userId` from the body |
 | FI-API-18 | Request timeout 420 s (long plan-creation turns) | app/server.ts:79 | none | KEEP | re-measure after R2; bot typing ceiling follows it |
 
 ## 3. Web app (FI-WEB)
@@ -98,7 +98,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-CHAT-04 | NOW line in the user's timezone; relative day words ("yesterday", weekday) | infra/ai/prompts/blocks/current-time.v1.ts | current-time.v1.unit | KEEP | in the `<context>` part |
 | FI-CHAT-05 | Time-gap note: after a pause the coach knows "the user returns after N h" | infra/ai/prompts/blocks/time-gap.v1.ts | time-gap.v1.unit, scn/a-greeting-after-pause | KEEP | in `<context>` |
 | FI-CHAT-06 | Greeting rules (first contact, after pause, with an open session) and name usage | infra/ai/prompts/directives/greeting.v1.ts | directives.v1.unit, scn/greeting-and-edit | KEEP | coach prompt |
-| FI-CHAT-07 | Fixed system notices: stale session closed → "Your training session has been completed…"; session lost → "could not be resumed" | infra/ai/messages/en.ts | catalog.unit | KEEP | ru/en |
+| FI-CHAT-07 | Fixed system notices: stale session closed → "Your training session has been completed…"; session lost → "could not be resumed" | infra/ai/messages/en.ts | catalog.unit | REPLACED-BY the coach's reply, with the auto-close fact in `<context>` (D25) | stale close: the coach context lists the workout as closed automatically (BR-TRAINING-011); lost session: closed as `missing`, a new one opens (BR-CONV-025) |
 | FI-CHAT-08 | Empty model reply → "I couldn't come up with a reply" text | infra/ai/messages/en.ts | catalog.unit | KEEP | |
 | FI-CHAT-09 | Tool-error budget exhausted → "Couldn't save the data after several attempts" | infra/ai/messages/en.ts | tool-executor.unit | DROP-CANDIDATE | error budgets deleted (§ 5.5); tool errors return to the model (G11) |
 | FI-CHAT-10 | Coach cannot reveal other users' data; tools scoped to the caller | infra/ai/graph/state.ts | none | KEEP | tool closure over user id (G7) |
@@ -168,7 +168,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-FIN-02 | Finishing a stale session stamps completion at the last activity | infra/ai/tools/finish-training.tool.ts:19 | finish-training.tool.unit | KEEP | |
 | FI-FIN-03 | Planned exercises never touched are recorded as skipped; in-progress exercises with no sets end skipped | domain/training/services/training.service.ts:738 | scn/bug-042-skipped-plan-items, training-service-finish-reconcile.unit | KEEP | |
 | FI-FIN-04 | Stale auto-close: an in-progress session idle > 2 h is closed (reason `timeout`, completed at last activity, reconciled) on the user's next message / session read, and the user is told | domain/training/services/training.service.ts:712 | scn/stale-session-autoclose, stale-session-autoclose.unit | KEEP | coach turn service calls it first (T8); fix `findTimedOut` loading all users (§ 3 debt) |
-| FI-FIN-05 | Change today's place after start ("I'm in another gym today") | infra/ai/tools/set-session-place.tool.ts:24 | set-session-place.tool.unit | REPLACED-BY `start_workout` place arg — see open question 6 | proposal moves place to start only |
+| FI-FIN-05 | Change today's place after start ("I'm in another gym today") | infra/ai/tools/set-session-place.tool.ts:24 | set-session-place.tool.unit | KEEP (D18, D25) | `set_place` workout tool; `start_workout` also takes the place |
 | FI-FIN-06 | After finishing, the conversation returns to normal coaching | infra/ai/graph/handlers/session-lifecycle.handler.ts:15 | scn/b-full-workout | REPLACED-BY derived mode + coach session rollover after a workout | |
 
 ## 11. Exercise catalog, search, history (FI-EX)
@@ -189,9 +189,9 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-FACT-03 | Retract ("no longer true") and delete ("forget it") by id or by query; ambiguous query returns candidate ids; closed facts are not resurrected by old statements | infra/ai/tools/manage-fact.tool.ts:154 | manage-fact.tool.unit, fact-query.unit, scn/review-memory-delete | KEEP | |
 | FI-FACT-04 | "What do you remember about me": list by category with durability, confirmations, date, verbatim source quote; archived facts with reason on request | infra/ai/tools/list-facts.tool.ts:59 | list-facts.tool.unit, db/user-facts.repository | KEEP | `list_facts` |
 | FI-FACT-05 | Active non-expired facts (cap 50) in every turn's context; facts reported today shown in `# Today` | infra/db/repositories/user-facts.repository.ts:83 | user-facts.v2.unit, user-facts.scenario.unit | KEEP | rendered once (today twice, § 4 #5) |
-| FI-FACT-06 | Automatic fact extraction from conversation episodes (add / confirm / update / retract) with a verifier model call | infra/ai/graph/nodes/compact.node.ts:117 | compact.node.unit, verify-fact-operations.unit | REPLACED-BY post-episode background job or in-conversation `manage_fact` only — open question 1 | |
-| FI-FACT-07 | Expiry: short facts past TTL archived (`forget`) or asked about once (`ask_once`) | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit, scn/fact-lifecycle | REPLACED-BY expired facts filtered at read time (§ 4 #6); `ask_once` question — open question 2 | |
-| FI-FACT-08 | Long-term facts: coach asks on the review date | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit | REPLACED-BY — open question 2 | |
+| FI-FACT-06 | Automatic fact extraction from conversation episodes (add / confirm / update / retract) with a verifier model call | infra/ai/graph/nodes/compact.node.ts:117 | compact.node.unit, verify-fact-operations.unit | REPLACED-BY session-close facts job with a verbatim-quote check in code (D13) | no verifier call; `manage_fact` stays for facts asked in conversation (BR-CONV-023) |
+| FI-FACT-07 | Expiry: short facts past TTL archived (`forget`) or asked about once (`ask_once`) | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit, scn/fact-lifecycle | REPLACED-BY expiry at context build + `Due for review` (D14) | BR-CONV-026 |
+| FI-FACT-08 | Long-term facts: coach asks on the review date | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit | REPLACED-BY `Due for review` line, raised once (D14) | BR-CONV-026 |
 
 ## 13. Language and time (FI-LANG)
 
@@ -207,7 +207,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | ID | Capability | Where today | Tests | Fate | Notes |
 |---|---|---|---|---|---|
 | FI-MEM-01 | Conversation continues across messages within an episode (last turns verbatim) | infra/ai/graph/nodes/compact.ts:130 | chat-continuity.repro.unit | REPLACED-BY agent session `resume` (D2) | |
-| FI-MEM-02 | After a 3 h gap the previous episode is summarised; the last 3 summaries ride in context, so the coach recalls earlier conversations | infra/ai/prompts/blocks/episode-summaries.v2.ts:47 | episode-memory.integration.unit, episode-summaries.v2.unit | REPLACED-BY coach session rollover + episode note from a background job — open question 4 | |
+| FI-MEM-02 | After a 3 h gap the previous episode is summarised; the last 3 summaries ride in context, so the coach recalls earlier conversations | infra/ai/prompts/blocks/episode-summaries.v2.ts:47 | episode-memory.integration.unit, episode-summaries.v2.unit | REPLACED-BY session rollover + episode note job, chat-only sessions included (D16) | last 3 notes in the coach `<context>` (BR-CONV-020, BR-CONV-022) |
 | FI-MEM-03 | Budget-driven compaction of long threads | infra/ai/context/budget.ts | compact.node.unit, compaction-deferral.unit | DROP-CANDIDATE | deleted (§ 5.7); runtime auto-compaction is the in-session net |
 | FI-MEM-04 | Course check: once-per-change model call producing a directive (current course, constraints, questions, suspect facts) | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit, course-check.graph.unit | DROP-CANDIDATE | deleted (plan D9); its fact effects are FI-FACT-07/08 |
 | FI-MEM-05 | Prompt caching across turns | infra/ai/context/cache-breakpoints.ts | prompt-cache-prefix.unit | REPLACED-BY runtime prompt cache (G3, 1 h TTL on subscription) | |
@@ -229,10 +229,10 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 |---|---|---|---|---|---|
 | FI-AUD-01 | `conversation_turns`: every human / assistant / tool / system-note turn in order | infra/conversation/drizzle-transcript.service.ts:91 | svc/transcript-order, drizzle-transcript.service.unit | KEEP | transcript of record (§ 5.3) |
 | FI-AUD-02 | `conversation_runs`: one row per turn (phase, model, tokens incl. cache, latency, tool calls, outcome / error cause) | infra/conversation/drizzle-conversation-run.service.ts:4 | scn/run-error-cause, svc/conversation-run-cache-rollup | KEEP | audit importer from the SDK stream (T8) |
-| FI-AUD-03 | `llm_calls`: request, response, usage, latency, error per model call | infra/ai/llm-call-recorder.ts | svc/llm-call-recorder, llm-call-recorder.unit | REPLACED-BY audit importer (one row per assistant message) | |
+| FI-AUD-03 | `llm_calls`: request, response, usage, latency, error per model call | infra/ai/llm-call-recorder.ts | svc/llm-call-recorder, llm-call-recorder.unit | REPLACED-BY audit importer, one row per API call, jobs included (D27) | INV-LLM-008; job rows carry `llm_calls.job` |
 | FI-AUD-04 | `prompt_blobs`: system prompts stored once by hash | infra/db/prompt-blobs.ts:17 | db/conversation-transcript-summary | REPLACED-BY system prompt hash per call (T8) | |
 | FI-AUD-05 | Cache-break attribution columns and warn log "Prompt cache break" | infra/ai/llm-call-recorder.ts | cache-break-attribution.unit, svc/cache-break-guard | DROP-CANDIDATE | provider breakpoint code deleted |
-| FI-AUD-06 | Raw HTTP request/response of every model call kept 14 days | not implemented (plan `raw-llm-exchange`, planned) | none | REPLACED-BY raw request/response from the SDK stream (§ 5.2 importer) | |
+| FI-AUD-06 | Raw HTTP request/response of every model call kept 14 days | not implemented (plan `raw-llm-exchange`, planned) | none | DROP (D24) | the raw HTTP request is not exposed by the SDK; `llm_calls` stores response, request id, input delta, usage (INV-LLM-008) |
 | FI-AUD-07 | `conversation_summaries` rows | infra/conversation/drizzle-summary.service.ts:54 | drizzle-summary.service.unit | REPLACED-BY episode notes (FI-MEM-02) | |
 
 ## 17. Owner scripts and evals (FI-OPS)
@@ -242,7 +242,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-OPS-01 | `npm run cache-report -- <userId> <from> <to>`: hit rate, cost split | scripts/cache-report.ts | svc/cache-report | KEEP | reads `llm_calls`; break classes go with FI-AUD-05 |
 | FI-OPS-02 | `npm run print-transcript -- --run/--session` | scripts/print-transcript.ts | svc/print-transcript, transcript-formatter.unit | KEEP | |
 | FI-OPS-03 | `npm run print-training-request`: offline print of the training request | scripts/print-training-request.ts | training-request.size.unit | REPLACED-BY print of the agent turn message (T6) | |
-| FI-OPS-04 | `scripts/probe-fact-verifier.ts` live verifier probe | scripts/probe-fact-verifier.ts | none | DROP-CANDIDATE | verifier lives in compaction; survives only if open question 1 keeps it |
+| FI-OPS-04 | `scripts/probe-fact-verifier.ts` live verifier probe | scripts/probe-fact-verifier.ts | none | DROP (D13) | verifier deleted; the facts job's quote check is code |
 | FI-OPS-05 | `npm run evals` L0/L1/L3 scenarios, baselines, world seeding, DB assertions; `npm run smoke` | evals/run.ts | evals/levels/__tests__ | KEEP | runner rewired to the agent runtime (§ 5.6) |
 | FI-OPS-06 | `npm run judge:coach-quality` | evals/judge/coach-quality-judge.ts | none | KEEP | |
 | FI-OPS-07 | `npm run evals:export` redacted runs → draft cases | evals/export.ts | none | KEEP | reads the new audit rows |

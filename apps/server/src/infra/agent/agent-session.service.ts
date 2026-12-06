@@ -53,10 +53,6 @@ export class AgentSessionService {
     return { id, resume: false, opening: true };
   }
 
-  touch(id: string, now: Date): Promise<void> {
-    return this.deps.repo.touch(id, now);
-  }
-
   /** Closes the user's open session (`/compact`, `/clear_context`); false when none is open. */
   async close(userId: string, reason: 'compact' | 'cleared', now: Date): Promise<boolean> {
     const open = await this.deps.repo.findOpenByUserId(userId);

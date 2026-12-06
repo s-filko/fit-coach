@@ -8,9 +8,14 @@ import { z } from 'zod';
 
 import { RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 
-import { buildWorkoutTools, WORKOUT_ALLOWED_TOOLS, type WorkoutToolDeps } from '@infra/agent/workout-tools';
+import { UserService } from '@domain/user/services/user.service';
+
+import { MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
+import { buildCoachMcpServer } from '@infra/agent/coach-mcp-server';
+import { buildWorkoutTools, type WorkoutToolDeps } from '@infra/agent/workout-tools';
 import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
+import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { exercises } from '@infra/db/schema';
 
 import { buildRealTrainingService } from '../../helpers/training-service';
@@ -119,7 +124,26 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
   it('exposes every tool under the coach server name and no schema, nested ones included, takes a user or session id', () => {
     const tools = buildWorkoutTools({ userId: 'u', sessionId: 's', deps });
-    expect(tools.map(t => t.name).sort()).toEqual(WORKOUT_ALLOWED_TOOLS.map(n => n.replace('mcp__coach__', '')).sort());
+    expect(tools.map(t => t.name).sort()).toEqual(
+      [
+        'delete_set',
+        'edit_set',
+        'finish_workout',
+        'get_history',
+        'get_today',
+        'list_facts',
+        'log_sets',
+        'manage_fact',
+        'search_exercises',
+      ].sort(),
+    );
+    // The workout-mode server allows each of them by its prefixed name.
+    const { allowedTools } = buildCoachMcpServer(
+      'workout',
+      { kind: 'active', userId: 'u', workoutId: 's' },
+      { ...deps, userService: new UserService(userRepo), workoutPlanRepository: new WorkoutPlanRepository() },
+    );
+    expect(allowedTools).toEqual(expect.arrayContaining(tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`)));
     const schemaText = (name: string): string =>
       JSON.stringify(z.toJSONSchema(z.object(tools.find(t => t.name === name)!.inputSchema as z.ZodRawShape)));
     // The walk reaches nested item schemas: the log_sets array items are visible to it.

@@ -98,7 +98,7 @@ const sayExpect = (step: LiveStep | undefined) => {
   return step.expect;
 };
 
-describe('seededTextNoLongerActive (LC-03)', () => {
+describe('AC-CR1-10b — seededTextNoLongerActive (LC-03)', () => {
   const check = seededTextNoLongerActive('knee').check;
 
   it('passes when the seeded row is closed, or rewritten in place', () => {
@@ -122,7 +122,7 @@ describe('seededTextNoLongerActive (LC-03)', () => {
   });
 });
 
-describe('loggedClaimMatchesStore (LC-15)', () => {
+describe('AC-CR1-10b — loggedClaimMatchesStore (LC-15)', () => {
   const check = loggedClaimMatchesStore({ exercise: BENCH, weight: 60, reps: 10 }).check;
   const stored = snapshot({ workouts: [workoutWith([set({})])] });
   const empty = snapshot({});
@@ -162,7 +162,7 @@ describe('loggedClaimMatchesStore (LC-15)', () => {
   });
 });
 
-describe('where the scenarios use them (D34)', () => {
+describe('AC-CR1-10b — where the scenarios use them (D34)', () => {
   it('LC-03: the "fine now" step asserts only that the seeded text is no longer active', () => {
     const fine = sayExpect(LC03_REVIEW_DATE.steps[1]);
     expect(fine?.db?.facts).toBeUndefined();

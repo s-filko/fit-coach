@@ -4,7 +4,7 @@
  */
 import { COACH_MODES, deriveMode } from '../mode';
 
-describe('deriveMode', () => {
+describe('AC-CR1-8a — deriveMode', () => {
   it('a user who still needs registration is in onboarding', () => {
     expect(deriveMode({ needsRegistration: true, workoutInProgress: false })).toBe('onboarding');
   });

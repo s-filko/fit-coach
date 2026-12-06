@@ -77,7 +77,6 @@ export const EPISODE_SUMMARIES_HEADER = '## Previous episodes';
 export const EPISODE_SUMMARIES_V2: PromptModule<EpisodeSummariesContext> = {
   id: 'block.episode_summaries',
   version: 'v2',
-  directives: [],
   render({ summaries, now, timezone }): Section[] {
     if (summaries.length === 0) {
       return [];

@@ -1,6 +1,7 @@
 import {
   ActiveSessionExistsError,
   ExerciseNotFoundError,
+  SessionNotPlanningError,
   SetNotFoundError,
   WeightRequiredError,
 } from '@domain/training/errors';
@@ -124,7 +125,7 @@ export class TrainingService implements ITrainingService {
       throw new Error('Session not found');
     }
     if (session.status !== 'planning') {
-      throw new Error(`Cannot begin session in '${session.status}' status`);
+      throw new SessionNotPlanningError(session.status);
     }
 
     // INV-TRAINING-002: one in_progress session per user. The partial unique index is the guarantee
@@ -309,23 +310,6 @@ export class TrainingService implements ITrainingService {
     return this.sessionRepo.findByIdWithDetails(sessionId);
   }
 
-  async completeCurrentExercise(sessionId: string): Promise<AutoCompletedExercise> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const currentExercise = session.exercises.find(ex => ex.status === 'in_progress');
-    if (!currentExercise) {
-      throw new Error('No exercise currently in progress');
-    }
-
-    await this.sessionExerciseRepo.update(currentExercise.id, { status: 'completed' });
-    await this.sessionRepo.updateActivity(sessionId);
-
-    return buildExerciseSummary(currentExercise);
-  }
-
   async logSetWithContext(
     sessionId: string,
     opts: {
@@ -415,7 +399,7 @@ export class TrainingService implements ITrainingService {
   /**
    * Shapes `setData` by the exercise's catalog row, read once by the caller. set-kind plan Task 1 (D5): a dumbbell
    * exercise's strength set gets `perHand` — true by default, false when the caller said the weight is a total; every
-   * other equipment leaves it untouched (no `perHand` key). plan-fixes item 2: `log_set` sends every duration as
+   * other equipment leaves it untouched (no `perHand` key). plan-fixes item 2: `log_sets` sends every duration as
    * `cardio_duration`, so a duration on an isometric exercise (Plank, Side Plank) is re-keyed to an `isometric` set.
    * AC-PTF-7: `optional` without a weight is a bodyweight set, `none` never stores a weight.
    */
@@ -440,85 +424,9 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * ADR-0011 Phase 2 Fix 2.1 — Delete the last N sets for a given exercise.
-   *
-   * Finds the most-recently-logged sets (ordered by setNumber DESC) and deletes them.
-   * Default count = 1. Returns details of what was deleted so the tool can surface a
-   * human-readable confirmation to the LLM.
-   */
-  async deleteLastSets(sessionId: string, exerciseId: string, count = 1): Promise<DeletedSetsResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    const setsToDelete = sessionExercise.sets
-      .slice()
-      .sort((a, b) => b.setNumber - a.setNumber)
-      .slice(0, count);
-
-    if (setsToDelete.length === 0) {
-      throw new Error(`No sets found for exercise ${exerciseId} in session ${sessionId}`);
-    }
-
-    for (const s of setsToDelete) {
-      await this.sessionSetRepo.deleteById(s.id);
-    }
-
-    return {
-      exerciseId,
-      deletedSets: setsToDelete.map(s => ({
-        setNumber: s.setNumber,
-        setData: s.setData,
-        rpe: s.rpe,
-      })),
-    };
-  }
-
-  /**
-   * ADR-0011 Phase 2 Fix 2.2 — Update the last logged set for a given exercise.
-   *
-   * Merges the provided field updates into the existing setData. Returns a before/after
-   * diff so the LLM can describe what was changed.
-   */
-  async updateLastSet(
-    sessionId: string,
-    exerciseId: string,
-    updates: SetUpdates,
-    opts?: { setNumber?: number },
-  ): Promise<UpdateSetResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    // AC-SSA-5: `edit_last_workout` may name the set; without a number it is the last one.
-    const targetNumber =
-      opts?.setNumber ??
-      sessionExercise.sets.reduce<number | null>(
-        (max, s) => (s.setNumber > (max ?? -Infinity) ? s.setNumber : max),
-        null,
-      );
-    if (targetNumber == null) {
-      throw new SetNotFoundError(sessionId, exerciseId);
-    }
-    return this.applySetUpdate(sessionId, sessionExercise, targetNumber, updates);
-  }
-
-  /**
    * claude-runtime-r1 T3 (AC-CR1-3, D4): update the set `setNumber` of an exercise in the given session with the
-   * same correction rules `updateLastSet` applies. The set is looked up only inside `sessionId`, so a set of any
-   * other session is unreachable.
+   * correction rules of `applySetUpdate`. The set is looked up only inside `sessionId`, so a set of any other session
+   * is unreachable.
    */
   async updateSet(
     sessionId: string,
@@ -538,7 +446,7 @@ export class TrainingService implements ITrainingService {
     return this.applySetUpdate(sessionId, sessionExercise, setNumber, updates);
   }
 
-  /** The shared correction rules of `updateSet` / `updateLastSet`. */
+  /** The correction rules of `updateSet`. */
   private async applySetUpdate(
     sessionId: string,
     sessionExercise: WorkoutSessionWithDetails['exercises'][number],
@@ -605,8 +513,7 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * AC-SSA-5 — delete one numbered set of an exercise (`edit_last_workout`); the sibling of
-   * `deleteLastSets`, which deletes from the end.
+   * AC-SSA-5 — delete one numbered set of an exercise (`delete_set`).
    */
   async deleteSet(sessionId: string, exerciseId: string, setNumber: number): Promise<DeletedSetsResult> {
     const session = await this.sessionRepo.findByIdWithDetails(sessionId);
@@ -635,12 +542,6 @@ export class TrainingService implements ITrainingService {
       exerciseId,
       deletedSets: [{ setNumber: target.setNumber, setData: target.setData, rpe: target.rpe }],
     };
-  }
-
-  /** AC-SSA-5: the user's most recent `completed` session (any close reason), with details. */
-  async getLastFinishedSession(userId: string): Promise<WorkoutSessionWithDetails | null> {
-    const last = await this.sessionRepo.findLastCompletedByUserId(userId);
-    return last ? this.sessionRepo.findByIdWithDetails(last.id) : null;
   }
 
   // --- Private helpers ---

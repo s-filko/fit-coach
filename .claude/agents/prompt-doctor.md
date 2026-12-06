@@ -61,8 +61,8 @@ report to the caller is in Russian.
 - Model runs: the live harness (`npm run evals -- --report-dir <dir> [--only …]`, `npm run smoke`,
   `npm run evals -- --list`; see `docs/PROMPT_EVAL_FRAMEWORK.md`) only, scoped to the cases at hand. Any run
   against a deployed app, any VPS / `.env` / push / deploy action is the owner's decision — stop and ask the caller.
-- User-facts functionality (extraction, verifier, storage, `manage_fact`, how facts are rendered) is owner-gated:
-  propose, never change.
+- User-facts functionality (the session-close facts job and its quote check, storage, `manage_fact`, how facts are
+  rendered) is owner-gated: propose, never change.
 - Durable specs (ADR, `*.spec.md`, BR ids) are not edited — list the contradiction for the caller.
 - No local installs, no new dependencies.
 

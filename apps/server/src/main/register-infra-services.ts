@@ -86,9 +86,13 @@ export async function registerInfraServices(container: Container = getGlobalCont
     }),
   );
 
-  const { CONVERSATION_RUN_SERVICE_TOKEN, CONVERSATION_RUN_PORT_TOKEN } = await import('@domain/conversation/ports');
+  const { CONVERSATION_RUN_SERVICE_TOKEN, CONVERSATION_RUN_PORT_TOKEN, TRANSCRIPT_PORT_TOKEN } = await import(
+    '@domain/conversation/ports'
+  );
   const { DrizzleConversationRunService } = await import('@infra/conversation/drizzle-conversation-run.service');
+  const { DrizzleTranscriptService } = await import('@infra/conversation/drizzle-transcript.service');
   container.register(CONVERSATION_RUN_SERVICE_TOKEN, new DrizzleConversationRunService());
+  container.register(TRANSCRIPT_PORT_TOKEN, new DrizzleTranscriptService());
 
   // Coach turns run on the Claude Agent SDK (claude-runtime-r1 T8c, D12). The SDK's `getSessionInfo` reads the
   // config dir from this process's environment, so it is set here, before any session is looked up (T7c).
@@ -123,7 +127,9 @@ export async function registerInfraServices(container: Container = getGlobalCont
   const coachTurns = new CoachTurnService({
     runtime,
     sessions: new AgentSessionService({ repo: agentSessionRepo, runtime, closeJobs, logger: agentLogger }),
-    episodeNotes: agentSessionRepo,
+    agentSessions: agentSessionRepo,
+    transcript: container.get(TRANSCRIPT_PORT_TOKEN),
+    runs: container.get(CONVERSATION_RUN_SERVICE_TOKEN),
     userService: container.get(USER_SERVICE_TOKEN),
     trainingService: container.get(TRAINING_SERVICE_TOKEN),
     exerciseRepository: container.get(EXERCISE_REPOSITORY_TOKEN),

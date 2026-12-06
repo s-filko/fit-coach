@@ -610,6 +610,10 @@ on complexity. Recording them in `CONTRIBUTING_AI.md` made the citation legitima
   `llm_calls`/`prompt_blobs` payload columns age out after `LLM_CALLS_RETENTION_DAYS` (default 30)
   by an owner-installed cron; the rows themselves are never deleted." With those,
   `LOGGING_GUIDE.md` would cite durable IDs instead of plan-scoped `AC-AT-*`.
+  Note 2026-12-06: the ID proposed above was not adopted with this meaning. `INV-AI-002` was
+  defined on 2026-12-06 in `docs/domain/ai.spec.md` as "the model never writes to the database directly;
+  every write is a tool call that runs domain code". The durable record of model I/O is INV-LLM-008 and the
+  retention rule BR-LLM-011, both restated in ADR-0014.
   Runs: llm-io-audit-trail (2026-09-22).
 - [×1] A snapshot test can claim to freeze a specific version while actually rendering a moving
   alias, and nothing catches it. P6 Task 2 found `evals/snapshots/__tests__/prompt-snapshots.unit.test.ts`'s

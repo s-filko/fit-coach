@@ -2,7 +2,9 @@
 -- express data steps, so they are hand-written here, ahead of the generated statements:
 -- - LangGraph's checkpointer created its four tables at runtime (no migration ever did), so they are dropped only if
 --   they exist;
--- - episode summary turns go with the `summary` kind / role the generated part removes from the enums;
+-- - episode summary turns go with the `summary` kind / role the generated part removes from the enums; old compaction
+--   stored a summary turn's id as the source of the facts it extracted (`user_facts.source_turn_id`, FK ON DELETE NO
+--   ACTION), so those facts are kept with the link set to NULL first, or the DELETE would abort;
 -- - `mode` is backfilled from the graph's phase where it is null (registration -> onboarding; chat, plan_creation,
 --   session_planning -> coach; training -> workout) before the generated part makes it NOT NULL; a row with neither
 --   a mode nor a phase has no CASE branch, stays null and makes SET NOT NULL abort the migration;
@@ -11,6 +13,7 @@ DROP TABLE IF EXISTS "checkpoint_writes";--> statement-breakpoint
 DROP TABLE IF EXISTS "checkpoint_blobs";--> statement-breakpoint
 DROP TABLE IF EXISTS "checkpoints";--> statement-breakpoint
 DROP TABLE IF EXISTS "checkpoint_migrations";--> statement-breakpoint
+UPDATE "user_facts" SET "source_turn_id" = NULL WHERE "source_turn_id" IN (SELECT "id" FROM "conversation_turns" WHERE "kind" = 'summary' OR "role" = 'summary');--> statement-breakpoint
 DELETE FROM "conversation_turns" WHERE "kind" = 'summary' OR "role" = 'summary';--> statement-breakpoint
 UPDATE "conversation_turns" SET "mode" = (CASE "phase" WHEN 'registration' THEN 'onboarding' WHEN 'chat' THEN 'coach' WHEN 'plan_creation' THEN 'coach' WHEN 'session_planning' THEN 'coach' WHEN 'training' THEN 'workout' END)::"coach_mode" WHERE "mode" IS NULL;--> statement-breakpoint
 UPDATE "conversation_runs" SET "mode" = (CASE "phase_in" WHEN 'registration' THEN 'onboarding' WHEN 'chat' THEN 'coach' WHEN 'plan_creation' THEN 'coach' WHEN 'session_planning' THEN 'coach' WHEN 'training' THEN 'workout' END)::"coach_mode" WHERE "mode" IS NULL;--> statement-breakpoint

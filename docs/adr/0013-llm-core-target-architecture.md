@@ -1,6 +1,8 @@
 # ADR-0013: LLM Core Target Architecture (graph, state, memory, prompts, errors)
 
-**Status**: PROPOSED (target architecture; supersedes the memory/state parts of ADR-0005, ADR-0007 §1/§5/§6, and refines ADR-0009, ADR-0010, ADR-0011)
+> **Superseded by ADR-0014 (2026-12-06)**, except the parts ADR-0014 lists under "Kept in force" (§6 tool outcome kinds, typed conversation errors and the run mutex; §8 run records; §11 the conversation ports and the message catalog; §7 amendment 2026-09-27). The INV-LLM/BR-LLM rules still cited are restated in ADR-0014 with the same IDs; the others are retired there. Kept as history only.
+
+**Status**: SUPERSEDED by ADR-0014 (2026-12-06); originally PROPOSED as the target architecture (superseding the memory/state parts of ADR-0005, ADR-0007 §1/§5/§6, refining ADR-0009, ADR-0010, ADR-0011)
 **Date**: 2026-09-10
 **Deciders**: Owner (solo developer) + AI agents
 **Audience**: AI coding agents picking this up cold. Read `docs/LLM_CORE_REFACTOR_PLAN.md` for the execution order and `docs/PROMPT_EVAL_FRAMEWORK.md` for how quality is measured.

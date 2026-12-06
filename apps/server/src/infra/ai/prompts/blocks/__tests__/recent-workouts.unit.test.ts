@@ -38,7 +38,7 @@ const workout = (over: Partial<WorkoutSessionWithDetails>): WorkoutSessionWithDe
     ...over,
   }) as WorkoutSessionWithDetails;
 
-describe('renderRecentWorkouts', () => {
+describe('AC-CR1-6b — renderRecentWorkouts', () => {
   it('says so when there are no workouts', () => {
     expect(renderRecentWorkouts([], CTX)).toBe('## Recent workouts (newest first)\nNo recent workouts.');
   });

@@ -29,7 +29,7 @@ const open = (over: Partial<AgentSession> = {}): AgentSession => ({
   ...over,
 });
 
-describe('decideSession', () => {
+describe('AC-CR1-7b — decideSession', () => {
   it('the coach gap is 3 hours', () => {
     expect(COACH_SESSION_GAP_MS).toBe(3 * HOUR_MS);
   });

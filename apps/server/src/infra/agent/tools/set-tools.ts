@@ -9,16 +9,15 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 
-import { llmError, systemError } from '@domain/conversation/tool-outcome';
 import type { IExerciseRepository, ITrainingService, IWorkoutSessionRepository } from '@domain/training/ports';
 
 import { exerciseHistoryOp, HISTORY_MAX_LIMIT } from '@infra/agent/ops/exercise-history.op';
 import { type LogSetInput, logSetOp } from '@infra/agent/ops/log-set.op';
+import { setWriteFailure } from '@infra/agent/ops/write-failure';
 import { guarded, outcomeText, reply, todaySnapshot, type ToolReply } from '@infra/agent/tools/tool-support';
-import { formatSetData } from '@infra/ai/prompts/blocks/set-format';
+import { formatSet } from '@infra/ai/prompts/blocks/set-format';
 
 import { createLogger } from '@shared/logger';
-import { isDatabaseFailure } from '@shared/pg-error-cause';
 import { roundRpeToHalf } from '@shared/rpe';
 
 const log = createLogger('set-tools');
@@ -184,22 +183,21 @@ export function buildSetTools({ scope, deps }: SetToolsParams) {
         try {
           const rpe = fields.rpe != null ? roundRpeToHalf(fields.rpe) : undefined;
           const result = await trainingService.updateSet(sessionId, exerciseId, setNumber, { ...fields, rpe });
-          const render = (s: typeof result.before): string =>
-            `${formatSetData(s.setData)}${s.rpe != null ? ` RPE ${s.rpe}` : ''}${s.setKind ? ` (${s.setKind})` : ''}`;
           log.info(
             { audit: 'edit_set', userId, sessionId, exerciseId, setNumber, before: result.before, after: result.after },
             'AUDIT: set updated',
           );
           return writeReply(
-            `Set ${result.setNumber} updated. Before: ${render(result.before)}. After: ${render(result.after)}.`,
+            `Set ${result.setNumber} updated. Before: ${formatSet(result.before, 'short')}. After: ${formatSet(result.after, 'short')}.`,
             false,
           );
         } catch (err) {
-          if (isDatabaseFailure(err)) {
-            log.error({ err, sessionId }, 'edit_set failed: repository/DB error');
-            return writeReply(outcomeText(systemError('Could not save the update — a database error occurred.')), true);
-          }
-          return writeReply(outcomeText(llmError(err instanceof Error ? err.message : String(err))), true);
+          const failure = setWriteFailure(log, err, {
+            tool: 'edit_set',
+            sessionId,
+            databaseFailureText: 'Could not save the update — a database error occurred.',
+          });
+          return writeReply(outcomeText(failure), true);
         }
       }),
   );
@@ -212,20 +210,19 @@ export function buildSetTools({ scope, deps }: SetToolsParams) {
       onWorkout('delete_set', args.workoutId, async (sessionId, writeReply) => {
         try {
           const result = await trainingService.deleteSet(sessionId, args.exerciseId, args.setNumber);
-          const deleted = result.deletedSets
-            .map(s => `Set ${s.setNumber}: ${formatSetData(s.setData)}${s.rpe != null ? ` RPE ${s.rpe}` : ''}`)
-            .join(', ');
+          const deleted = result.deletedSets.map(s => `Set ${s.setNumber}: ${formatSet(s, 'short')}`).join(', ');
           log.info(
             { audit: 'delete_set', userId, sessionId, exerciseId: args.exerciseId, deletedSets: result.deletedSets },
             'AUDIT: sets deleted',
           );
           return writeReply(`Deleted ${deleted}.`, false);
         } catch (err) {
-          if (isDatabaseFailure(err)) {
-            log.error({ err, sessionId }, 'delete_set failed: repository/DB error');
-            return writeReply(outcomeText(systemError('Could not delete the set — a database error occurred.')), true);
-          }
-          return writeReply(outcomeText(llmError(err instanceof Error ? err.message : String(err))), true);
+          const failure = setWriteFailure(log, err, {
+            tool: 'delete_set',
+            sessionId,
+            databaseFailureText: 'Could not delete the set — a database error occurred.',
+          });
+          return writeReply(outcomeText(failure), true);
         }
       }),
   );

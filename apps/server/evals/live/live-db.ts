@@ -17,7 +17,9 @@ import type { ExerciseType, WorkoutPlanJson } from '@domain/training/types';
 import type { RememberFactInput } from '@domain/user/ports';
 
 import { db } from '@infra/db/drizzle';
+import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
+import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import {
   agentSessions,
   conversationRuns,
@@ -26,12 +28,19 @@ import {
   llmCalls,
   sessionExercises,
   sessionSets,
-  userAccounts,
   userFacts,
   users,
   workoutPlans,
   workoutSessions,
 } from '@infra/db/schema';
+
+import {
+  buildPlanJson,
+  insertActivePlan,
+  SEEDED_WORKOUT_MINUTES,
+  type SeededWorkout,
+  seedWorkout,
+} from '../../tests/helpers/seed-training';
 
 import { durationMs } from './duration';
 import type {
@@ -49,9 +58,6 @@ import type {
   WorldSpec,
   WorldWorkout,
 } from './types';
-
-/** A seeded workout lasts this long; its sets are stamped at its end. */
-const SEEDED_WORKOUT_MS = 60 * 60_000;
 
 /** How each user-owned table is scoped to one user (`$1` = the user id). */
 const ADVANCE_SCOPES: Record<string, string> = {
@@ -112,92 +118,39 @@ function setData(set: WorldSet, type: ExerciseType): Record<string, unknown> {
   return { type: 'strength', reps: set.reps, weight: set.weight, weightUnit: 'kg' };
 }
 
-function planJson(world: WorldSpec, catalog: Map<string, CatalogEntry>): WorkoutPlanJson {
-  return {
-    goal: world.profile?.fitnessGoal ?? 'General fitness',
-    trainingStyle: 'balanced strength training',
-    targetMuscleGroups: [],
-    recoveryGuidelines: {
-      majorMuscleGroups: { minRestDays: 2, maxRestDays: 3 },
-      smallMuscleGroups: { minRestDays: 1, maxRestDays: 2 },
-      highIntensity: { minRestDays: 3 },
-      customRules: [],
-    },
-    progressionRules: [],
-    sessionTemplates: (world.plan?.sessions ?? []).map(session => ({
-      key: session.key,
-      name: session.title ?? session.key,
-      focus: session.title ?? session.key,
-      energyCost: 'high',
-      estimatedDuration: 60,
-      exercises: session.exercises.map(ex => ({
-        exerciseId: catalog.get(ex.exercise)!.id,
-        exerciseName: ex.exercise,
-        energyCost: 'high',
-        targetSets: ex.sets,
-        targetReps: ex.reps ?? '8-10',
-        ...(ex.weight !== undefined ? { targetWeight: ex.weight } : {}),
-        restSeconds: 120,
-        estimatedDuration: 15,
-      })),
-    })),
-  };
-}
-
-async function seedWorkout(
+/** A world workout through the shared seeding: dated `ago` before now, sets stamped at its activity moment. */
+function seedWorldWorkout(
   userId: string,
   workout: WorldWorkout,
-  planId: string | null,
+  planId: string | undefined,
   catalog: Map<string, CatalogEntry>,
   now: Date,
-): Promise<{ id: string; startedAt: Date; completedAt: Date | null; lastActivityAt: Date }> {
+): Promise<SeededWorkout> {
   const status = workout.status ?? 'completed';
   const startedAt = new Date(now.getTime() - durationMs(workout.ago));
-  const endedAt = new Date(startedAt.getTime() + SEEDED_WORKOUT_MS);
-  const lastActivityAt = status === 'skipped' ? startedAt : endedAt;
-  const completedAt = status === 'completed' ? endedAt : null;
-  const [session] = await db
-    .insert(workoutSessions)
-    .values({
-      userId,
-      planId,
-      sessionKey: workout.key,
-      status,
-      startedAt,
-      completedAt,
-      durationMinutes: status === 'completed' ? SEEDED_WORKOUT_MS / 60_000 : null,
-      place: workout.place ?? null,
-      createdAt: startedAt,
-      updatedAt: lastActivityAt,
-      lastActivityAt,
-    })
-    .returning({ id: workoutSessions.id });
-  for (const [orderIndex, ex] of workout.exercises.entries()) {
-    const entry = catalog.get(ex.exercise)!;
-    const [row] = await db
-      .insert(sessionExercises)
-      .values({
-        sessionId: session!.id,
+  return seedWorkout(userId, {
+    key: workout.key,
+    status,
+    startedAt,
+    // An in-progress world workout was last active at its would-be end; a skipped one at its start.
+    ...(status === 'in_progress'
+      ? { lastActivityAt: new Date(startedAt.getTime() + SEEDED_WORKOUT_MINUTES * 60_000) }
+      : {}),
+    ...(planId !== undefined ? { planId } : {}),
+    ...(workout.place !== undefined ? { place: workout.place } : {}),
+    exercises: workout.exercises.map(ex => {
+      const entry = catalog.get(ex.exercise)!;
+      return {
         exerciseId: entry.id,
-        orderIndex,
-        status: status === 'in_progress' && orderIndex === workout.exercises.length - 1 ? 'in_progress' : 'completed',
-        targetSets: ex.sets.length || null,
-        createdAt: startedAt,
-      })
-      .returning({ id: sessionExercises.id });
-    for (const [i, set] of ex.sets.entries()) {
-      await db.insert(sessionSets).values({
-        sessionExerciseId: row!.id,
-        setNumber: i + 1,
-        rpe: 'rpe' in set && set.rpe !== undefined ? set.rpe : null,
-        setKind: 'warmup' in set && set.warmup === true ? 'warmup' : 'working',
-        createdAt: lastActivityAt,
-        completedAt: lastActivityAt,
-        setData: setData(set, entry.exerciseType),
-      });
-    }
-  }
-  return { id: session!.id, startedAt, completedAt, lastActivityAt };
+        ...(ex.sets.length > 0 ? { targetSets: ex.sets.length } : {}),
+        sets: ex.sets.map(set => ({
+          setData: setData(set, entry.exerciseType),
+          ...('rpe' in set && set.rpe !== undefined ? { rpe: set.rpe } : {}),
+          kind: 'warmup' in set && set.warmup === true ? ('warmup' as const) : ('working' as const),
+        })),
+      };
+    }),
+  });
 }
 
 async function seedWorld(userId: string, world: WorldSpec, now: Date): Promise<SeededRefs> {
@@ -226,24 +179,29 @@ async function seedWorld(userId: string, world: WorldSpec, now: Date): Promise<S
   world.workouts?.forEach(w => w.exercises.forEach(e => names.add(e.exercise)));
   const catalog = await resolveCatalog([...names]);
 
-  let planId: string | null = null;
+  let planId: string | undefined;
   if (world.plan !== undefined) {
-    const [plan] = await db
-      .insert(workoutPlans)
-      .values({
-        userId,
-        name: world.plan.name,
-        planJson: planJson(world, catalog),
-        status: 'active',
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning({ id: workoutPlans.id });
-    planId = plan!.id;
+    const planJson = buildPlanJson({
+      goal: world.profile?.fitnessGoal ?? 'General fitness',
+      trainingStyle: 'balanced strength training',
+      progressionRules: [],
+      sessions: world.plan.sessions.map(session => ({
+        key: session.key,
+        title: session.title ?? session.key,
+        exercises: session.exercises.map(ex => ({
+          exerciseId: catalog.get(ex.exercise)!.id,
+          exerciseName: ex.exercise,
+          sets: ex.sets,
+          reps: ex.reps ?? '8-10',
+          ...(ex.weight !== undefined ? { weight: ex.weight } : {}),
+        })),
+      })),
+    });
+    planId = await insertActivePlan(userId, world.plan.name, planJson, now);
   }
 
   for (const workout of world.workouts ?? []) {
-    const seeded = await seedWorkout(userId, workout, planId, catalog, now);
+    const seeded = await seedWorldWorkout(userId, workout, planId, catalog, now);
     if (workout.ref !== undefined) {
       refs.workouts[workout.ref] = seeded;
     }
@@ -562,14 +520,11 @@ async function advance(userId: string, ms: number): Promise<void> {
 export function createLiveDb(): LiveDb {
   return {
     async userIdByTelegram(telegramId) {
-      const [row] = await db
-        .select({ userId: userAccounts.userId })
-        .from(userAccounts)
-        .where(and(eq(userAccounts.provider, 'telegram'), eq(userAccounts.providerUserId, String(telegramId))));
-      if (row === undefined) {
+      const user = await new DrizzleUserRepository().findByProvider('telegram', String(telegramId));
+      if (user === null) {
         throw new Error(`No user is registered under Telegram id ${telegramId}`);
       }
-      return row.userId;
+      return user.id;
     },
     seedWorld,
     snapshot,
@@ -601,11 +556,7 @@ export function createLiveDb(): LiveDb {
     },
     advance,
     async openAgentSessionId(userId) {
-      const [row] = await db
-        .select({ id: agentSessions.id })
-        .from(agentSessions)
-        .where(and(eq(agentSessions.userId, userId), isNull(agentSessions.closedAt)));
-      return row?.id ?? null;
+      return (await new AgentSessionRepository().findOpenByUserId(userId))?.id ?? null;
     },
   };
 }

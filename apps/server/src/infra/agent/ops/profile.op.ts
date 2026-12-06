@@ -8,6 +8,7 @@ import {
   FIELD_HINTS,
   FIELD_LABELS,
   fieldValidators,
+  isProfileFieldMissing,
   type ProfileDataKey,
   REQUIRED_FIELDS,
   validateExtractedFields,
@@ -110,10 +111,7 @@ export async function completeRegistrationOp(deps: ProfileOpDeps, ctx: { userId:
     return systemError(`Error: user not found (id: ${ctx.userId}).`);
   }
 
-  const missing = REQUIRED_FIELDS.filter(k => {
-    const v = user[k];
-    return v === undefined || v === null || v === '';
-  });
+  const missing = REQUIRED_FIELDS.filter(k => isProfileFieldMissing(user, k));
   if (missing.length > 0) {
     return userError(`Cannot complete registration — still missing: ${missing.map(k => FIELD_LABELS[k]).join(', ')}.`);
   }

@@ -91,6 +91,15 @@ export const REQUIRED_FIELDS: readonly ProfileDataKey[] = [
   'fitnessGoal',
 ];
 
+/** A profile field is missing when it is absent, null or empty — the one test registration and its prompt share. */
+export function isProfileFieldMissing(
+  values: Partial<Record<ProfileDataKey, unknown>> | null,
+  key: ProfileDataKey,
+): boolean {
+  const value = values?.[key];
+  return value === undefined || value === null || value === '';
+}
+
 /** Short validation hints for invalid fields (e.g. "age: 10–120 years"). */
 export const FIELD_HINTS: Record<ProfileDataKey, string> = {
   age: '10–120 years',

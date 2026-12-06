@@ -252,7 +252,7 @@ async function promptMessages(prompt: unknown): Promise<unknown[]> {
   return out;
 }
 
-describe('AgentSdkRuntime', () => {
+describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
   const dirs: string[] = [];
   afterAll(() => {
     for (const d of dirs) {

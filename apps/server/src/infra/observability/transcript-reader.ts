@@ -1,7 +1,7 @@
 /**
  * Read-only fetches for `print-transcript` — the one command that reconstructs a run or a
  * session from the durable record this plan built (conversation_runs/conversation_turns from Tasks
- * 1–3, llm_calls/prompt_blobs from Tasks 4–6). No writes; INV-LLM-001 is unaffected (this never
+ * 1–3, llm_calls/prompt_blobs from Tasks 4–6). No writes; INV-CONV-009 is unaffected (this never
  * builds a prompt, it prints one that already happened).
  */
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
