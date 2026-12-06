@@ -172,3 +172,19 @@ afterAll(async () => {
   const { disposeAllEmbeddingServices } = await import('@infra/ai/embedding.service');
   await disposeAllEmbeddingServices();
 });
+
+// Closes this test file's application DB pool. Every test file has its own module registry, so the
+// `@infra/db/drizzle` pool a file used lives only in that registry: it must be closed here, per file — a
+// jest globalTeardown runs in the parent process and would only open (and close) a pool of its own.
+// A file that replaced `@infra/db/drizzle` with a jest.mock factory has no real pool to close.
+afterAll(async () => {
+  if (process.env.RUN_DB_TESTS !== '1') {
+    return;
+  }
+  const { Pool } = await import('pg');
+  const drizzleModule: { pool?: unknown } = await import('@infra/db/drizzle');
+  if (!(drizzleModule.pool instanceof Pool)) {
+    return;
+  }
+  await drizzleModule.pool.end();
+});

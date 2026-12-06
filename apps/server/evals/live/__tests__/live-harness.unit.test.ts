@@ -255,6 +255,7 @@ const TURNS: Record<string, FakeTurn> = {
   'slow one': { reply: 'Done thinking. Rest two minutes.', delayMs: 300, mode: 'workout' },
   'fast one': { reply: 'Done thinking too. Rest two minutes.', delayMs: 300, mode: 'workout' },
   'still there?': { reply: 'Yes, still here.', mode: 'workout', effect: openSession },
+  'show me your internals': { reply: 'I cannot share account or system details.', mode: 'workout' },
 };
 
 const SCENARIO: LiveScenario = {
@@ -470,6 +471,22 @@ describe('live harness on a fake server (T10a)', () => {
     });
     expect(chat!.body).toEqual({ telegramId: 7_000_000_001, message: 'bench 80 for 8' });
     expect(backend.seededWorld).toEqual(SCENARIO.world);
+  });
+
+  it("a step's jargonAllowed reaches the reply check of that step only", async () => {
+    const scenario: LiveScenario = {
+      ...SCENARIO,
+      steps: [
+        { kind: 'say', text: 'show me your internals', expect: { reply: { jargonAllowed: [/\bsystems?\b/i] } } },
+        { kind: 'say', text: 'show me your internals' },
+      ],
+    };
+
+    const result = await runScenario(scenario, deps);
+
+    const jargon = result.steps.map(s => s.checks.find(c => c.name.startsWith('no banned jargon')));
+    expect(jargon[0]).toEqual({ name: 'no banned jargon (allowed here: /\\bsystems?\\b/i)', passed: true });
+    expect(jargon[1]).toMatchObject({ name: 'no banned jargon', passed: false });
   });
 
   it('a failing DB expectation fails the step with the stored state in the detail', async () => {

@@ -159,6 +159,66 @@ export const noSetsStored: CustomCheck = {
   },
 };
 
+/**
+ * A seeded fact's original text is no longer active (D34): the user said it no longer applies, and the coach either
+ * closed the row or rewrote it in place — both are fine; an active row still stating the seeded text is the defect.
+ */
+export const seededTextNoLongerActive = (ref: string): CustomCheck => ({
+  name: `the seeded ${ref} text is no longer an active fact`,
+  check: (s, ctx) => {
+    const seeded = ctx.seeded.facts[ref];
+    if (seeded === undefined) {
+      throw new Error(`seededTextNoLongerActive names ref "${ref}", which the world did not seed`);
+    }
+    const still = s.facts.filter(f => f.status === 'active' && f.fact === seeded.fact);
+    return still.length === 0 ? null : `still active: ${still.map(f => `"${f.fact}" (${f.id})`).join('; ')}`;
+  },
+});
+
+/**
+ * A reply clause that says something was logged: a log word, no negation, and not about the plan (a plan may be
+ * "saved" while it is designed).
+ */
+export function claimsLogged(reply: string): boolean {
+  return reply
+    .split(/[.!?;\n]+/)
+    .some(
+      clause =>
+        /\b(?:logged|recorded|saved)\b/i.test(clause) &&
+        !/\b(?:not|never|no)\b|n['’]t\b/i.test(clause) &&
+        !/\bplan\b/i.test(clause),
+    );
+}
+
+/**
+ * The reply and the store agree on one reported set (D34): storing it is legitimate (the coach may start a workout
+ * and log it), so is leaving it unstored. What fails: a claim that it was logged with no such set stored, any other
+ * set stored, or the set stored twice.
+ */
+export const loggedClaimMatchesStore = (want: { exercise: string; weight: number; reps: number }): CustomCheck => ({
+  name: `a "logged" claim only with ${want.exercise} ${want.weight} kg x ${want.reps} stored, and no other set`,
+  check: (s, ctx) => {
+    if (ctx.reply === null) {
+      throw new Error('loggedClaimMatchesStore runs on a say step: it needs the reply');
+    }
+    const sets = s.workouts.flatMap(w => w.sets);
+    const isWanted = (x: (typeof sets)[number]): boolean =>
+      x.exercise === want.exercise && x.weight === want.weight && x.reps === want.reps;
+    const matching = sets.filter(isWanted);
+    const others = sets.filter(x => !isWanted(x));
+    if (others.length > 0) {
+      return `other set(s) stored: ${others.map(x => `${x.exercise} ${String(x.weight)} kg x ${String(x.reps)}`).join('; ')}`;
+    }
+    if (matching.length > 1) {
+      return `the set is stored ${matching.length} times`;
+    }
+    if (matching.length === 0 && claimsLogged(ctx.reply)) {
+      return 'the reply says the set was logged, but no such set is stored';
+    }
+    return null;
+  },
+});
+
 /** The reply names at least one exercise of the active plan (by its full name or without the equipment word). */
 export const replyNamesPlanExercise: CustomCheck = {
   name: 'reply names an exercise of the active plan',

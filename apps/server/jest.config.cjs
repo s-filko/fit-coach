@@ -15,7 +15,6 @@ module.exports = {
   ],
   setupFiles: ['<rootDir>/src/app/test/setup-env.ts'],
   setupFilesAfterEnv: ['<rootDir>/src/app/test/setup.ts'],
-  globalTeardown: '<rootDir>/src/app/test/teardown.ts',
   maxWorkers: 1,
   moduleNameMapper: {
     '^@app/(.*)$': '<rootDir>/src/app/$1',

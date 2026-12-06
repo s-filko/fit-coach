@@ -109,7 +109,7 @@ async function sayStep(
     state.lastReply = reply;
     const language = (await deps.db.snapshot(state.userId)).profile.languageCode;
     record.language = language;
-    record.checks.push(...replyChecks(reply, language), ...turnChecks(expect, reply, run));
+    record.checks.push(...replyChecks(reply, language, expect.reply?.jargonAllowed), ...turnChecks(expect, reply, run));
   } else if (res.errorCode !== undefined) {
     record.reply = `(error ${res.errorCode})`;
   }

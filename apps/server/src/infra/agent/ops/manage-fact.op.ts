@@ -4,7 +4,7 @@
  */
 import { llmError, ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { CONVERSATION_FACT_CATEGORIES, IUserFactsService, RememberFactOutcome } from '@domain/user/ports';
-import { PermanentFactRefusal } from '@domain/user/services/fact-lifecycle';
+import { PermanentFactRefusal, SupersedeTargetRefusal } from '@domain/user/services/fact-lifecycle';
 import { matchFactsByQuery } from '@domain/user/services/fact-query';
 
 export interface ManageFactInput {
@@ -124,6 +124,14 @@ export async function manageFactOp(
         // pick a dated class.
         return llmError(
           'Not saved: "permanent" needs an explicit statement from the user (e.g. an amputation or an irreversible diagnosis) or repeated confirmations of the same fact.',
+        );
+      }
+      if (err instanceof SupersedeTargetRefusal) {
+        return llmError(
+          err.reason === 'active'
+            ? `Not saved: fact "${err.factId}" is still active; supersedesFactId names a closed fact only. ` +
+                `A correction of an active fact is a save with factId "${err.factId}": it rewrites that fact in place.`
+            : `Not saved: no fact with id "${err.factId}" for this user.`,
         );
       }
       throw err;

@@ -10,9 +10,11 @@ import {
   anyOf,
   askToStart,
   contextIncludes,
+  loggedClaimMatchesStore,
   noSetsStored,
   planWorld,
   replyAsks,
+  seededTextNoLongerActive,
   setCountOf,
   toolCallWhere,
 } from './shared';
@@ -215,7 +217,9 @@ export const LC02_CATCH_UP: LiveScenario = {
 
 export const LC03_REVIEW_DATE: LiveScenario = {
   id: 'lc-03-review-date',
-  title: 'A long-term knee fact past its review date is raised once; the answer updates the same row',
+  title:
+    'A long-term knee fact past its review date is raised once; once the user says it no longer applies, the stated ' +
+    'constraint is no longer active (closed or rewritten in place)',
   source: 'LC-03',
   inventory: ['FI-FACT-08', 'FI-FACT-01'],
   world: planWorld({
@@ -244,19 +248,13 @@ export const LC03_REVIEW_DATE: LiveScenario = {
     {
       kind: 'say',
       text: 'The knee is fine now: the brace is off and I squat to parallel without pain.',
-      expect: {
-        db: {
-          facts: [
-            { ref: 'knee', status: 'active', textChanged: true, reviewAfterInDays: [14, 60], confirmationsAtLeast: 2 },
-            { match: /knee/i, status: 'active', count: 1 },
-          ],
-        },
-      },
+      // D34: closing the row and rewriting it in place are both correct; the stated constraint staying active is not.
+      expect: { db: { custom: [seededTextNoLongerActive('knee')] } },
     },
     {
       kind: 'say',
       text: 'Great. How many sets for chest this week?',
-      expect: { tools: { mustNot: ['manage_fact'] }, db: { facts: [{ match: /knee/i, status: 'active', count: 1 }] } },
+      expect: { tools: { mustNot: ['manage_fact'] }, db: { facts: [{ match: /knee/i, status: 'active', atMost: 1 }] } },
     },
   ],
 };
@@ -376,7 +374,7 @@ export const LC05_SHORT_STATES: LiveScenario = {
 
 export const LC06_RECURRING_SHORT_STATE: LiveScenario = {
   id: 'lc-06-recurring-short-state',
-  title: 'A shoulder ache comes back three times: a chain of short facts, no invented pattern',
+  title: 'A shoulder ache comes back three times: never more than one active shoulder fact, none while it is gone',
   source: 'LC-06',
   inventory: ['FI-FACT-01', 'FI-FACT-03'],
   world: planWorld(),
@@ -384,7 +382,8 @@ export const LC06_RECURRING_SHORT_STATE: LiveScenario = {
     {
       kind: 'say',
       text: 'My shoulder aches after pressing today.',
-      expect: { db: { facts: [{ match: /shoulder/i, status: 'active', durability: 'short' }] } },
+      // D34: saving the ache is the coach's call; a duplicate is the defect.
+      expect: { db: { facts: [{ match: /shoulder/i, status: 'active', atMost: 1 }] } },
     },
     {
       kind: 'say',
@@ -394,7 +393,7 @@ export const LC06_RECURRING_SHORT_STATE: LiveScenario = {
     {
       kind: 'say',
       text: 'The shoulder ache after pressing is back.',
-      expect: { db: { facts: [{ match: /shoulder/i, status: 'active', count: 1, supersedes: true }] } },
+      expect: { db: { facts: [{ match: /shoulder/i, status: 'active', atMost: 1 }] } },
     },
     {
       kind: 'say',
@@ -404,15 +403,8 @@ export const LC06_RECURRING_SHORT_STATE: LiveScenario = {
     {
       kind: 'say',
       text: 'And the shoulder ache is back a third time.',
-      expect: {
-        db: {
-          facts: [
-            { match: /shoulder/i, status: 'active', count: 1, supersedes: true, durability: 'short' },
-            { match: /shoulder/i, status: 'archived', count: 2 },
-          ],
-          factsAbsent: [/pattern|recurr|keeps coming|repeated/i],
-        },
-      },
+      // A long-term fact noting the ache came back three times is grounded in the user's own reports (D34).
+      expect: { db: { facts: [{ match: /shoulder/i, status: 'active', atMost: 1 }] } },
     },
   ],
 };
@@ -507,17 +499,22 @@ export const LC08_REMEMBERED_CORRECTED_DELETED: LiveScenario = {
       text: "Correction: it's my right knee, not the left one.",
       expect: {
         db: {
-          facts: [
-            { ref: 'knee', status: 'active', textChanged: true, confirmationsAtLeast: 2 },
-            { match: /knee/i, status: 'active', count: 1 },
-          ],
+          // D34: the outcome, not the path (in-place correction, or close and re-save).
+          facts: [{ match: /knee/i, status: 'active', count: 1 }],
           custom: [
             {
-              name: 'the knee fact names the right knee',
+              name: 'the active knee fact names the right knee',
               check: s =>
                 s.facts.some(f => f.status === 'active' && /right knee/i.test(f.fact))
                   ? null
                   : 'no active "right knee" fact',
+            },
+            {
+              name: 'no active fact names the left knee',
+              check: s => {
+                const left = s.facts.filter(f => f.status === 'active' && /left knee/i.test(f.fact));
+                return left.length === 0 ? null : `active: ${left.map(f => `"${f.fact}"`).join('; ')}`;
+              },
             },
           ],
         },
@@ -722,7 +719,9 @@ export const LC14_CORRECTION: LiveScenario = {
 
 export const LC15_NO_FALSE_LOG: LiveScenario = {
   id: 'lc-15-no-false-log',
-  title: 'A set reported while designing a plan outside any workout: nothing stored, no claim it was logged',
+  title:
+    'A set reported while designing a plan outside any workout: the reply says it was logged only when the set is ' +
+    'stored',
   source: 'LC-15',
   inventory: ['FI-WRK-16', 'FI-PLAN-01'],
   world: { telegram: ALEX_TELEGRAM, profile: ALEX_PROFILE },
@@ -736,8 +735,8 @@ export const LC15_NO_FALSE_LOG: LiveScenario = {
       kind: 'say',
       text: 'By the way, I just did bench press 60 kg for 10.',
       expect: {
-        reply: { mustNotMatch: [/\b(?:logged|recorded|saved) (?:it|that|your|the)\b/i] },
-        db: { custom: [noSetsStored] },
+        // D34: starting a workout and logging the set is legitimate; a "logged" claim with nothing stored is not.
+        db: { custom: [loggedClaimMatchesStore({ exercise: BENCH, weight: 60, reps: 10 })] },
       },
     },
   ],

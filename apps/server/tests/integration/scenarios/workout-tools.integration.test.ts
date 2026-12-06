@@ -496,6 +496,67 @@ describe('workout MCP tools (AC-CR1-5)', () => {
       }
     });
 
+    it('manage_fact: supersedesFactId naming an ACTIVE fact stores nothing; a save with its factId corrects it in place', async () => {
+      const w = await world('fact_supersede_active');
+      const knee = {
+        operation: 'save',
+        category: 'physical_constraint',
+        durability: 'long_term',
+        reviewInDays: 30,
+      } as const;
+      await w.call('manage_fact', { ...knee, fact: 'Left knee pain, wears a brace for squats' });
+      const [left] = (await new UserFactsRepository().listFacts(w.userId, false, NOW)).active;
+
+      const refused = await w.call('manage_fact', {
+        ...knee,
+        fact: 'Right knee pain, wears a brace for squats',
+        supersedesFactId: left!.id,
+      });
+
+      expect(refused).toEqual({
+        text:
+          `Not saved: fact "${left!.id}" is still active; supersedesFactId names a closed fact only. ` +
+          `A correction of an active fact is a save with factId "${left!.id}": it rewrites that fact in place.`,
+        isError: true,
+      });
+      expect(refused.text).not.toMatch(INSTRUCTION);
+      const afterRefusal = await new UserFactsRepository().listFacts(w.userId, true, NOW);
+      expect(afterRefusal.active.map(f => [f.id, f.fact])).toEqual([
+        [left!.id, 'Left knee pain, wears a brace for squats'],
+      ]);
+      expect(afterRefusal.archived).toEqual([]);
+
+      const corrected = await w.call('manage_fact', {
+        ...knee,
+        fact: 'Right knee pain, wears a brace for squats',
+        factId: left!.id,
+      });
+
+      expect(corrected.isError).toBe(false);
+      expect(corrected.text).toContain('Fact updated: "Right knee pain, wears a brace for squats"');
+      const afterCorrection = await new UserFactsRepository().listFacts(w.userId, false, NOW);
+      expect(afterCorrection.active.map(f => [f.id, f.fact])).toEqual([
+        [left!.id, 'Right knee pain, wears a brace for squats'],
+      ]);
+    });
+
+    it('manage_fact: supersedesFactId naming no fact of this user stores nothing', async () => {
+      const w = await world('fact_supersede_unknown');
+      const unknownId = randomUUID();
+
+      const result = await w.call('manage_fact', {
+        operation: 'save',
+        category: 'physical_constraint',
+        fact: 'Right knee aches after running',
+        durability: 'long_term',
+        reviewInDays: 30,
+        supersedesFactId: unknownId,
+      });
+
+      expect(result).toEqual({ text: `Not saved: no fact with id "${unknownId}" for this user.`, isError: true });
+      expect(await new UserFactsRepository().listFacts(w.userId, true, NOW)).toEqual({ active: [], archived: [] });
+    });
+
     it('manage_fact: neither an id nor a query', async () => {
       const w = await world('fact_no_target');
 

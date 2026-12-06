@@ -29,10 +29,14 @@ export interface FactToolsParams {
 export function buildFactTools({ userId, deps }: FactToolsParams) {
   const manageFact = tool(
     'manage_fact',
-    'Save, retract or delete a durable fact about the user. Retract/delete take factId from list_facts or factQuery.',
+    'Save, retract or delete a durable fact about the user. Save with factId corrects an active fact in place; retract/delete take factId from list_facts or factQuery.',
     {
       operation: z.enum(['save', 'retract', 'delete']),
-      factId: z.string().uuid().optional(),
+      factId: z
+        .string()
+        .uuid()
+        .optional()
+        .describe('save: id of an active fact to correct in place (from list_facts); retract/delete: the target fact.'),
       factQuery: z.string().min(3).optional().describe('Distinctive words of the fact, when no factId is known.'),
       category: z.enum(CONVERSATION_FACT_CATEGORIES).optional().describe('save: fact category.'),
       fact: z.string().min(3).optional().describe('save: the fact in one sentence.'),
@@ -44,7 +48,7 @@ export function buildFactTools({ userId, deps }: FactToolsParams) {
       onExpiry: z.enum(['forget', 'ask_once']).optional().describe('save, short: what happens on expiry.'),
       context: z.string().optional().describe('save: how the fact was learned.'),
       explicitPermanent: z.boolean().optional().describe('save, permanent: the user stated irreversibility.'),
-      supersedesFactId: z.string().uuid().optional().describe('save: id of the closed fact this replaces.'),
+      supersedesFactId: z.string().uuid().optional().describe('save: id of a closed fact this new statement replaces.'),
     },
     args =>
       guarded(log, { userId }, 'manage_fact', async () => {

@@ -209,7 +209,8 @@ From `apps/server` (full list in `package.json`):
   - `docker compose up -d db` (from the repo root)
   - `npm run test:integration` (sets `RUN_DB_TESTS=1`; `DB_NAME` in `.env.test` must end in `_test`)
 - The shared test setup resets the schema and applies every `drizzle/*.sql` migration only with `RUN_DB_TESTS=1`
-  (see `src/app/test/setup.ts`); the teardown closes the pool only with `RUN_DB_TESTS=1` (`src/app/test/teardown.ts`).
+  (see `src/app/test/setup.ts`); with `RUN_DB_TESTS=1` the same file closes each test file's
+  `@infra/db/drizzle` pool in `afterAll` (the pool lives in that file's module registry, so there is no global teardown).
 - A suite that needs a database of its own (a migration or a cross-database copy) creates and drops a throwaway
   database whose name ends in `_test` (e.g. `tests/integration/database/runtime-cleanup-migration.integration.test.ts`).
 

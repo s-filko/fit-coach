@@ -10,7 +10,12 @@ import type {
   UserFact,
 } from '@domain/user/ports';
 import { computeFactKey } from '@domain/user/services/fact-key';
-import { closureMoment, isActiveForPrompt, resolveLifecycle } from '@domain/user/services/fact-lifecycle';
+import {
+  closureMoment,
+  isActiveForPrompt,
+  resolveLifecycle,
+  SupersedeTargetRefusal,
+} from '@domain/user/services/fact-lifecycle';
 
 import { db } from '@infra/db/drizzle';
 import { userFacts } from '@infra/db/schema';
@@ -169,6 +174,17 @@ export class UserFactsRepository implements IUserFactsService {
     now: Date,
     sourceTurnId?: string,
   ): Promise<RememberFactOutcome> {
+    // claude-runtime-r1 live finding (2026-12-06): the link names only a CLOSED fact of this user. Checked once,
+    // before any write and on every branch below — an active target would leave two active rows for one subject.
+    if (input.supersedesFactId !== undefined) {
+      const target = await this.rowById(userId, input.supersedesFactId);
+      if (target === null) {
+        throw new SupersedeTargetRefusal('not_found', input.supersedesFactId);
+      }
+      if (target.status === 'active') {
+        throw new SupersedeTargetRefusal('active', input.supersedesFactId);
+      }
+    }
     const factKey = computeFactKey(input.fact);
     // A correction references the row by id (the corrected text normalises to a
     // NEW key); without an id, the key lookup is the dedupe.

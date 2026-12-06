@@ -128,6 +128,28 @@ describe('reply properties', () => {
     });
   });
 
+  it('jargon: a step may exempt named list entries; every other entry still applies', () => {
+    const reply = 'I cannot share account or system details. Shall we plan the week?';
+    expect(jargonCheck(reply)).toMatchObject({ passed: false, detail: expect.stringContaining('"system"') });
+    expect(jargonCheck(reply, [/\bsystems?\b/i])).toEqual({
+      name: 'no banned jargon (allowed here: /\\bsystems?\\b/i)',
+      passed: true,
+    });
+    // The exemption is for that entry only: Markdown in the same reply still fails.
+    expect(jargonCheck(`**${reply}**`, [/\bsystems?\b/i])).toMatchObject({
+      passed: false,
+      detail: '"**" (\\*\\*|^#{1,6} |^\\|.*\\|$)',
+    });
+    expect(replyChecks(reply, 'en', [/\bsystems?\b/i]).filter(c => !c.passed)).toEqual([]);
+  });
+
+  it('jargon: an exemption that is not a list entry (or differs in flags) is a loud error', () => {
+    expect(() => jargonCheck('ok', [/\bsystem\b/i])).toThrow(
+      'jargonAllowed names /\\bsystem\\b/i, which is not one of JARGON_PATTERNS',
+    );
+    expect(() => jargonCheck('ok', [/\bsystems?\b/])).toThrow('which is not one of JARGON_PATTERNS');
+  });
+
   it('replyChecks flags an empty reply', () => {
     expect(replyChecks('', 'en')[0]).toEqual({ name: 'reply not empty', passed: false, detail: 'empty reply' });
   });
@@ -208,6 +230,39 @@ describe('DB end state', () => {
       'facts /knee/i': 'durability long_term ≠ permanent',
       'no fact row /sleeps/i': 'archived/user_deleted: "Sleeps 6 hours"',
     });
+  });
+
+  it('facts atMost: zero or up to the bound pass, more fail; the matching rows are still checked', () => {
+    const shoulder = (id: string, status: FactView['status'] = 'active'): FactView =>
+      fact({ id, fact: `Shoulder ache ${id}`, status, durability: 'short' });
+    const atMostOne = { facts: [{ match: /shoulder/i, status: 'active' as const, atMost: 1 }] };
+
+    expect(dbChecks(snapshot(), atMostOne, ctx(), NOW)).toEqual([
+      { name: 'facts /shoulder/i [active] at most 1', passed: true },
+    ]);
+    expect(
+      failures(dbChecks(snapshot({ facts: [shoulder('a'), shoulder('b', 'archived')] }), atMostOne, ctx(), NOW)),
+    ).toEqual({});
+    expect(failures(dbChecks(snapshot({ facts: [shoulder('a'), shoulder('b')] }), atMostOne, ctx(), NOW))).toEqual({
+      'facts /shoulder/i [active] at most 1':
+        'expected at most 1 row(s), found 2 (active: "Shoulder ache a"; active: "Shoulder ache b")',
+    });
+    expect(
+      failures(
+        dbChecks(
+          snapshot({ facts: [shoulder('a')] }),
+          { facts: [{ match: /shoulder/i, status: 'active', atMost: 1, durability: 'long_term' }] },
+          ctx(),
+          NOW,
+        ),
+      ),
+    ).toEqual({ 'facts /shoulder/i [active] at most 1': 'durability short ≠ long_term' });
+  });
+
+  it('facts: count and atMost together is a loud error', () => {
+    expect(() => dbChecks(snapshot(), { facts: [{ match: /knee/i, count: 1, atMost: 1 }] }, ctx(), NOW)).toThrow(
+      'fact expectation facts /knee/i sets both count and atMost',
+    );
   });
 
   it('a ref the world did not seed is a loud error, not a pass', () => {

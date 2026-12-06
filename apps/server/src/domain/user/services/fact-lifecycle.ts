@@ -53,6 +53,25 @@ export class PermanentFactRefusal extends Error {
   }
 }
 
+/**
+ * Thrown when `supersedesFactId` does not name a CLOSED fact of the same user: `active` — the target is still
+ * active (a correction of an active fact rewrites it in place via `factId`); `not_found` — no such fact for this
+ * user (unknown id, or another user's fact). Nothing is written.
+ */
+export class SupersedeTargetRefusal extends Error {
+  constructor(
+    readonly reason: 'active' | 'not_found',
+    readonly factId: string,
+  ) {
+    super(
+      reason === 'active'
+        ? `supersedesFactId "${factId}" names an active fact; only a closed fact can be superseded`
+        : `supersedesFactId "${factId}" names no fact of this user`,
+    );
+    this.name = 'SupersedeTargetRefusal';
+  }
+}
+
 /** What the judgement side (model or tool input) asserts about one fact's lifetime. */
 export interface LifecycleAssignment {
   durability: FactDurability;

@@ -168,7 +168,11 @@ export interface RememberFactInput {
   context?: string | null;
   /** The user stated irreversibility explicitly — opens the permanent gate. */
   explicitPermanent?: boolean;
-  /** A genuinely new statement replacing a CLOSED fact — linked via supersedes_id. */
+  /**
+   * A genuinely new statement replacing a CLOSED fact of this user — linked via supersedes_id. Any other target
+   * is refused before any write with `SupersedeTargetRefusal`: `active` when it names an active fact (a
+   * correction of an active fact is `factId`), `not_found` when it names no fact of this user.
+   */
   supersedesFactId?: string;
   /** The user's supporting quote, stored with the row (fact-verification Task 5, D17/D19). */
   evidence?: string | null;
@@ -229,7 +233,8 @@ export interface IUserFactsService {
    * via supersedes_id; the closed row is never un-archived (AC-FL-3, and wave B's
    * recurrence promotion counts exactly that archive). Older evidence (input.evidenceAt,
    * defaulting to `now`) is skipped. Bounds and the `permanent` gate are applied here
-   * via `resolveLifecycle`; throws `PermanentFactRefusal` when the gate does not open.
+   * via `resolveLifecycle`; throws `PermanentFactRefusal` when the gate does not open, and
+   * `SupersedeTargetRefusal` (nothing written) when `supersedesFactId` does not name a closed fact of this user.
    */
   rememberFact(
     userId: string,

@@ -1,6 +1,8 @@
+import { randomUUID } from 'crypto';
+
 import { eq } from 'drizzle-orm';
 
-import { PermanentFactRefusal } from '../../../src/domain/user/services/fact-lifecycle';
+import { PermanentFactRefusal, SupersedeTargetRefusal } from '../../../src/domain/user/services/fact-lifecycle';
 import { UserFactsRepository } from '../../../src/infra/db/repositories/user-facts.repository';
 import { DrizzleUserRepository } from '../../../src/infra/db/repositories/user.repository';
 import { db } from '../../../src/infra/db/drizzle';
@@ -594,6 +596,137 @@ describe('UserFactsRepository – integration', () => {
       if (replaced.outcome !== 'created') return;
       expect(replaced.fact.supersedesId).toBe(closedId);
       expect(replaced.fact.id).not.toBe(closedId); // a NEW row — the closed one keeps its history
+    });
+
+    /**
+     * claude-runtime-r1 live finding (2026-12-06): `supersedesFactId` names only an ARCHIVED fact of the same user.
+     * Pointing it at an active fact used to create a second active row linked to a fact that was never closed (two
+     * active knee facts). The write is refused with `SupersedeTargetRefusal` and nothing is stored.
+     */
+    describe('supersedesFactId must name a closed fact of this user', () => {
+      const T0 = new Date('2026-12-06T10:00:00Z');
+      const T1 = new Date('2026-12-06T10:05:00Z');
+
+      async function rowsOf(userId: string) {
+        return db.select().from(userFactsTable).where(eq(userFactsTable.userId, userId));
+      }
+
+      it('an ACTIVE target is refused (reason "active"): no row is written, the active fact is untouched', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_active' }));
+        const seeded = await repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Left knee pain, wears a brace for squats',
+            durability: 'long_term',
+            reviewInDays: 30,
+          },
+          T0,
+        );
+        if (seeded.outcome !== 'created') throw new Error('expected created');
+        const before = await rowsOf(user.id);
+
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Right knee pain, wears a brace for squats',
+            durability: 'long_term',
+            reviewInDays: 30,
+            supersedesFactId: seeded.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'active', factId: seeded.fact.id });
+        expect(await rowsOf(user.id)).toEqual(before);
+      });
+
+      it('an id with no fact at all is refused (reason "not_found"): nothing is written', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_unknown' }));
+        const unknownId = randomUUID();
+
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Right knee aches after running',
+            durability: 'long_term',
+            reviewInDays: 30,
+            supersedesFactId: unknownId,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'not_found', factId: unknownId });
+        expect(await rowsOf(user.id)).toEqual([]);
+      });
+
+      it("another user's CLOSED fact is refused as not found: nothing is written for either user", async () => {
+        const owner = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_owner' }));
+        const other = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_other' }));
+        const owned = await repository.rememberFact(
+          owner.id,
+          { category: 'physical_constraint', fact: 'Sore wrist on push-ups', durability: 'short', ttlDays: 7 },
+          T0,
+        );
+        if (owned.outcome !== 'created') throw new Error('expected created');
+        await repository.retractFact(owner.id, { factId: owned.fact.id }, T0);
+        const ownerBefore = await rowsOf(owner.id);
+
+        const attempt = repository.rememberFact(
+          other.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Sore wrist on push-ups again',
+            durability: 'short',
+            ttlDays: 7,
+            supersedesFactId: owned.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'not_found', factId: owned.fact.id });
+        expect(await rowsOf(other.id)).toEqual([]);
+        expect(await rowsOf(owner.id)).toEqual(ownerBefore);
+      });
+
+      it('the re-open path is checked too: a closed key re-stated with the id of an ACTIVE fact is refused', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_reopen_active' }));
+        const closed = await repository.rememberFact(
+          user.id,
+          { category: 'physical_constraint', fact: 'Lower back tightness', durability: 'short', ttlDays: 7 },
+          T0,
+        );
+        const active = await repository.rememberFact(
+          user.id,
+          { category: 'physical_constraint', fact: 'Tight hamstrings', durability: 'long_term', reviewInDays: 30 },
+          T0,
+        );
+        if (closed.outcome !== 'created' || active.outcome !== 'created') throw new Error('expected created');
+        await repository.retractFact(user.id, { factId: closed.fact.id }, T0);
+        const before = await rowsOf(user.id);
+
+        // The same key as the closed row (the archived branch), but the link names the ACTIVE row.
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Lower back tightness',
+            durability: 'short',
+            ttlDays: 7,
+            supersedesFactId: active.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'active', factId: active.fact.id });
+        expect(await rowsOf(user.id)).toEqual(before);
+      });
     });
   });
 

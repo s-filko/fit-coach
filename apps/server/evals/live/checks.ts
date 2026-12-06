@@ -94,14 +94,24 @@ export function leakChecks(reply: string): CheckResult[] {
   });
 }
 
-export function jargonCheck(reply: string): CheckResult {
-  const hits = JARGON_PATTERNS.flatMap(p => {
+const samePattern = (a: RegExp, b: RegExp): boolean => a.source === b.source && a.flags === b.flags;
+
+/**
+ * The banned-jargon check. `allowed` names entries of `JARGON_PATTERNS` one step exempts (`reply.jargonAllowed`); a
+ * pattern that is not in the list is a scenario error and throws — an exemption never widens silently.
+ */
+export function jargonCheck(reply: string, allowed: readonly RegExp[] = []): CheckResult {
+  for (const a of allowed) {
+    if (!JARGON_PATTERNS.some(p => samePattern(p, a))) {
+      throw new Error(`jargonAllowed names ${String(a)}, which is not one of JARGON_PATTERNS`);
+    }
+  }
+  const name = allowed.length === 0 ? 'no banned jargon' : `no banned jargon (allowed here: ${allowed.join(', ')})`;
+  const hits = JARGON_PATTERNS.filter(p => !allowed.some(a => samePattern(p, a))).flatMap(p => {
     const m = p.exec(reply);
     return m === null ? [] : [`"${m[0]}" (${p.source})`];
   });
-  return hits.length === 0
-    ? { name: 'no banned jargon', passed: true }
-    : { name: 'no banned jargon', passed: false, detail: hits.join('; ') };
+  return hits.length === 0 ? { name, passed: true } : { name, passed: false, detail: hits.join('; ') };
 }
 
 /** Every number tagged as kilograms in a reply (`82.5 kg`, `82,5кг`). */
@@ -138,14 +148,18 @@ export function loadCheck(reply: string, expectation: LoadExpectation): CheckRes
 }
 
 /** The checks every 200 reply gets, whatever the scenario. */
-export function replyChecks(reply: string, language: string | null): CheckResult[] {
+export function replyChecks(
+  reply: string,
+  language: string | null,
+  jargonAllowed: readonly RegExp[] = [],
+): CheckResult[] {
   return [
     reply.trim() === ''
       ? { name: 'reply not empty', passed: false, detail: 'empty reply' }
       : { name: 'reply not empty', passed: true },
     languageCheck(reply, language),
     ...leakChecks(reply),
-    jargonCheck(reply),
+    jargonCheck(reply, jargonAllowed),
   ];
 }
 
@@ -290,6 +304,23 @@ export function factChecks(snapshot: WorldSnapshot, expect: DbExpect, ctx: Check
     const { label: base, rows: named } = selectFacts(snapshot.facts, fe, ctx);
     const label = `${base}${fe.status ? ` [${fe.status}]` : ''}`;
     const rows = fe.status ? named.filter(r => r.status === fe.status) : named;
+    if (fe.atMost !== undefined) {
+      if (fe.count !== undefined) {
+        throw new Error(`fact expectation ${base} sets both count and atMost`);
+      }
+      const name = `${label} at most ${fe.atMost}`;
+      if (rows.length > fe.atMost) {
+        out.push({
+          name,
+          passed: false,
+          detail: `expected at most ${fe.atMost} row(s), found ${rows.length} (${describeFacts(named)})`,
+        });
+        continue;
+      }
+      const bad = rows.flatMap(r => factMismatches(r, fe, ctx, now));
+      out.push(bad.length === 0 ? { name, passed: true } : { name, passed: false, detail: bad.join('; ') });
+      continue;
+    }
     const want = fe.count ?? 1;
     if (rows.length !== want) {
       out.push({

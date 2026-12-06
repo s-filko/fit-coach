@@ -247,6 +247,8 @@ export type FactExpect = FactSelector & {
   status?: 'active' | 'archived';
   /** Exactly this many rows match (default 1). */
   count?: number;
+  /** At most this many rows match — instead of `count`, never with it. Every matching row is still checked. */
+  atMost?: number;
   archivedReason?: FactView['archivedReason'];
   closedByUser?: boolean;
   durability?: FactView['durability'];
@@ -345,7 +347,16 @@ export interface TurnExpect {
   /** The run's mode. */
   mode?: CoachMode;
   tools?: { must?: string[]; mustNot?: string[]; none?: boolean };
-  reply?: { mustMatch?: RegExp[]; mustNotMatch?: RegExp[] };
+  reply?: {
+    mustMatch?: RegExp[];
+    mustNotMatch?: RegExp[];
+    /**
+     * Entries of `JARGON_PATTERNS` this step's reply may contain (e.g. "system" in a privacy refusal that names the
+     * account or system details it will not share). Each must be one of the listed patterns — same source and flags —
+     * or the check throws; every other pattern still applies.
+     */
+    jargonAllowed?: RegExp[];
+  };
   /**
    * Coaching quality (D34): recorded as advisory checks — shown in the report and handed to the judge, never failing
    * the scenario. `load` is the weight oracle's expectation for a load question (LC-16…22).
