@@ -44,7 +44,7 @@ export DB_USER DB_PASSWORD DB_NAME
 eval "$(grep -E '^(DB_USER|DB_PASSWORD|DB_NAME)=' "$ENV_FILE")"
 
 # --- Create data directory ---
-mkdir -p "data/${DEPLOY_ENV}/postgres"
+mkdir -p "data/${DEPLOY_ENV}/postgres" "data/${DEPLOY_ENV}/coach-agent"
 
 # --- Backup database (if running) ---
 if docker compose -f "$COMPOSE_FILE" -p "$PROJECT" ps db --status running -q 2>/dev/null | grep -q .; then
