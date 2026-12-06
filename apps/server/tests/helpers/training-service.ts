@@ -10,9 +10,9 @@ import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session
 /**
  * The real TrainingService over the real repositories (the local fitcoach_test database) — the one
  * place integration tests wire it. Returns the repositories too: tests seed and read through them.
- * `now` is the service's clock (D29): every domain timestamp it writes (start, begin, completion, activity, the
- * timeout cutoff) comes from it, so a suite passes the same clock its tool deps run on. `sessionRepo` may be replaced
- * (e.g. by a decorated repository that simulates a race).
+ * `now` is the service's clock (INV-TRAINING-007): every domain timestamp it writes (start, begin, completion,
+ * activity, the timeout cutoff) comes from it, so a suite passes the same clock its tool deps run on. `sessionRepo` may
+ * be replaced (e.g. by a decorated repository that simulates a race).
  */
 export function buildRealTrainingService(opts: { now: () => Date; sessionRepo?: WorkoutSessionRepository }) {
   const userRepo = new DrizzleUserRepository();

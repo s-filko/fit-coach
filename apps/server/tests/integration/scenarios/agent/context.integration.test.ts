@@ -23,7 +23,7 @@ describe('agent context loaders (AC-CR1-6b)', () => {
   const noteRows: EpisodeNote[] = [
     {
       mode: 'coach',
-      closedAt: new Date('2026-12-05T18:00:00.000Z'),
+      endedAt: new Date('2026-12-05T18:00:00.000Z'),
       note: {
         topics: ['shoulder soreness'],
         decisions: [],

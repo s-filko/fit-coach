@@ -48,7 +48,7 @@ apps/server/src/
     conversation/
       mode.ts                  # COACH_MODES (onboarding, coach, workout) + deriveMode(state) — the mode of every turn
       agent-session-rules.ts   # decideSession: resume the open agent session or close it (mode change, other workout, 3 h gap)
-      episode-note.ts          # EpisodeNote (mode, closedAt, four lists) + IEpisodeNoteSource — the last 3 ride in the coach <context>
+      episode-note.ts          # EpisodeNote (mode, endedAt = last turn, four lists) + IEpisodeNoteSource — the latest 3 by last turn ride in the coach <context>
       episode.ts               # EpisodeNoteLists, FactOperationSchema (the fact operation shape of the facts job and manage_fact)
       tool-outcome.ts          # ToolOutcome/ToolReturn — pure tool contract (ADR-0014, kept from ADR-0013 §6)
       errors.ts                # LlmUnavailableError/LimitReachedError/ThreadBusyError/UserNotFoundError/CoreError + HTTP_STATUS_BY_CODE — mapped by the bot routes

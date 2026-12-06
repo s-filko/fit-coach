@@ -7,7 +7,7 @@
  * session-close jobs still count as finished (T12d). The note job itself never writes `jobs_finished_at` or
  * `jobs_error`.
  *
- * D27 (orchestrator 2026-12-06): every model call is audited, jobs included. The job hands the calls `runJob` reports
+ * INV-LLM-008: every model call is audited, jobs included. The job hands the calls `runJob` reports
  * to the audit importer: `llm_calls` rows under a fresh run id per job execution, `job = 'note'`, the closed
  * session's id in `request.agentSessionId`, the job input as the request input, the note prompt by hash. A failed job
  * call is audited too: the calls its error carries, then one row with `error_class` / `error_message`, then the job
@@ -40,7 +40,7 @@ import {
 
 const T0 = new Date('2026-12-06T07:00:00.000Z');
 const JOB_MODEL = 'job-model-under-test';
-/** The run clock's step (D29): the latency a failed job call is recorded with. */
+/** The run clock's step (INV-CONV-010): the latency a failed job call is recorded with. */
 const CLOCK_STEP_MS = 4321;
 
 const NOTE: EpisodeNoteLists = {
@@ -99,7 +99,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     expect(stored.jobsError).toBeNull();
   });
 
-  it('audits the job model call as an llm_calls row of kind note (D27)', async () => {
+  it('audits the job model call as an llm_calls row of kind note (INV-LLM-008)', async () => {
     const userId = await newUser('audit');
     const { session } = await seedClosedSession(
       userId,
@@ -217,7 +217,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     expect(rows[0]).toMatchObject({ job: 'note', errorClass: null, response: { requestId: 'req_job_1' } });
     expect(rows[1]).toMatchObject({ job: 'note', runId: rows[0]!.runId, response: null, model: JOB_MODEL });
     expect(rows[1]!.errorMessage).toMatch(/schema/);
-    // D29: the failure row's latency is measured on the job's run clock, not the wall clock.
+    // INV-CONV-010: the failure row's latency is measured on the job's run clock, not the wall clock.
     expect(rows[1]!.latencyMs).toBe(CLOCK_STEP_MS);
   });
 
@@ -245,7 +245,7 @@ describe('episode note job (AC-CR1-12b)', () => {
       errorClass: 'AgentUnavailableError',
       errorMessage: expect.stringContaining('job model overloaded'),
     });
-    // D29: the failure row's latency is measured on the job's run clock, not the wall clock.
+    // INV-CONV-010: the failure row's latency is measured on the job's run clock, not the wall clock.
     expect(rows[1]!.latencyMs).toBe(CLOCK_STEP_MS);
   });
 

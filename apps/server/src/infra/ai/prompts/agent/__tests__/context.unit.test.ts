@@ -93,7 +93,7 @@ const COACH_DATA: CoachContextData = {
   notes: [
     {
       mode: 'coach',
-      closedAt: new Date('2026-12-05T18:00:00.000Z'),
+      endedAt: new Date('2026-12-05T18:00:00.000Z'),
       // A note stored before userState left the note (LC-05): the opening context never shows it.
       note: {
         topics: ['shoulder soreness'],
@@ -153,6 +153,21 @@ describe('AC-CR1-6b — renderOpeningContext', () => {
     expect(out).toContain('STILL MISSING:');
     expect(out).toContain('NOW (');
     expect(out.endsWith('</context>')).toBe(true);
+  });
+
+  // LC-05 (live rerun): a note is dated by its session's last turn (`endedAt`), so a conversation from four days ago
+  // reads as four days ago even when its session was closed this morning by the next message.
+  it('coach: a note from a conversation four days ago is labelled "4 days ago", not "today"', () => {
+    const fourDaysAgo = new Date(NOW.getTime() - 4 * 24 * 3_600_000);
+    const data: CoachContextData = {
+      ...COACH_DATA,
+      notes: [{ mode: 'coach', endedAt: fourDaysAgo, note: { ...COACH_DATA.notes[0]!.note } }],
+    };
+
+    const out = renderOpeningContext({ ...base, mode: 'coach', data, gapMs: 4 * 24 * 3_600_000 });
+
+    expect(out).toContain('coach (4 days ago): Topics: shoulder soreness.');
+    expect(out).not.toMatch(/coach \(today/);
   });
 
   it('a user without a stored language is said to have none', () => {

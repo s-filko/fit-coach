@@ -6,9 +6,9 @@
  * Semantic exercise search runs on a word match over real catalog rows (`catalogWithWordSearch`, as in T5/T11).
  *
  * The clock is jest's fake `Date` (timers stay real): the domain services read `Date.now()`, so every component gets
- * `now: () => new Date()` and a test moves time with `advance`. D29: every timestamp the turn writes that stale or
- * rollover logic reads (workout `started_at` / `created_at` / `last_activity_at` from `start_workout`, turns, runs,
- * agent sessions) comes from the injected run clock, never from a database default; nothing here re-stamps rows.
+ * `now: () => new Date()` and a test moves time with `advance`. INV-CONV-010: every timestamp the turn writes that
+ * stale or rollover logic reads (workout `started_at` / `created_at` / `last_activity_at` from `start_workout`, turns,
+ * runs, agent sessions) comes from the injected run clock, never from a database default; nothing here re-stamps rows.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -40,6 +40,7 @@ import {
 } from '@infra/db/schema';
 
 import { REAL_TIMER_APIS } from '../../../helpers/real-timers';
+import { type RecordingLogger, recordingLogger } from '../../../helpers/recording-logger';
 import {
   createScriptedQuery,
   type QueryRecord,
@@ -72,17 +73,12 @@ export const SCRIPTED_NOTE: EpisodeNoteLists = {
   openItems: [],
 };
 
-export interface LogLine {
-  obj: Record<string, unknown>;
-  msg: string;
-}
-
 export interface CoachTurnHarness {
   service: CoachTurnService;
   fake: ScriptedQuery;
   /** Every close job the fake job runner received. */
   jobs: RecordedJob[];
-  logs: { info: LogLine[]; warn: LogLine[]; error: LogLine[] };
+  logs: RecordingLogger;
   training: ReturnType<typeof buildRealTrainingService>;
   userFacts: UserFactsRepository;
   userService: UserService;
@@ -98,12 +94,8 @@ export function buildCoachTurnHarness(opts: { jobAnswer?: (job: RecordedJob) => 
   const fake = createScriptedQuery();
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-turn-test-'));
   const now = () => new Date();
-  const logs = { info: [] as LogLine[], warn: [] as LogLine[], error: [] as LogLine[] };
-  const logger = {
-    info: (obj: Record<string, unknown>, msg: string) => logs.info.push({ obj, msg }),
-    warn: (obj: Record<string, unknown>, msg: string) => logs.warn.push({ obj, msg }),
-    error: (obj: Record<string, unknown>, msg: string) => logs.error.push({ obj, msg }),
-  };
+  const logs = recordingLogger();
+  const { logger } = logs;
 
   const runtime = new AgentSdkRuntime({
     query: fake.query,

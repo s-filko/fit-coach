@@ -1,16 +1,16 @@
 /**
- * claude-runtime-r1 T12d (AC-CR1-12d, D21): `AgentSessionCloseJobs`, the `SessionCloseJobs` port T7b calls with every
- * closed session, over the real test database. For every session it is handed it runs the episode note job and the
- * facts job in parallel; it does not look at the close reason (RV-10: that a `cleared` session runs no close jobs is
- * `AgentSessionService`'s rule, pinned in agent-session.integration.test.ts). Both succeeded → `jobs_finished_at`.
- * A failed job → its error stored in `jobs_error`, logged at `error`, and `run` still resolves (the user's turn goes
- * on, D21); the other job's result is kept.
+ * claude-runtime-r1 T12d (AC-CR1-12d, BR-CONV-022): `AgentSessionCloseJobs`, the `SessionCloseJobs` port T7b calls with
+ * every closed session, over the real test database. For every session it is handed it runs the episode note job and
+ * the facts job in parallel; it does not look at the close reason (RV-10: that a `cleared` session runs no close jobs
+ * is `AgentSessionService`'s rule, pinned in agent-session.integration.test.ts). Both succeeded → `jobs_finished_at`. A
+ * failed job → its error stored in `jobs_error`, logged at `error`, and `run` still resolves (the user's turn goes on,
+ * BR-CONV-022); the other job's result is kept.
  * FI: BG-01, MEM-02.
  *
  * Contract fixed here (test agent 2026-12-06): `new AgentSessionCloseJobs({jobs, sessions, userFacts, model, now,
  * logger: {warn, error}})`; `jobs_error` names the failed job(s) (`note`, `facts`) with each error message; on a
- * failure `jobs_finished_at` stays null; a session without user text makes no model call and is finished. D27: each
- * job's model call is in `llm_calls` (`job` = `note` / `facts`, a run id per job execution); a failed one adds an
+ * failure `jobs_finished_at` stays null; a session without user text makes no model call and is finished. INV-LLM-008:
+ * each job's model call is in `llm_calls` (`job` = `note` / `facts`, a run id per job execution); a failed one adds an
  * error row.
  */
 import { eq } from 'drizzle-orm';
@@ -26,17 +26,11 @@ import { AgentSessionRepository } from '@infra/db/repositories/agent-session.rep
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { userFacts as userFactsTable } from '@infra/db/schema';
 
+import { recordingLogger } from '../../../helpers/recording-logger';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import {
-  fakeJobRunner,
-  jobCallRows,
-  recordingLogger,
-  type SeedLine,
-  seedClosedSession,
-  sessionRow,
-} from './agent-job-world';
+import { fakeJobRunner, jobCallRows, type SeedLine, seedClosedSession, sessionRow } from './agent-job-world';
 
 const T0 = new Date('2026-12-06T07:00:00.000Z');
 const NOW = new Date('2026-12-06T11:00:00.000Z');
@@ -122,7 +116,7 @@ describe('session close jobs (AC-CR1-12d)', () => {
       expect(stored).toMatchObject({ note: NOTE, jobsFinishedAt: NOW, jobsError: null });
       expect((await factsOf(userId)).map(f => f.fact)).toEqual(['Dumbbells at home, up to 20 kg']);
       expect(error).toEqual([]);
-      // D27: each job's model call is audited under its own run id.
+      // INV-LLM-008: each job's model call is audited under its own run id.
       const audit = await jobCallRows(session.id);
       expect(audit.map(r => r.job).sort()).toEqual(['facts', 'note']);
       expect(new Set(audit.map(r => r.runId)).size).toBe(2);

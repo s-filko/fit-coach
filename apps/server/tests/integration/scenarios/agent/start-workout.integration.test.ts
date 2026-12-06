@@ -320,7 +320,7 @@ describe('start_workout (AC-CR1-11c)', () => {
     expect(await u.sessions()).toEqual([]);
   });
 
-  describe('a workout prepared in the web app (D26)', () => {
+  describe('a workout prepared in the web app (BR-TRAINING-054)', () => {
     const prepare = async (userId: string) =>
       trainingService.startSession(userId, {
         status: 'planning',
@@ -360,7 +360,7 @@ describe('start_workout (AC-CR1-11c)', () => {
       expect(result.text).toContain('# Today');
     });
 
-    it('D30: beginning a workout prepared days earlier stamps started_at and last_activity_at with one begin time', async () => {
+    it('BR-TRAINING-008: beginning a workout prepared days earlier stamps started_at and last_activity_at with one begin time', async () => {
       const u = await newUser('prepared_long_ago');
       const prepared = await prepare(u.userId);
       const preparedAt = new Date('2026-11-01T08:00:00.000Z'); // before NOW and before any wall clock of the run

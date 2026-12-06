@@ -7,7 +7,7 @@
  *
  * `fakeJobRunner` stands in for the model only: it answers each job from a script and parses the answer with the job's
  * own schema, as the real `runJob` does, so a scripted answer that breaks the schema fails the same way. Like the real
- * runner (D27) it reports the one API call it made: an assistant event with a request id `req_job_<n>` and
+ * runner (INV-LLM-008) it reports the one API call it made: an assistant event with a request id `req_job_<n>` and
  * `JOB_CALL_USAGE`, which the jobs hand to the audit importer. A failing answer becomes the runtime's typed failure:
  * a thrown answer → `AgentUnavailableError('overloaded')`, a schema mismatch → an error; both carry the call in
  * `events`, so the job can audit the failed call.
@@ -167,8 +167,8 @@ export function fakeJobRunner(answer: (job: CoachJob<unknown>) => unknown | Prom
 
 /** Usage of every API call the fake runner reports. */
 /**
- * A run clock for a job (D29): every reading is `stepMs` later than the one before, starting at `start`. A job reads it
- * once before its model call and once after, so a failure row's latency is exactly `stepMs`.
+ * A run clock for a job (INV-CONV-010): every reading is `stepMs` later than the one before, starting at `start`. A job
+ * reads it once before its model call and once after, so a failure row's latency is exactly `stepMs`.
  */
 export function steppingClock(stepMs: number, start = new Date('2026-12-06T12:00:00.000Z')): () => Date {
   let t = start.getTime() - stepMs;
@@ -184,7 +184,7 @@ export const JOB_CALL_USAGE: CoachUsage = {
   cacheCreation1hInputTokens: 0,
 };
 
-/** The `llm_calls` rows a job wrote for agent session `agentSessionId` (D27), in call order (error row last). */
+/** The `llm_calls` rows a job wrote for session `agentSessionId` (INV-LLM-008), in call order (error row last). */
 export async function jobCallRows(agentSessionId: string) {
   return db
     .select()
@@ -199,17 +199,3 @@ export const EMPTY_NOTE: EpisodeNoteLists = {
   trainingFeedback: [],
   openItems: [],
 };
-
-/** A logger that keeps what it was given. */
-export function recordingLogger() {
-  const warn: { obj: Record<string, unknown>; msg: string }[] = [];
-  const error: { obj: Record<string, unknown>; msg: string }[] = [];
-  return {
-    logger: {
-      warn: (obj: Record<string, unknown>, msg: string) => warn.push({ obj, msg }),
-      error: (obj: Record<string, unknown>, msg: string) => error.push({ obj, msg }),
-    },
-    warn,
-    error,
-  };
-}

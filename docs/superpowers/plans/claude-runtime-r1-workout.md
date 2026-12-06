@@ -288,7 +288,8 @@ Decisions added with this detail:
 
 ### T12b — Episode note job (AC-CR1-12b)
 - `infra/agent/jobs/episode-note.job.ts`, prompt `prompts/agent/episode-note.ts` (from summarizer v7), output the
-  five lists of `EpisodeSummarySchema` (`episode.ts:25`), input = the session's user and coach texts
+  four lists of `EpisodeNoteListsSchema` (topics, decisions, trainingFeedback, openItems — `userState` removed by D37,
+  2026-12-06), input = the session's user and coach texts
   (`conversation_turns` via `conversation_runs.agent_session_id`), writes `agent_sessions.note`. Verify: scenarios
   `agent/episode-note-job`. FI: MEM-02, AUD-07.
 
@@ -943,7 +944,7 @@ current code; no production bug was exposed.
     `cache_read_tokens`, `cache_write_tokens` (= `cacheCreationInputTokens`), `reasoning_tokens` null; `latency_ms` =
     `completedAt - startedAt`; `prompt_hashes` = [sha256 hex of the system prompt], `prompt_blobs` upserted (one row per
     distinct prompt, a pruned null content restored); the prompt text is never in `request`. No events → no rows.
-  - `@infra/agent/jobs/episode-note.job`: `EpisodeNoteOutputSchema` (the five lists, strict),
+  - `@infra/agent/jobs/episode-note.job`: `EpisodeNoteOutputSchema` (the four lists since D37, strict),
     `runEpisodeNoteJob(session, {jobs, sessions, model})`, prompt `EPISODE_NOTE_PROMPT` from
     `@infra/ai/prompts/agent/episode-note` (ASCII). Input = the session's `human` / `ai` turns (runs linked by
     `agent_session_id`) in order as `User: <text>` / `Coach: <text>`; tool rows, other sessions and other users excluded.

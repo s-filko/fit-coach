@@ -38,8 +38,8 @@ turns.
 
 - **The opening message of a session** carries the full context of its mode:
   - onboarding — the profile language, what registration has collected and what is missing;
-  - coach — the profile, the user facts, the active plan, recent workouts, the recovery timeline, the last three
-    episode notes;
+  - coach — the profile, the user facts, the active plan, recent workouts, the recovery timeline, the three
+    latest episode notes, each dated by its session's last turn (not its close);
   - workout — the training profile, the `# Today` snapshot of the workout, the exercise history.
 - **Every later message** carries only what changes with time: the `Due for review` line (facts to raise once, BR-CONV-026),
   the time-gap note when the user was away at least 3 h, and the NOW line.

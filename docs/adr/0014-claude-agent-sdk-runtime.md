@@ -2,7 +2,7 @@
 
 **Status**: ACCEPTED (owner, 2026-12-06)
 **Date**: 2026-12-06
-**Plan**: `docs/superpowers/plans/claude-runtime-r1-workout.md` (decisions D1–D36)
+**Plan**: `docs/superpowers/plans/claude-runtime-r1-workout.md` (decisions D1–D37)
 **Proposal**: `docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md`
 **Supersedes**: ADR-0007 (LangGraph migration), ADR-0010 (conversation thread summarization), ADR-0013 (LLM core
 target architecture, except the parts listed under "Kept in force" below), `docs/LLM_CORE_REFACTOR_PLAN.md`, and the

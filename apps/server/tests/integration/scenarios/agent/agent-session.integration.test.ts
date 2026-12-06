@@ -17,6 +17,7 @@ import { db } from '@infra/db/drizzle';
 import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { agentSessions } from '@infra/db/schema';
 
+import { recordingLogger } from '../../../helpers/recording-logger';
 import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
@@ -38,7 +39,7 @@ describe('agent session service (AC-CR1-7b)', () => {
   const build = () => {
     const files = new Set<string>();
     const jobs: { session: AgentSession; storedAtCall: Row | undefined }[] = [];
-    const warnings: { obj: Record<string, unknown>; msg: string }[] = [];
+    const log = recordingLogger();
     const closeJobs: SessionCloseJobs = {
       run: async session => {
         jobs.push({ session, storedAtCall: await rowOf(session.id) });
@@ -48,9 +49,9 @@ describe('agent session service (AC-CR1-7b)', () => {
       repo,
       runtime: { hasSession: async id => files.has(id) },
       closeJobs,
-      logger: { warn: (obj, msg) => warnings.push({ obj, msg }) },
+      logger: log.logger,
     });
-    return { sessions, files, jobs, warnings };
+    return { sessions, files, jobs, warnings: log.warn };
   };
 
   const newUser = async (label: string): Promise<string> =>

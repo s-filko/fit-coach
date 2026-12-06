@@ -1,6 +1,6 @@
 /**
- * claude-runtime-r1 T7a (AC-CR1-7a, D22): the agent session and audit schema, and the repository T7b builds on, over the
- * real test database.
+ * claude-runtime-r1 T7a (AC-CR1-7a, D22): the agent session and audit schema, and the repository T7b builds on,
+ * over the real test database.
  */
 import { randomUUID } from 'crypto';
 
@@ -138,7 +138,8 @@ describe('agent session repository (AC-CR1-7a)', () => {
     expect(await rowOf(ok)).toMatchObject({ jobsFinishedAt: minutes(2), jobsError: null });
     expect(await rowOf(bad)).toMatchObject({ jobsFinishedAt: null, jobsError: 'model unavailable', note: null });
     expect(await repo.findRecentNotes(userId, 5)).toEqual([
-      { mode: 'coach', closedAt: minutes(1), note: note('shoulder') },
+      // T0 is the session's last turn (create sets last_turn_at); the note is dated by it, not by the close.
+      { mode: 'coach', endedAt: T0, note: note('shoulder') },
     ]);
   });
 
@@ -168,6 +169,62 @@ describe('agent session repository (AC-CR1-7a)', () => {
     const last3 = await repo.findRecentNotes(userId, 3);
     expect(last3.map(n => n.note.topics[0])).toEqual(['b', 'c', 'd']);
     expect(last3.map(n => n.mode)).toEqual(['coach', 'coach', 'workout']);
+  });
+
+  /**
+   * LC-05 (live rerun): a session is closed on rollover, i.e. at the NEXT message, so its close time says nothing about
+   * when the conversation happened. A note is dated and ordered by the session's last turn (`last_turn_at`, what
+   * `touch` updates) and carries that one time as `endedAt` (no `closedAt` on a note).
+   */
+  it('a note is dated by the last turn of its session, not by its close, and ordered by it', async () => {
+    const userId = await newUser('notes_last_turn');
+    const DAY = 24 * 60 * 60_000;
+    const now = new Date(T0.getTime() + 10 * DAY);
+    const at = (msBeforeNow: number) => new Date(now.getTime() - msBeforeNow);
+    // Talked 4 days ago, closed only now (the next message rolled it over).
+    const fourDaysAgo = randomUUID();
+    await repo.create({
+      id: fourDaysAgo,
+      userId,
+      mode: 'coach',
+      workoutSessionId: null,
+      now: at(4 * DAY + 60 * 60_000),
+    });
+    await repo.touch(fourDaysAgo, at(4 * DAY));
+    await repo.close(fourDaysAgo, 'gap', now);
+    await repo.setNote(fourDaysAgo, note('four days ago'));
+    // Talked 6 days ago and closed 5 days ago: its close is earlier than the other one's, and so is its last turn.
+    const sixDaysAgo = randomUUID();
+    await repo.create({
+      id: sixDaysAgo,
+      userId,
+      mode: 'workout',
+      workoutSessionId: null,
+      now: at(6 * DAY + 60 * 60_000),
+    });
+    await repo.touch(sixDaysAgo, at(6 * DAY));
+    await repo.close(sixDaysAgo, 'mode_change', at(5 * DAY));
+    await repo.setNote(sixDaysAgo, note('six days ago'));
+    // Talked 2 days ago, closed 1 day ago (before the 4-days-ago one): by its last turn it is the newest.
+    const twoDaysAgo = randomUUID();
+    await repo.create({
+      id: twoDaysAgo,
+      userId,
+      mode: 'coach',
+      workoutSessionId: null,
+      now: at(2 * DAY + 60 * 60_000),
+    });
+    await repo.touch(twoDaysAgo, at(2 * DAY));
+    await repo.close(twoDaysAgo, 'gap', at(1 * DAY));
+    await repo.setNote(twoDaysAgo, note('two days ago'));
+
+    expect(await repo.findRecentNotes(userId, 3)).toEqual([
+      { mode: 'workout', endedAt: at(6 * DAY), note: note('six days ago') },
+      { mode: 'coach', endedAt: at(4 * DAY), note: note('four days ago') },
+      { mode: 'coach', endedAt: at(2 * DAY), note: note('two days ago') },
+    ]);
+    // The limit keeps the latest by last turn: the 4-days-ago note closed last, yet the 2-days-ago one is newer.
+    expect((await repo.findRecentNotes(userId, 1)).map(n => n.note.topics[0])).toEqual(['two days ago']);
   });
 
   it('the audit columns exist: a run with mode, session, cost and limit_reached; a turn without a phase', async () => {

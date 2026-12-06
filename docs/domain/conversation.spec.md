@@ -8,7 +8,7 @@ Domain: Conversation
 Terms
 - CoachMode: `onboarding` | `coach` | `workout` — derived from the user's state on every turn (`deriveMode`); picks the system prompt, `<context>` and toolset.
 - AgentSession: one SDK session (`agent_sessions`, id = SDK session id); the model's memory between turns, resumed by id.
-- EpisodeNote: the four lists a closed session leaves (topics, decisions, trainingFeedback, openItems). What the user is like (injuries, preferences, constraints) is not a note list: it lives in user facts and their lifecycle (userState removed 2026-12-06, LC-05).
+- EpisodeNote: the four lists a closed session leaves (topics, decisions, trainingFeedback, openItems), dated and ordered by the session's last turn (`last_turn_at`), never by its close: a session closes on rollover, at the next message (2026-12-06, LC-05). What the user is like (injuries, preferences, constraints) is not a note list: it lives in user facts and their lifecycle (userState removed 2026-12-06, LC-05).
 - Transcript: append-only `conversation_turns`, one row per message, labelled with the turn's mode and run clock.
 - Run: one coach turn — one `conversation_runs` row with mode, agent session, tokens, cost, outcome.
 

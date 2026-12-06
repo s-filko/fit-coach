@@ -244,7 +244,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   it('a catch-up report after more than 2 h idle is retro-stamped and does not move the activity clock', async () => {
     const w = await world('retro');
     await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 60 }] });
-    // Times relative to the run clock NOW, which the tools and the service share (D29).
+    // Times relative to the run clock NOW, which the tools and the service share (INV-CONV-010, INV-TRAINING-007).
     const lastActivityAt = new Date(NOW.getTime() - 3 * 3_600_000);
     await sessionRepo.update(w.sessionId, { startedAt: new Date(NOW.getTime() - 4 * 3_600_000), lastActivityAt });
 
@@ -273,7 +273,8 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(result.text).not.toContain('retro');
     const details = (await service.getSessionDetails(w.sessionId))!;
     expect(details.exercises[0]!.sets[0]!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
-    // BUG-043 late start: the workout is re-anchored at the run clock, and the set is activity at the run clock (D29).
+    // BUG-043 late start: the workout is re-anchored at the run clock, and the set is activity at the run clock
+    // (INV-TRAINING-007).
     expect(details.startedAt?.getTime()).toBe(NOW.getTime());
     expect(details.lastActivityAt?.getTime()).toBe(NOW.getTime());
   });

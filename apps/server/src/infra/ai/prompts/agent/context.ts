@@ -64,7 +64,7 @@ function timeParts({ user, now, gapMs, dueForReview }: TurnContextInput): string
 }
 
 function noteSource(note: EpisodeNote): EpisodeParagraphSource {
-  return { phaseAtEnd: note.mode, endedAt: note.closedAt.toISOString(), summary: note.note };
+  return { phaseAtEnd: note.mode, endedAt: note.endedAt.toISOString(), summary: note.note };
 }
 
 function workoutParts(input: TurnContextInput, data: TrainingFactsData): string[] {

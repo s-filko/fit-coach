@@ -1,8 +1,8 @@
 /**
- * D29 (claude-runtime-r1, extended to the training domain): `TrainingService` takes its clock as the last constructor
- * argument (`now: () => Date`), and every domain timestamp it decides comes from it — the session start, the begin
- * moment, the default completion, the late-start re-anchor (BUG-043), the activity touch of a logged set and the
- * timeout cutoff of the auto-close (INV-TRAINING-005). The repository stores the times it is given
+ * INV-TRAINING-007 (claude-runtime-r1: the run clock extended to the training domain): `TrainingService` takes its
+ * clock as the last constructor argument (`now: () => Date`), and every domain timestamp it decides comes from it — the
+ * session start, the begin moment, the default completion, the late-start re-anchor (BUG-043), the activity touch of a
+ * logged set and the timeout cutoff of the auto-close (INV-TRAINING-005). The repository stores the times it is given
  * (`create(userId, dto, at)`, `updateActivity(sessionId, at)`).
  *
  * The run clock here is years before the wall clock, so any reading of the wall clock shows up as a wrong time.
@@ -33,7 +33,7 @@ const build = () => {
   return mocks;
 };
 
-describe('INV-TRAINING-007, AC-CR1-8a — TrainingService runs on its injected clock (D29)', () => {
+describe('INV-TRAINING-007, AC-CR1-8a — TrainingService runs on its injected clock', () => {
   it('startSession creates the row at the clock and starts it then', async () => {
     const { trainingService, mockSessionRepo } = build();
     mockSessionRepo.create.mockImplementation(
@@ -49,7 +49,7 @@ describe('INV-TRAINING-007, AC-CR1-8a — TrainingService runs on its injected c
     );
   });
 
-  it('beginSession stamps the start and the activity at the clock (D30)', async () => {
+  it('beginSession stamps the start and the activity at the clock (BR-TRAINING-008)', async () => {
     const { trainingService, mockSessionRepo } = build();
     mockSessionRepo.findById.mockResolvedValue({
       ...makeSession(),

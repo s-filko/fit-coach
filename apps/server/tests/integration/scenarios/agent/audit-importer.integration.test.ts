@@ -1,17 +1,17 @@
 /**
- * claude-runtime-r1 T12a (AC-CR1-12a, D24): the audit importer over the real test database. It turns the runtime's
- * events of one turn (T7c: one assistant event per API call, tool results between them) into `llm_calls` rows — one per
- * API call — and stores the system prompt once per distinct text in `prompt_blobs`, referenced by hash. The raw HTTP
- * request is not available through the SDK (D24), so the row's request is what this server added to the session:
- * `{agentSessionId, resume, input}`, `input` being the user message for the first call of the turn and the tool results
- * since the previous call for every later one. FI: AUD-03, AUD-04.
+ * claude-runtime-r1 T12a (AC-CR1-12a, INV-LLM-008): the audit importer over the real test database. It turns the
+ * runtime's events of one turn (T7c: one assistant event per API call, tool results between them) into `llm_calls` rows
+ * — one per API call — and stores the system prompt once per distinct text in `prompt_blobs`, referenced by hash. The
+ * raw HTTP request is not available through the SDK (INV-LLM-008), so the row's request is what this server added to
+ * the session: `{agentSessionId, resume, input}`, `input` being the user message for the first call of the turn and the
+ * tool results since the previous call for every later one. FI: AUD-03, AUD-04.
  *
  * Contract fixed here (test agent 2026-12-06): `importAgentCalls({runId, userId, agentSessionId, resume, systemPrompt,
  * userMessage, events})` returns `Promise<void>`; `call_index` 1..n in event order; `response` = `{messageId,
  * requestId, text, toolUses, stopReason, usage}` (`usage` = the call's `CoachUsage`, cache 5 m / 1 h split
  * included); token columns from that usage (`cache_write_tokens` = `cacheCreationInputTokens`, `reasoning_tokens`
  * null: not reported); `latency_ms` = `completedAt - startedAt`; `prompt_hashes` = [sha256 hex of the system
- * prompt]; the prompt text is never in `request`. D27: optional `job: 'note' | 'facts'` stored in the new
+ * prompt]; the prompt text is never in `request`. INV-LLM-008: optional `job: 'note' | 'facts'` stored in the new
  * `llm_calls.job` column (null for a coach turn), so session close job calls are audited the same way. A failed call is
  * audited too (orchestrator 2026-12-06): optional `failure: {model, errorClass, errorMessage, latencyMs}` appends one
  * row after the calls with `response` null, the error columns set and the input delta since the last call.
@@ -305,7 +305,7 @@ describe('audit importer (AC-CR1-12a)', () => {
     expect(rows[0]!.request).toMatchObject({ resume: true, input: [{ type: 'text', text: 'hi' }] });
   });
 
-  it('marks the calls of a session close job with its kind (D27)', async () => {
+  it('marks the calls of a session close job with its kind (INV-LLM-008)', async () => {
     const userId = await newUser('job_kind');
     const runId = randomUUID();
     const agentSessionId = randomUUID();

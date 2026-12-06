@@ -98,8 +98,8 @@ export const makeSession = (exercises: SessionExerciseWithDetails[] = []): Worko
 // ---------------------------------------------------------------------------
 
 /**
- * The mocked-repository TrainingService. `now` is its clock (D29): every domain timestamp it writes comes from it. The
- * wall clock is passed explicitly where a suite builds its fixtures with `new Date()`.
+ * The mocked-repository TrainingService. `now` is its clock (INV-TRAINING-007): every domain timestamp it writes comes
+ * from it. The wall clock is passed explicitly where a suite builds its fixtures with `new Date()`.
  */
 export function createMocks(opts: { now: () => Date } = { now: () => new Date() }) {
   const mockSessionSetRepo = {

@@ -1,5 +1,5 @@
 /**
- * claude-runtime-r1 T12a (AC-CR1-12a, D24, D27): `AgentSdkRuntime.runJob`, one structured background call (episode
+ * claude-runtime-r1 T12a (AC-CR1-12a, INV-LLM-008): `AgentSdkRuntime.runJob`, one structured background call (episode
  * note, facts) against a fake `query` stream. Same lock-down as a coach turn, but no MCP server, no tools, no stored
  * session, the job's own model and `outputFormat` json_schema derived from the job's zod schema. The result's
  * `structured_output` is validated by that schema: a mismatch, a missing output or an error result throws (no
@@ -329,7 +329,7 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
     expect(calls[0]!.options.model).toBe('claude-haiku-5-5');
   });
 
-  it('returns the parsed output with the call events, usage, cost and duration for the audit (D27)', async () => {
+  it('returns the parsed output with the call events, usage, cost and duration for the audit (INV-LLM-008)', async () => {
     const answer = { topics: ['bench', 'rows'], openItems: ['knee'] };
     const { rt } = build([init(), ...structuredCall(answer), success({ structured_output: answer })]);
 

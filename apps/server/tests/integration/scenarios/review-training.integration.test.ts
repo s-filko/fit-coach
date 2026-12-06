@@ -8,7 +8,7 @@
  * 1..n, previous exercise auto-completed on a switch.
  * AC-RRP-3 (INV-TRAINING-002): beginSession refuses a second in_progress session
  * for one user, and the partial unique index makes that hold under a race.
- * D30 (claude-runtime-r1): beginning a prepared workout stamps started_at and last_activity_at with the
+ * BR-TRAINING-008 (claude-runtime-r1): beginning a prepared workout stamps started_at and last_activity_at with the
  * begin moment, so a workout prepared hours earlier is not auto-closed as stale right after it is begun.
  *
  * Real fitcoach_test DB, real repositories, real TrainingService; nothing is mocked.
@@ -219,7 +219,7 @@ describe('training persistence — exerciseName logging and one active session (
     });
   });
 
-  describe('D30 — beginning a prepared workout is activity', () => {
+  describe('BR-TRAINING-008 — beginning a prepared workout is activity', () => {
     const HOUR = 3_600_000;
 
     it('a workout prepared 3 h earlier: begin stamps started_at and last_activity_at now; it stays active', async () => {

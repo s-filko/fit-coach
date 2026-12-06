@@ -10,7 +10,8 @@
  * `FactsJobOutputSchema` = `{operations: FactOperation[]}` with `evidence` required on every operation (confirm
  * included, D13); a kept add / update stores the quote in `user_facts.evidence` and the id of the quoted user turn in
  * `source_turn_id`; the `warn` names the session and the operation but never carries the user's words.
- * D27: the job's model call is audited like the note job's, with `job = 'facts'`; a failed call adds an error row.
+ * INV-LLM-008: the job's model call is audited like the note job's, with `job = 'facts'`; a failed call adds an error
+ * row.
  */
 import { and, eq } from 'drizzle-orm';
 
@@ -22,17 +23,11 @@ import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { userFacts as userFactsTable } from '@infra/db/schema';
 
+import { recordingLogger } from '../../../helpers/recording-logger';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import {
-  fakeJobRunner,
-  JOB_CALL_USAGE,
-  jobCallRows,
-  recordingLogger,
-  type SeedLine,
-  seedClosedSession,
-} from './agent-job-world';
+import { fakeJobRunner, JOB_CALL_USAGE, jobCallRows, type SeedLine, seedClosedSession } from './agent-job-world';
 
 const T0 = new Date('2026-12-06T07:00:00.000Z');
 const NOW = new Date('2026-12-06T09:00:00.000Z');

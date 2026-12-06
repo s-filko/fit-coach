@@ -70,14 +70,14 @@ export class AgentSessionRepository implements IAgentSessionRepository {
 
   async findRecentNotes(userId: string, limit: number): Promise<EpisodeNote[]> {
     const rows = await db
-      .select({ mode: agentSessions.mode, closedAt: agentSessions.closedAt, note: agentSessions.note })
+      .select({ mode: agentSessions.mode, endedAt: agentSessions.lastTurnAt, note: agentSessions.note })
       .from(agentSessions)
       .where(and(eq(agentSessions.userId, userId), isNotNull(agentSessions.closedAt), isNotNull(agentSessions.note)))
-      .orderBy(desc(agentSessions.closedAt))
+      .orderBy(desc(agentSessions.lastTurnAt))
       .limit(limit);
     return rows
-      .map(row => ({ mode: row.mode, closedAt: row.closedAt as Date, note: row.note as EpisodeNoteLists }))
-      .sort((a, b) => a.closedAt.getTime() - b.closedAt.getTime());
+      .map(row => ({ mode: row.mode, endedAt: row.endedAt, note: row.note as EpisodeNoteLists }))
+      .sort((a, b) => a.endedAt.getTime() - b.endedAt.getTime());
   }
 
   private async updateExisting(

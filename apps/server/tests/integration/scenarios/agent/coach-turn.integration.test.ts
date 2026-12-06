@@ -204,7 +204,7 @@ describe('AC-CR1-8a — mode derivation (deriveMode on the state after the stale
   });
 });
 
-describe('AC-CR1-8a — run clock (D29)', () => {
+describe('AC-CR1-8a — run clock (INV-CONV-010)', () => {
   it('a workout started by start_workout is stamped with the run clock, not the database clock', async () => {
     const userId = await newUser(h, 'clock');
     const before = Date.now();
@@ -221,7 +221,7 @@ describe('AC-CR1-8a — run clock (D29)', () => {
   });
 });
 
-describe('AC-CR1-8a — a workout prepared in the app hours earlier is begun (D26, D30)', () => {
+describe('AC-CR1-8a — a workout prepared in the app hours earlier is begun (BR-TRAINING-054, BR-TRAINING-008)', () => {
   it('start_workout begins it at the run clock; the next turn stays in workout mode and logs into it', async () => {
     const userId = await newUser(h, 'prepared_3h');
     const workoutId = (
@@ -297,7 +297,7 @@ describe('AC-CR1-8a — stale workout auto-close before the mode is derived (FI-
   });
 });
 
-describe('AC-CR1-8a — agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', () => {
+describe('AC-CR1-8a — agent session resolve / resume / rollover (BR-CONV-020, D23, FI-MEM-01/02)', () => {
   it('the first turn opens a session: the query creates it with the settings, the run row links it', async () => {
     const userId = await newUser(h, 'first');
     h.fake.enqueue([{ say: 'Hello Alex.' }]);
@@ -362,6 +362,21 @@ describe('AC-CR1-8a — agent session resolve / resume / rollover (D16, D23, FI-
     expect(context).toContain('scripted note'); // the closed session's note rides in the opening context
     expect(context).toContain('The user returns after 3.5 h');
     expect((await runRow(result.runId))?.agentSessionId).toBe(opened!.id);
+  });
+
+  // LC-05 (live rerun): the session closes at the NEXT message, four days later; its note is dated by its last turn.
+  it('a note of a conversation four days ago rides in the next opening context as "4 days ago", not "today"', async () => {
+    const userId = await newUser(h, 'note_age');
+    h.fake.enqueue([{ say: 'Noted.' }]);
+    await h.service.run({ userId, text: 'I slept badly' });
+
+    advance(4 * 24 * HOUR);
+    h.fake.enqueue([{ say: 'Welcome back.' }]);
+    await h.service.run({ userId, text: 'back again' });
+
+    const context = contextOf(h.fake.last());
+    expect(context).toContain('coach (4 days ago): Topics: scripted note');
+    expect(context).not.toMatch(/coach \(today/);
   });
 
   it('starting a workout from coach mode rolls the session over: the next turn closes coach as mode_change and opens a workout session', async () => {

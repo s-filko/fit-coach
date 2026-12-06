@@ -2,8 +2,8 @@
  * `logSetOp`:
  * - the database-failure reply (claude-runtime-r1 T13a, rule 3): it states what happened — the set was not saved
  *   because of a database error — and, like `edit_set` and `delete_set`, carries no instruction to retry;
- * - the run clock (D29, AC-CR1-8a): `ctx.now` is the moment the retro-log decision (BR-TRAINING-049, BUG-043) is
- *   taken against, never the wall clock.
+ * - the run clock (INV-CONV-010, AC-CR1-8a): `ctx.now` is the moment the retro-log decision (BR-TRAINING-049, BUG-043)
+ *   is taken against, never the wall clock.
  */
 import type { ITrainingService } from '@domain/training/ports';
 import {
@@ -43,7 +43,7 @@ describe('AC-CR1-13a — logSetOp — a database failure is reported as a plain 
   });
 });
 
-describe('AC-CR1-8a — logSetOp — the retro-log decision is taken at the run clock (D29)', () => {
+describe('AC-CR1-8a — logSetOp — the retro-log decision is taken at the run clock (INV-CONV-010)', () => {
   const EX_ID = 'd8794819-ffc6-4d08-8336-d9bedc4e554a';
 
   /** An in-progress session holding one set, last active at `lastActivityAt`; the service records the log call. */
