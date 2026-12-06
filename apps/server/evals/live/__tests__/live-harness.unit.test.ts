@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { createHttpCoachApi } from '../http-client';
 import { buildReport, writeReport } from '../report';
 import { runScenario, type RunnerDeps } from '../runner';
+import { anyOf, toolCallWhere } from '../scenarios/shared';
 import type { LiveDb, LiveScenario, RunDetail, SeededRefs, WorldSnapshot, WorldSpec } from '../types';
 
 const API_KEY = 'unit-test-key';
@@ -357,6 +358,104 @@ describe('live harness on a fake server (T10a)', () => {
     expect(result.jobCalls).toHaveLength(1);
   });
 
+  it('D34: a follow-up plays only when needed; advisory misses and a met alternative do not fail', async () => {
+    const noSetYet = { label: 'no set stored yet', when: (s: WorldSnapshot) => s.workouts.length === 0 };
+    const scenario: LiveScenario = {
+      ...SCENARIO,
+      steps: [
+        { kind: 'say', text: 'still there?' },
+        { kind: 'say', text: 'bench 80 for 8', onlyIf: noSetYet },
+        { kind: 'say', text: 'bench 80 for 8', onlyIf: noSetYet },
+        {
+          kind: 'say',
+          text: 'slow one',
+          expect: {
+            advice: {
+              mustMatch: [/82\.5/],
+              load: { exercise: BENCH, direction: 'up', acceptableKg: [82.5], reason: 'easy double' },
+            },
+          },
+        },
+        {
+          kind: 'check',
+          label: 'outcomes',
+          db: {
+            custom: [
+              anyOf('one set or two', [
+                { label: 'two', expect: { workout: { setCount: 2 } } },
+                { label: 'one', expect: { workout: { setCount: 1 } } },
+              ]),
+              toolCallWhere('log_sets was called on an earlier turn', 'log_sets', () => true),
+            ],
+          },
+        },
+      ],
+    };
+
+    const result = await runScenario(scenario, deps);
+
+    expect(result.error).toBeUndefined();
+    expect(result.passed).toBe(true);
+    expect(result.steps[1]!.skipped).toBeUndefined();
+    expect(result.steps[2]!.skipped).toBe('not needed: no set stored yet is false');
+    expect(result.steps[2]!.checks).toEqual([]);
+    expect(backend.requests.filter(r => r.path === '/api/bot/chat')).toHaveLength(3);
+    expect(result.steps[3]!.checks.filter(c => c.advisory === true).map(c => [c.name, c.passed])).toEqual([
+      ['reply matches /82\\.5/', false],
+      ['load proposal: up (easy double)', false],
+    ]);
+    expect(result.steps[3]!.loadExpectation?.acceptableKg).toEqual([82.5]);
+    expect(result.steps[4]!.checks.every(c => c.passed)).toBe(true);
+
+    const report = buildReport(
+      {
+        startedAt: 'a',
+        finishedAt: 'b',
+        run: 'evals',
+        database: 'fitcoach_live_test',
+        model: 'sonnet',
+        jobModel: 'haiku',
+        effort: 'low',
+        maxTurns: 8,
+      },
+      [result],
+    );
+    expect(report.summary).toMatchObject({ passedScenarios: 1, failedChecks: 0, advisoryMisses: 2 });
+  });
+
+  it('an alternative set where none holds fails with what each one missed', async () => {
+    const scenario: LiveScenario = {
+      ...SCENARIO,
+      steps: [
+        {
+          kind: 'say',
+          text: 'bench 80 for 8',
+          expect: {
+            db: {
+              custom: [
+                anyOf('two or three sets', [
+                  { label: 'two', expect: { workout: { setCount: 2 } } },
+                  { label: 'three', expect: { workout: { setCount: 3 } } },
+                ]),
+              ],
+            },
+          },
+        },
+      ],
+    };
+
+    const result = await runScenario(scenario, deps);
+
+    expect(result.steps[0]!.checks.find(c => c.name === 'two or three sets')).toEqual({
+      name: 'two or three sets',
+      passed: false,
+      detail:
+        'two: workout latest 2 set(s) (Barbell Bench Press #1 strength 8r 80kg working) | ' +
+        'three: workout latest 3 set(s) (Barbell Bench Press #1 strength 8r 80kg working)',
+    });
+    expect(result.passed).toBe(false);
+  });
+
   it('registers through /api/bot/user and sends the Telegram id with X-Api-Key on every call', async () => {
     await runScenario({ ...SCENARIO, steps: SCENARIO.steps.slice(0, 1) }, deps);
 
@@ -463,7 +562,13 @@ describe('live harness on a fake server (T10a)', () => {
       };
       inventory: unknown;
     };
-    expect(json.summary).toEqual({ scenarios: 1, passedScenarios: 0, checks: expect.any(Number), failedChecks: 2 });
+    expect(json.summary).toEqual({
+      scenarios: 1,
+      passedScenarios: 0,
+      checks: expect.any(Number),
+      failedChecks: 2,
+      advisoryMisses: 0,
+    });
     expect(json.metrics.runs).toBe(4);
     expect(json.metrics.latencyByMode).toEqual([{ mode: 'workout', runs: 4, p50Ms: 2000, p95Ms: 4000, maxMs: 4000 }]);
     expect(json.metrics.costUsd).toBeCloseTo(0.04);

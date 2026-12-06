@@ -150,6 +150,9 @@ export function replyChecks(reply: string, language: string | null): CheckResult
 }
 
 /** A turn's own expectations on the reply text and the run row. */
+/** A check that fails the scenario: failed and not advisory (D34). */
+export const isFailure = (c: CheckResult): boolean => !c.passed && c.advisory !== true;
+
 export function turnChecks(expect: TurnExpect, reply: string, run: RunDetail | null): CheckResult[] {
   const out: CheckResult[] = [];
   for (const pattern of expect.reply?.mustMatch ?? []) {
@@ -167,8 +170,16 @@ export function turnChecks(expect: TurnExpect, reply: string, run: RunDetail | n
         : { name: `reply does not match ${pattern}`, passed: false, detail: `found "${m[0]}"` },
     );
   }
-  if (expect.reply?.load !== undefined) {
-    out.push(loadCheck(reply, expect.reply.load));
+  for (const pattern of expect.advice?.mustMatch ?? []) {
+    out.push({
+      ...(pattern.test(reply)
+        ? { name: `reply matches ${pattern}`, passed: true }
+        : { name: `reply matches ${pattern}`, passed: false, detail: 'no match' }),
+      advisory: true,
+    });
+  }
+  if (expect.advice?.load !== undefined) {
+    out.push({ ...loadCheck(reply, expect.advice.load), advisory: true });
   }
   const toolNames = run?.toolCalls.map(c => c.name) ?? [];
   const tools = expect.tools;

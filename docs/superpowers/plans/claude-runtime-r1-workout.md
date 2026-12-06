@@ -1736,3 +1736,26 @@ change. All paths under `apps/server/`.
   against `fitcoach_live_test` with the setup token: seeds exit 0, `/health` 200, Russian onboarding turn answered
   through the agent runtime, a debug-dump request refused, no e-mail and no `oauthAccount` in the container's
   session files (G15 holds in Linux). The VPS (x86_64) installs the linux-x64 package; confirmed at deploy.
+
+### D34 — live checks assert outcomes, not one model path (owner rule via the orchestrator, 2026-12-06)
+
+The first smoke run with the real model failed two checks that expected one particular path where others are also
+correct: lc-11 "8 more." (the coach asked which weight, which the 2026-10-05 rule allows: the code never fills in a
+weight) and lc-14 step #0 (the coach asked about the time before starting, then started and logged on the next
+message). The rule for live checks:
+
+- Functional assertions check outcomes and accept every legitimate behaviour. Where the coach may either act or ask,
+  the step accepts both (`anyOf` alternatives, each a full DB end state). A follow-up user step plays only when the
+  coach asked (`onlyIf`). A `check` step then asserts the same strict end state on both paths.
+- A step expects a specific tool only when the user's message leaves no choice. Tool names the DB end state already
+  proves are not asserted. Negative tool expectations (no writes on a question) stay. "Start the workout" no longer
+  requires `start_workout` on that step: the first set report asserts that the workout is `in_progress` with the set.
+- Coaching quality (load proposals LC-16…22, naming the weight or "bodyweight" in a reply, orienting on the plan) is
+  advisory (`expect.advice`): it is shown in the report as "advisory misses" and passed to the judge, and it never
+  fails a scenario.
+- Changes: all 31 scenarios reviewed. Tool `must` lists are removed where the DB proves the outcome. Follow-up steps
+  were added for lc-02 / g05 (late sets added or asked first), lc-11, g01 (registration confirmation), g02 (new plan
+  shown before saving), g03 (start confirmation), g04 (finish confirmation; the feedback is found in any run of the
+  scenario) and g10 (permanent confirmation). g07 recall may mention the knee (the code does not raise the review
+  again: `Due for review` is absent from the context). g09 forbids write tools instead of all tools. g10 knee passes
+  when nothing permanent is stored. The DB end-state checks are unchanged in strictness.

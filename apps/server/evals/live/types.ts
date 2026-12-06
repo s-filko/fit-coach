@@ -302,8 +302,14 @@ export interface CheckContext {
   seeded: SeededRefs;
   /** Total time advanced so far (ms): seeded timestamps moved back by this much. */
   advancedMs: number;
+  /** The step's run (null for a non-chat step). */
   run: RunDetail | null;
+  /** Every run of the scenario so far, oldest first, the step's own included. */
+  history: RunDetail[];
+  /** The step's reply; for a step condition, the previous reply. */
   reply: string | null;
+  /** The real clock when the check runs. */
+  now: Date;
 }
 
 export interface CustomCheck {
@@ -339,12 +345,26 @@ export interface TurnExpect {
   /** The run's mode. */
   mode?: CoachMode;
   tools?: { must?: string[]; mustNot?: string[]; none?: boolean };
-  reply?: { mustMatch?: RegExp[]; mustNotMatch?: RegExp[]; load?: LoadExpectation };
+  reply?: { mustMatch?: RegExp[]; mustNotMatch?: RegExp[] };
+  /**
+   * Coaching quality (D34): recorded as advisory checks — shown in the report and handed to the judge, never failing
+   * the scenario. `load` is the weight oracle's expectation for a load question (LC-16…22).
+   */
+  advice?: { mustMatch?: RegExp[]; load?: LoadExpectation };
   db?: DbExpect;
 }
 
+/**
+ * A follow-up step played only when the previous turn left something open (D34): e.g. the coach asked for a missing
+ * weight or for a confirmation, so the user answers. `when` sees the state after the previous step.
+ */
+export interface StepCondition {
+  label: string;
+  when: (snapshot: WorldSnapshot, ctx: CheckContext) => boolean;
+}
+
 export type LiveStep =
-  | { kind: 'say'; text: string; expect?: TurnExpect }
+  | { kind: 'say'; text: string; expect?: TurnExpect; onlyIf?: StepCondition }
   /** Moves the user's clock forward: every timestamp of the user's rows goes back by this much. */
   | { kind: 'advance'; by: Duration }
   | { kind: 'compact'; outcome: 'compacted' | 'nothing_to_compact'; db?: DbExpect }
@@ -415,6 +435,8 @@ export interface CheckResult {
   name: string;
   passed: boolean;
   detail?: string;
+  /** A coaching-quality check (D34): reported, never fails the scenario. */
+  advisory?: true;
 }
 
 export interface StepRecord {
@@ -429,6 +451,8 @@ export interface StepRecord {
   /** The profile language the reply was checked against. */
   language?: string | null;
   loadExpectation?: LoadExpectation;
+  /** A conditional step whose condition was false: not played. */
+  skipped?: string;
   checks: CheckResult[];
 }
 

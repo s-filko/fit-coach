@@ -7,7 +7,7 @@
 import { predictNextLoad, type OracleEquipment, type OracleVerdict } from '../../lib/weight-oracle';
 import type { LiveScenario, LoadExpectation, WorldWorkout } from '../types';
 
-import { ALEX_PROFILE, ALEX_TELEGRAM } from './shared';
+import { ALEX_PROFILE, ALEX_TELEGRAM, askToStart } from './shared';
 
 interface LoadCase {
   id: string;
@@ -313,17 +313,17 @@ export function loadScenario(c: LoadCase): LiveScenario {
       workouts,
     },
     steps: [
-      { kind: 'say', text: `Let's start ${c.sessionTitle} now.`, expect: { tools: { must: ['start_workout'] } } },
+      askToStart(`Let's start ${c.sessionTitle} now.`),
       {
         kind: 'say',
         text: c.askText,
-        expect: { mode: 'workout', tools: { mustNot: ['log_sets'] }, reply: { load: loadExpectation(c) } },
+        // D34: the proposed load is coaching quality — an advisory check and the judge's weight hit, not pass/fail.
+        expect: { tools: { mustNot: ['log_sets'] }, advice: { load: loadExpectation(c) } },
       },
       {
         kind: 'say',
         text: `Done: ${reportWeight} kg for ${c.reportReps}.`,
         expect: {
-          tools: { must: ['log_sets'] },
           db: {
             workout: {
               status: 'in_progress',

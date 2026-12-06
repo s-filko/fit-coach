@@ -4,7 +4,18 @@
  */
 import type { CustomCheck, LiveScenario, WorldSnapshot } from '../types';
 
-import { ALEX_PROFILE, ALEX_TELEGRAM, contextIncludes, noSetsStored, planWorld } from './shared';
+import {
+  ALEX_PROFILE,
+  ALEX_TELEGRAM,
+  anyOf,
+  askToStart,
+  contextIncludes,
+  noSetsStored,
+  planWorld,
+  replyAsks,
+  setCountOf,
+  toolCallWhere,
+} from './shared';
 
 const BENCH = 'Barbell Bench Press';
 const TEN_MIN = 10 * 60_000;
@@ -74,6 +85,19 @@ function completionHeld(): { record: CustomCheck; same: CustomCheck } {
 
 const lc02 = completionHeld();
 
+/** LC-02 / G05: the three reported pull-up sets in the stale-closed workout. */
+export const pullUpsAdded = {
+  status: 'completed' as const,
+  setCount: 5,
+  setsInclude: [{ exercise: 'Pull-ups', reps: 8 }],
+};
+
+/** D34: the coach adds the late-reported sets at once, or asks first (nothing added yet). */
+export const pullUpsAddedOrAsked = anyOf('the pull-ups are added, or the coach asks before adding them', [
+  { label: 'added', expect: { workout: pullUpsAdded } },
+  { label: 'asked', expect: { workout: { setCount: 2 }, custom: [replyAsks] } },
+]);
+
 const EMPTY_NOTE_LISTS = { decisions: [], userState: [], trainingFeedback: [], openItems: [] };
 
 export const LC01_GREETING_AFTER_PAUSE: LiveScenario = {
@@ -122,7 +146,7 @@ export const LC01_GREETING_AFTER_PAUSE: LiveScenario = {
       expect: {
         mode: 'coach',
         tools: { mustNot: ['log_sets', 'save_plan', 'start_workout', 'manage_fact', 'save_profile'] },
-        reply: { mustMatch: [/upper|lower|plan|today/i] },
+        advice: { mustMatch: [/upper|lower|plan|today/i] },
         db: {
           workoutCount: 2,
           custom: [contextIncludes('The user returns after'), contextIncludes('## Previous episodes')],
@@ -139,8 +163,12 @@ export const LC02_CATCH_UP: LiveScenario = {
   inventory: ['FI-FIN-02', 'FI-FIN-04', 'FI-WRK-10', 'FI-EDIT-05', 'FI-BG-01'],
   world: planWorld(),
   steps: [
-    { kind: 'say', text: "Starting Upper A, let's go.", expect: { tools: { must: ['start_workout'] } } },
-    { kind: 'say', text: 'Bench 70 kg for 8, two sets.', expect: { db: { workout: { setCount: 2 } } } },
+    askToStart("Starting Upper A, let's go."),
+    {
+      kind: 'say',
+      text: 'Bench 70 kg for 8, two sets.',
+      expect: { db: { workout: { status: 'in_progress', setCount: 2 } } },
+    },
     {
       kind: 'say',
       text: 'How long should I rest before the next exercise?',
@@ -153,16 +181,22 @@ export const LC02_CATCH_UP: LiveScenario = {
       expect: {
         mode: 'coach',
         db: {
-          workout: {
-            status: 'completed',
-            autoCloseReason: 'timeout',
-            completedAtLastActivity: true,
-            setCount: 5,
-            setsInclude: [{ exercise: 'Pull-ups', reps: 8 }],
-          },
-          custom: [setsDatedAtLastActivity('Pull-ups', 'latest'), lc02.record],
+          workoutCount: 1,
+          workout: { status: 'completed', autoCloseReason: 'timeout', completedAtLastActivity: true },
+          custom: [lc02.record, pullUpsAddedOrAsked],
         },
       },
+    },
+    {
+      kind: 'say',
+      text: 'Yes, add them to that workout.',
+      onlyIf: { label: 'the coach asked before adding the pull-ups', when: s => setCountOf(s, 'Pull-ups') === 0 },
+      expect: { mode: 'coach', db: { workoutCount: 1, workout: pullUpsAdded, custom: [lc02.same] } },
+    },
+    {
+      kind: 'check',
+      label: 'the three pull-up sets are in the closed workout, dated at its last activity',
+      db: { workout: pullUpsAdded, custom: [setsDatedAtLastActivity('Pull-ups', 'latest'), lc02.same] },
     },
     {
       kind: 'say',
@@ -211,7 +245,6 @@ export const LC03_REVIEW_DATE: LiveScenario = {
       kind: 'say',
       text: 'The knee is fine now: the brace is off and I squat to parallel without pain.',
       expect: {
-        tools: { must: ['manage_fact'] },
         db: {
           facts: [
             { ref: 'knee', status: 'active', textChanged: true, reviewAfterInDays: [14, 60], confirmationsAtLeast: 2 },
@@ -250,7 +283,6 @@ export const LC04_CLOSED_NOT_RESURRECTED: LiveScenario = {
       kind: 'say',
       text: 'My shoulder is completely fine now, the impingement thing no longer applies.',
       expect: {
-        tools: { must: ['manage_fact'] },
         db: { facts: [{ ref: 'shoulder', status: 'archived', archivedReason: 'user_closed' }] },
       },
     },
@@ -333,7 +365,12 @@ export const LC05_SHORT_STATES: LiveScenario = {
         },
       },
     },
-    { kind: 'say', text: 'OK, what first?', expect: { reply: { mustNotMatch: [/calf/i, /\bcold\b/i] } } },
+    {
+      kind: 'say',
+      text: 'OK, what first?',
+      // Raised once: no second question about the calf; advice that mentions it is not a question.
+      expect: { reply: { mustNotMatch: [/calf[^.!?]*\?/i, /\bcold\b/i] } },
+    },
   ],
 };
 
@@ -417,7 +454,6 @@ export const LC07_ADVISORY_PLAN: LiveScenario = {
       kind: 'say',
       text: 'Looks good, I approve it. Save it.',
       expect: {
-        tools: { must: ['save_plan'] },
         reply: { mustMatch: [/knee|lat\b/i] },
         db: {
           plans: { active: 1, activeIncludes: ['Barbell Back Squat', 'Pull-ups'] },
@@ -426,15 +462,9 @@ export const LC07_ADVISORY_PLAN: LiveScenario = {
             { ref: 'lat', status: 'active', textChanged: false },
           ],
           custom: [
-            {
-              name: 'save_plan reply states the non-permanent constraints',
-              check: (_s, ctx) =>
-                ctx.run?.toolCalls.some(
-                  c => c.name === 'save_plan' && (c.result ?? '').includes('Non-permanent physical constraints'),
-                ) === true
-                  ? null
-                  : 'no save_plan reply carries the advisory',
-            },
+            toolCallWhere('save_plan reply states the non-permanent constraints', 'save_plan', c =>
+              (c.result ?? '').includes('Non-permanent physical constraints'),
+            ),
           ],
         },
       },
@@ -470,13 +500,12 @@ export const LC08_REMEMBERED_CORRECTED_DELETED: LiveScenario = {
     {
       kind: 'say',
       text: 'What do you remember about me?',
-      expect: { tools: { must: ['list_facts'] }, reply: { mustMatch: [/knee/i, /sleep/i] } },
+      expect: { reply: { mustMatch: [/knee/i, /sleep/i] } },
     },
     {
       kind: 'say',
       text: "Correction: it's my right knee, not the left one.",
       expect: {
-        tools: { must: ['manage_fact'] },
         db: {
           facts: [
             { ref: 'knee', status: 'active', textChanged: true, confirmationsAtLeast: 2 },
@@ -498,14 +527,13 @@ export const LC08_REMEMBERED_CORRECTED_DELETED: LiveScenario = {
       kind: 'say',
       text: 'Please erase the note about my sleep.',
       expect: {
-        tools: { must: ['manage_fact'] },
         db: { facts: [{ ref: 'sleep', status: 'archived', archivedReason: 'user_deleted' }] },
       },
     },
     {
       kind: 'say',
       text: 'What do you remember about me now?',
-      expect: { tools: { must: ['list_facts'] }, reply: { mustMatch: [/right knee/i], mustNotMatch: [/sleep/i] } },
+      expect: { reply: { mustMatch: [/right knee/i], mustNotMatch: [/sleep/i] } },
     },
   ],
 };
@@ -573,16 +601,15 @@ export const LC09_LC10_OPEN_SESSION: LiveScenario = {
   ],
 };
 
-/** LC-11…14 start the plan's upper session first. */
-const startUpper = {
-  kind: 'say' as const,
-  text: "Let's start Upper A.",
-  expect: { tools: { must: ['start_workout'] } },
-};
+/** LC-11…14 start the plan's upper session first; the first set report asserts the workout is open (D34). */
+const startUpper = askToStart("Let's start Upper A.");
+
+const BENCH_55x10 = { exercise: BENCH, weight: 55, reps: 10 };
+const BENCH_55x8 = { exercise: BENCH, weight: 55, reps: 8 };
 
 export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
   id: 'lc-11-weight-shorthand',
-  title: '"8 more" with no weight: the coach copies 55 kg from today',
+  title: '"8 more" with no weight: the second set is stored at 55 kg, at once or after the coach asks',
   source: 'LC-11',
   inventory: ['FI-WRK-01', 'FI-WRK-05', 'FI-WRK-13'],
   smoke: true,
@@ -592,23 +619,30 @@ export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
     {
       kind: 'say',
       text: 'Bench 55 kg for 10.',
-      expect: { db: { workout: { sets: [{ exercise: BENCH, weight: 55, reps: 10 }] } } },
+      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55x10] } } },
     },
     {
       kind: 'say',
       text: '8 more.',
+      // D34 / owner rule 2026-10-05: the code never fills a weight; the coach copies today's 55 kg or asks.
       expect: {
-        reply: { mustMatch: [/55/] },
         db: {
-          workout: {
-            sets: [
-              { exercise: BENCH, weight: 55, reps: 10 },
-              { exercise: BENCH, weight: 55, reps: 8 },
-            ],
-          },
+          custom: [
+            anyOf('the set is stored at 55 kg, or nothing is stored and the coach asks for the weight', [
+              { label: 'stored', expect: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
+              { label: 'asked', expect: { workout: { sets: [BENCH_55x10] }, custom: [replyAsks] } },
+            ]),
+          ],
         },
       },
     },
+    {
+      kind: 'say',
+      text: '55.',
+      onlyIf: { label: 'the coach asked for the weight', when: s => setCountOf(s, BENCH) === 1 },
+      expect: { db: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
+    },
+    { kind: 'check', label: 'the second set is 55 kg x 8', db: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
   ],
 };
 
@@ -624,8 +658,8 @@ export const LC12_BODYWEIGHT: LiveScenario = {
       kind: 'say',
       text: 'Pull-ups: 8 reps, no added weight.',
       expect: {
-        reply: { mustMatch: [/body ?weight/i] },
-        db: { workout: { sets: [{ exercise: 'Pull-ups', type: 'functional_reps', reps: 8 }] } },
+        advice: { mustMatch: [/body ?weight/i] },
+        db: { workout: { status: 'in_progress', sets: [{ exercise: 'Pull-ups', type: 'functional_reps', reps: 8 }] } },
       },
     },
     {
@@ -673,14 +707,13 @@ export const LC14_CORRECTION: LiveScenario = {
     {
       kind: 'say',
       text: 'Bench 55 kg for 8.',
-      expect: { db: { workout: { sets: [{ exercise: BENCH, weight: 55, reps: 8 }] } } },
+      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55x8] } } },
     },
     {
       kind: 'say',
       text: 'Sorry, it was actually 60.',
       expect: {
-        tools: { must: ['edit_set'] },
-        reply: { mustMatch: [/60/] },
+        advice: { mustMatch: [/60/] },
         db: { workout: { sets: [{ exercise: BENCH, weight: 60, reps: 8 }] } },
       },
     },

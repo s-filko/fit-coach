@@ -74,7 +74,9 @@ const ctx = (over: Partial<CheckContext> = {}): CheckContext => ({
   seeded: { facts: { knee: { id: 'f1', fact: 'Left knee pain' } }, workouts: {} },
   advancedMs: 0,
   run: null,
+  history: [],
   reply: null,
+  now: NOW,
   ...over,
 });
 

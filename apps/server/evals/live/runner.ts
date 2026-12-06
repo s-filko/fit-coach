@@ -7,7 +7,7 @@
  * Fail loudly: a step whose call throws (connection refused, a seeding error, a check naming an unknown ref) aborts
  * its scenario with the error recorded; the scenario fails and the run goes on with the next one.
  */
-import { dbChecks, replyChecks, turnChecks } from './checks';
+import { dbChecks, isFailure, replyChecks, turnChecks } from './checks';
 import { durationMs } from './duration';
 import type {
   CheckContext,
@@ -41,6 +41,10 @@ interface ScenarioState {
   seeded: SeededRefs;
   advancedMs: number;
   knownRuns: Set<string>;
+  /** Every run of the scenario so far, oldest first. */
+  history: RunDetail[];
+  /** The last chat reply (for a step condition). */
+  lastReply: string | null;
 }
 
 const status = (want: number, got: number, label: string): CheckResult =>
@@ -51,7 +55,9 @@ const status = (want: number, got: number, label: string): CheckResult =>
 async function newRuns(deps: RunnerDeps, state: ScenarioState): Promise<RunDetail[]> {
   const ids = (await deps.db.runIds(state.userId)).filter(id => !state.knownRuns.has(id));
   ids.forEach(id => state.knownRuns.add(id));
-  return Promise.all(ids.map(id => deps.db.runDetail(id)));
+  const runs = await Promise.all(ids.map(id => deps.db.runDetail(id)));
+  state.history.push(...runs);
+  return runs;
 }
 
 async function checkDb(
@@ -65,8 +71,18 @@ async function checkDb(
     return [];
   }
   const snapshot = await deps.db.snapshot(state.userId);
-  const ctx: CheckContext = { seeded: state.seeded, advancedMs: state.advancedMs, run, reply };
-  return dbChecks(snapshot, expect, ctx, deps.now());
+  return dbChecks(snapshot, expect, contextOf(deps, state, run, reply), deps.now());
+}
+
+function contextOf(deps: RunnerDeps, state: ScenarioState, run: RunDetail | null, reply: string | null): CheckContext {
+  return {
+    seeded: state.seeded,
+    advancedMs: state.advancedMs,
+    run,
+    history: [...state.history],
+    reply,
+    now: deps.now(),
+  };
 }
 
 async function sayStep(
@@ -90,14 +106,15 @@ async function sayStep(
   if (res.status === 200) {
     const reply = res.content ?? '';
     record.reply = reply;
+    state.lastReply = reply;
     const language = (await deps.db.snapshot(state.userId)).profile.languageCode;
     record.language = language;
     record.checks.push(...replyChecks(reply, language), ...turnChecks(expect, reply, run));
   } else if (res.errorCode !== undefined) {
     record.reply = `(error ${res.errorCode})`;
   }
-  if (expect.reply?.load !== undefined) {
-    record.loadExpectation = expect.reply.load;
+  if (expect.advice?.load !== undefined) {
+    record.loadExpectation = expect.advice.load;
   }
   record.checks.push(...(await checkDb(deps, state, expect.db, run, record.reply ?? null)));
 }
@@ -111,6 +128,13 @@ async function playStep(
   switch (step.kind) {
     case 'say':
       record.text = step.text;
+      if (step.onlyIf !== undefined) {
+        const snapshot = await deps.db.snapshot(state.userId);
+        if (!step.onlyIf.when(snapshot, contextOf(deps, state, null, state.lastReply))) {
+          record.skipped = `not needed: ${step.onlyIf.label} is false`;
+          return;
+        }
+      }
       await sayStep(deps, state, record, step.text, step.expect ?? {});
       return;
     case 'advance': {
@@ -212,6 +236,8 @@ export async function runScenario(scenario: LiveScenario, deps: RunnerDeps): Pro
       seeded,
       advancedMs: 0,
       knownRuns: new Set(await deps.db.runIds(userId)),
+      history: [],
+      lastReply: null,
     };
     log(`[${scenario.id}] user ${userId} (telegram ${telegramId})`);
 
@@ -219,9 +245,11 @@ export async function runScenario(scenario: LiveScenario, deps: RunnerDeps): Pro
       const record: StepRecord = { index, kind: step.kind, runs: [], checks: [] };
       result.steps.push(record);
       await playStep(deps, state, step, record);
-      const failed = record.checks.filter(c => !c.passed).length;
+      const failed = record.checks.filter(isFailure).length;
       log(
-        `[${scenario.id}] #${index} ${step.kind}: ${record.checks.length - failed}/${record.checks.length} checks passed`,
+        record.skipped !== undefined
+          ? `[${scenario.id}] #${index} ${step.kind}: skipped (${record.skipped})`
+          : `[${scenario.id}] #${index} ${step.kind}: ${record.checks.length - failed}/${record.checks.length} checks passed`,
       );
     }
   } catch (err) {
@@ -237,6 +265,6 @@ export async function runScenario(scenario: LiveScenario, deps: RunnerDeps): Pro
         .join('; ');
     }
   }
-  result.passed = result.error === undefined && result.steps.every(s => s.checks.every(c => c.passed));
+  result.passed = result.error === undefined && result.steps.every(s => !s.checks.some(isFailure));
   return result;
 }

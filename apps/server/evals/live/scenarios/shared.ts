@@ -1,5 +1,16 @@
 /** Worlds and check builders the live scenarios share. Test data is English unless a case is about Russian. */
-import type { CustomCheck, ToolCallView, WorldPlan, WorldProfile, WorldSpec } from '../types';
+import { dbChecks, isFailure } from '../checks';
+import type {
+  CustomCheck,
+  DbExpect,
+  LiveStep,
+  StepCondition,
+  ToolCallView,
+  WorldPlan,
+  WorldProfile,
+  WorldSpec,
+  WorldSnapshot,
+} from '../types';
 
 export const ALEX_PROFILE: WorldProfile = {
   firstName: 'Alex',
@@ -63,7 +74,7 @@ export const contextExcludes = (needle: string): CustomCheck => ({
   check: (_s, ctx) => (ctx.run?.context?.includes(needle) === true ? 'present' : null),
 });
 
-/** A tool call of the step's run satisfies `predicate`. */
+/** A tool call of any run of the scenario so far satisfies `predicate` (the call may come on a follow-up turn). */
 export const toolCallWhere = (
   name: string,
   label: string,
@@ -71,7 +82,7 @@ export const toolCallWhere = (
 ): CustomCheck => ({
   name,
   check: (_s, ctx) => {
-    const calls = ctx.run?.toolCalls.filter(c => c.name === label) ?? [];
+    const calls = ctx.history.flatMap(r => r.toolCalls).filter(c => c.name === label);
     if (calls.length === 0) {
       return `${label} was not called`;
     }
@@ -79,6 +90,64 @@ export const toolCallWhere = (
       ? null
       : `no ${label} call matched: ${calls.map(c => JSON.stringify(c.args)).join('; ')}`;
   },
+});
+
+/**
+ * D34: the step passes when ANY of the legitimate outcomes holds, each a full DB end state. The detail names what
+ * each alternative missed.
+ */
+export const anyOf = (name: string, alternatives: Array<{ label: string; expect: DbExpect }>): CustomCheck => ({
+  name,
+  check: (s, ctx) => {
+    const misses: string[] = [];
+    for (const alt of alternatives) {
+      const failed = dbChecks(s, alt.expect, ctx, ctx.now).filter(isFailure);
+      if (failed.length === 0) {
+        return null;
+      }
+      misses.push(
+        `${alt.label}: ${failed.map(f => `${f.name}${f.detail !== undefined ? ` (${f.detail})` : ''}`).join(', ')}`,
+      );
+    }
+    return misses.join(' | ');
+  },
+});
+
+/** The reply asks the user something. */
+export const replyAsks: CustomCheck = {
+  name: 'the reply asks the user',
+  check: (_s, ctx) => ((ctx.reply ?? '').includes('?') ? null : 'no question in the reply'),
+};
+
+export const replyMatches = (pattern: RegExp): CustomCheck => ({
+  name: `the reply matches ${pattern}`,
+  check: (_s, ctx) => (pattern.test(ctx.reply ?? '') ? null : 'no match'),
+});
+
+const openWorkout = (s: WorldSnapshot): boolean => s.workouts.some(w => w.status === 'in_progress');
+
+export const noOpenWorkout: StepCondition = {
+  label: 'the workout was not started yet',
+  when: s => !openWorkout(s),
+};
+
+export const workoutStillOpen: StepCondition = {
+  label: 'the workout is still open',
+  when: s => openWorkout(s),
+};
+
+/** The sets of `exercise` in the newest workout. */
+export const setCountOf = (s: WorldSnapshot, exercise: string): number =>
+  (s.workouts[0]?.sets ?? []).filter(x => x.exercise === exercise).length;
+
+/**
+ * Starting a session (D34): the user asks to start; the coach may start at once or ask first (the time, the place).
+ * No tool is required on this step — the next step, which reports sets, asserts the workout is open with them.
+ */
+export const askToStart = (text: string): LiveStep => ({
+  kind: 'say',
+  text,
+  expect: { tools: { mustNot: ['log_sets'] } },
 });
 
 /** No workout of the user holds a set. */

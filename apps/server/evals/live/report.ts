@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { isFailure } from './checks';
 import { computeMetrics, type RunMetrics } from './metrics';
 import type { ScenarioResult, StepRecord } from './types';
 
@@ -23,7 +24,8 @@ export interface ReportMeta {
 
 export interface LiveReport {
   meta: ReportMeta;
-  summary: { scenarios: number; passedScenarios: number; checks: number; failedChecks: number };
+  /** `failedChecks` fail scenarios; `advisoryMisses` are coaching-quality checks that missed (D34, never failing). */
+  summary: { scenarios: number; passedScenarios: number; checks: number; failedChecks: number; advisoryMisses: number };
   metrics: RunMetrics;
   /** Inventory row → the scenarios that exercise it and whether each passed. */
   inventory: Array<{ row: string; scenarios: Array<{ id: string; passed: boolean }> }>;
@@ -44,7 +46,8 @@ export function buildReport(meta: ReportMeta, results: ScenarioResult[]): LiveRe
       scenarios: results.length,
       passedScenarios: results.filter(r => r.passed).length,
       checks: checks.length,
-      failedChecks: checks.filter(c => !c.passed).length,
+      failedChecks: checks.filter(isFailure).length,
+      advisoryMisses: checks.filter(c => c.advisory === true && !c.passed).length,
     },
     metrics: computeMetrics(results),
     inventory: [...rows.entries()]
@@ -83,6 +86,10 @@ export function formatTranscript(result: ScenarioResult): string {
   ];
   for (const step of result.steps) {
     lines.push(stepHeader(step));
+    if (step.skipped !== undefined) {
+      lines.push(`(skipped — ${step.skipped})`, '');
+      continue;
+    }
     if (step.status !== undefined) {
       lines.push(`status: ${step.status}${step.httpLatencyMs !== undefined ? ` (${ms(step.httpLatencyMs)})` : ''}`);
     }
@@ -103,7 +110,7 @@ export function formatTranscript(result: ScenarioResult): string {
     }
     for (const check of step.checks) {
       lines.push(
-        `  ${check.passed ? '✓' : '✗'} ${check.name}${check.passed || check.detail === undefined ? '' : ` — ${check.detail}`}`,
+        `  ${check.passed ? '✓' : '✗'}${check.advisory === true ? ' (advisory)' : ''} ${check.name}${check.passed || check.detail === undefined ? '' : ` — ${check.detail}`}`,
       );
     }
     lines.push('');
@@ -121,16 +128,20 @@ export function formatReportMarkdown(report: LiveReport): string {
     `# Live harness run (${meta.run}) — ${meta.startedAt}`,
     '',
     `Database \`${meta.database}\`; model \`${meta.model}\` (effort ${meta.effort}, max turns ${meta.maxTurns}); job model \`${meta.jobModel}\`.`,
-    `Scenarios passed: ${summary.passedScenarios} of ${summary.scenarios}; checks failed: ${summary.failedChecks} of ${summary.checks}.`,
+    `Scenarios passed: ${summary.passedScenarios} of ${summary.scenarios}; checks failed: ${summary.failedChecks} of ${summary.checks}; advisory misses (coaching quality, not failing): ${summary.advisoryMisses}.`,
     '',
     '## Scenarios',
     '',
-    '| scenario | source | result | failed checks |',
-    '|---|---|---|---|',
+    '| scenario | source | result | failed checks | advisory misses |',
+    '|---|---|---|---|---|',
     ...report.results.map(r => {
-      const failed = r.steps.flatMap(s => s.checks.filter(c => !c.passed).map(c => `#${s.index} ${c.name}`));
+      const failed = r.steps.flatMap(s => s.checks.filter(isFailure).map(c => `#${s.index} ${c.name}`));
+      const advisory = r.steps.flatMap(s =>
+        s.checks.filter(c => c.advisory === true && !c.passed).map(c => `#${s.index} ${c.name}`),
+      );
       const cell = r.error !== undefined ? `aborted: ${r.error}` : failed.join('<br>') || '—';
-      return `| ${r.id} | ${r.source} | ${r.passed ? 'pass' : 'FAIL'} | ${cell.replace(/\|/g, '\\|')} |`;
+      const esc = (v: string): string => v.replace(/\|/g, '\\|');
+      return `| ${r.id} | ${r.source} | ${r.passed ? 'pass' : 'FAIL'} | ${esc(cell)} | ${esc(advisory.join('<br>') || '—')} |`;
     }),
     '',
     '## Metrics',
