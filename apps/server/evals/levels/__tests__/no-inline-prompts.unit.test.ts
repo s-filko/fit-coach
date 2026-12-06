@@ -2,13 +2,11 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
 describe('no inline prompt text outside src/infra/ai/prompts (ADR-0013 §5, BR-LLM-009)', () => {
-  // Same coverage as the eslint.config.js no-restricted-syntax override:
-  // graph/, context/, messages/ and tools/ (the latter two since P3).
+  // The code that talks to the model outside prompts/: the agent runtime (its tools, ops, jobs and context
+  // loaders) and the user-facing message catalog (claude-runtime-r1 T13a: graph/, context/ and tools/ are gone).
   const scanDirs = [
-    path.resolve(__dirname, '../../../src/infra/ai/graph'),
-    path.resolve(__dirname, '../../../src/infra/ai/context'),
+    path.resolve(__dirname, '../../../src/infra/agent'),
     path.resolve(__dirname, '../../../src/infra/ai/messages'),
-    path.resolve(__dirname, '../../../src/infra/ai/tools'),
   ];
 
   function grep(pattern: string): string[] {

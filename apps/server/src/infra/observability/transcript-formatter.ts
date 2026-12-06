@@ -4,13 +4,47 @@
  * Judged for readability, not machine-parseability (owner, 2026-09-22): a person reconstructing
  * what happened reads this, not a script.
  */
-import type { RecordedRequestMessage, RecordLlmCallRequest, RecordLlmCallResponse } from '@infra/ai/llm-call-recorder';
-
 import type { LlmCallRecord, RunTranscript, TurnRecord } from './transcript-reader';
 
 export interface FormatOptions {
   /** Resolve and print the request/response payloads (large; off by default). */
   includePayloads: boolean;
+}
+
+/** One message of the stored request — a system message carries `contentHash`, never `content` (INV-LLM-008 dedup). */
+export interface RecordedRequestMessage {
+  role: string;
+  content?: unknown;
+  contentHash?: string;
+  tool_calls?: unknown;
+  tool_call_id?: string;
+}
+
+export interface RecordLlmCallRequest {
+  model: string;
+  messages: RecordedRequestMessage[];
+  temperature?: unknown;
+  tools?: unknown[];
+  reasoningEffort?: unknown;
+  maxTokens?: unknown;
+  responseFormat?: unknown;
+  topP?: unknown;
+  stop?: unknown;
+  toolChoice?: unknown;
+}
+
+export interface RecordLlmCallResponse {
+  text: string;
+  toolCalls?: unknown;
+  finishReason: string | null;
+  /** null means the provider did not report the field, never 0. */
+  usage: {
+    promptTokens: number | null;
+    completionTokens: number | null;
+    cacheReadTokens?: number | null;
+    reasoningTokens?: number | null;
+    cacheWriteTokens?: number | null;
+  } | null;
 }
 
 type RequestMessage = RecordedRequestMessage;

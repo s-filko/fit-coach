@@ -7,8 +7,7 @@ import { applyFactOperation } from '@domain/user/services/fact-operations';
 
 import { runAuditedJob } from '@infra/agent/jobs/run-audited-job';
 import { loadSessionTranscript, renderTranscript, type TranscriptLine } from '@infra/agent/jobs/session-transcript';
-import { FACTS_EXTRACTION_PROMPT } from '@infra/ai/prompts/agent/facts-extraction';
-import { knownFactLine } from '@infra/ai/prompts/summarizer/v7';
+import { FACTS_EXTRACTION_PROMPT, knownFactLine } from '@infra/ai/prompts/agent/facts-extraction';
 
 /** Every operation names the user's words it rests on (D13), `confirm` included. */
 const EvidencedOperationSchema = FactOperationSchema.extend({ evidence: z.string().min(1) });

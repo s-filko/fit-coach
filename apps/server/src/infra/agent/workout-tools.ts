@@ -4,7 +4,7 @@
  * userId and sessionId are closed over — no tool schema carries them. Every write returns the stored state as the
  * `# Today` snapshot (T4); a partial failure in `log_sets` is an error reply that states which items were stored and
  * why the rest were not. Tool replies state facts only. The set, fact and search tools are the shared builders in
- * `./tools`; business logic lives in `./ops` and is shared with the LangGraph tools until those are deleted.
+ * `./tools`; business logic lives in `./ops`.
  */
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';

@@ -2,9 +2,7 @@
  * Scenario world seeding (training-journey-scenarios plan, Task 2 / AC-TJ-2):
  * turns a scenario's `past` into REAL rows in the test database — user, extra
  * exercises (`ON CONFLICT` on the catalog), an active plan, dated workouts with
- * exercises and sets, and durable facts through the real `UserFactsRepository`
- * — plus the durable conversation checkpoint (`graph.updateState`: messages,
- * episode summaries, `lastUserMessageAt`).
+ * exercises and sets, and durable facts through the real `UserFactsRepository`.
  *
  * Every dated row carries an explicit timestamp resolved from T0: history is
  * ordered by `createdAt` (`findRecentByUserIdWithDetails`), so a seed without
@@ -14,9 +12,7 @@ import { randomUUID } from 'node:crypto';
 
 import { inArray } from 'drizzle-orm';
 
-import type { StoredEpisodeSummary } from '@domain/conversation/episode';
 import type { IEmbeddingService } from '@domain/training/ports';
-import type { CompiledConversationGraph } from '@infra/ai/graph/conversation.graph';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { db } from '@infra/db/drizzle';
 import {
@@ -31,10 +27,7 @@ import {
 import { embedPendingExercises } from '@infra/db/seeds/embed-pending-exercises';
 import type { ExerciseType, WorkoutPlanJson } from '@domain/training/types';
 
-import { bindSeedMessages } from '../schema/case.schema';
 import { resolveRelativeTime, type CatalogExercise, type Scenario, type WorkoutSet } from '../schema/scenario.schema';
-
-import { toBaseMessages } from './seed-messages';
 
 export interface SeededScenarioWorld {
   userId: string;
@@ -356,62 +349,4 @@ export async function seedScenarioRows(
   }
 
   return { userId, planId, openSessionId };
-}
-
-/**
- * Seeds the durable conversation checkpoint the LangGraph way (no test-only
- * port surface): past messages ride the real `messages` channel, stored
- * episode summaries (oldest first, last 3 — BR-LLM-001..003's window) go to
- * `episodeSummaries`, `lastUserMessageAt` drives the inactivity/gap logic.
- *
- * The starting phase is `chat` unless `past.conversation.phase` says otherwise
- * (coach-quality g/h: `training` pairs with the seeded open workout as the
- * active session); every earlier journey begins from a completed-registration
- * user in chat, and the default keeps exactly that.
- */
-export async function seedCheckpointState(
-  graph: CompiledConversationGraph,
-  opts: { userId: string; past: Scenario['past']; t0: Date; openSessionId?: string | null },
-): Promise<void> {
-  const { userId, past, t0, openSessionId = null } = opts;
-  const conversation = past.conversation;
-  // coach-quality g/h (BUG-053): a scenario may start the checkpoint in
-  // `training` with the seeded open workout as the active session — where the
-  // owner's bot actually sat when the bug was found.
-  const phase = conversation?.phase ?? 'chat';
-  const activeSessionId = phase === 'training' ? openSessionId ?? null : null;
-  if (phase === 'training' && activeSessionId === null) {
-    throw new Error("conversation.phase 'training' needs an in_progress seeded workout to make active");
-  }
-
-  const episodeSummaries: StoredEpisodeSummary[] = [...(conversation?.summaries ?? [])]
-    .map(seed => ({ at: resolveRelativeTime(seed.at, t0), seed }))
-    .sort((a, b) => a.at.getTime() - b.at.getTime())
-    .slice(-3)
-    .map(({ at, seed }) => ({
-      episodeId: randomUUID(),
-      phaseAtEnd: seed.phaseAtEnd,
-      endedAt: at.toISOString(),
-      summary: {
-        topics: seed.topics,
-        decisions: seed.decisions,
-        userState: seed.userState,
-        trainingFeedback: seed.trainingFeedback,
-        openItems: seed.openItems,
-        facts: [],
-      },
-    }));
-
-  await graph.updateState(
-    { configurable: { thread_id: userId } },
-    {
-      phase,
-      activeSessionId,
-      ...(conversation?.messages.length ? { messages: toBaseMessages(bindSeedMessages(conversation.messages)) } : {}),
-      ...(episodeSummaries.length > 0 ? { episodeSummaries } : {}),
-      ...(conversation?.lastUserMessageAt !== undefined
-        ? { lastUserMessageAt: resolveRelativeTime(conversation.lastUserMessageAt, t0).toISOString() }
-        : {}),
-    },
-  );
 }

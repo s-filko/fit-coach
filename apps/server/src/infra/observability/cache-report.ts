@@ -11,10 +11,12 @@
  */
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
 
-import type { PromptCacheTtl } from '@infra/ai/context/cache-breakpoints';
 import { type ModelPrice, priceOf } from '@infra/ai/model-prices';
 import { db } from '@infra/db/drizzle';
 import { llmCalls } from '@infra/db/schema';
+
+/** The provider cache TTL the writes were priced at. */
+export type PromptCacheTtl = '5m' | '1h';
 
 export interface CacheReportInput {
   userId: string;

@@ -14,22 +14,11 @@
 import { compose } from '@infra/ai/prompts/compose';
 import type { PromptModule } from '@infra/ai/prompts/types';
 
-import { COURSE_DIRECTIVE_V1 } from './course-directive.v1';
-import { EPISODE_SUMMARIES_V1 } from './episode-summaries.v1';
 import { EPISODE_SUMMARIES_V2 } from './episode-summaries.v2';
-import { POST_TOOL_NUDGE_V1 } from './post-tool-nudge.v1';
 import type { ContextBlockCtx, RenderableBlock, RenderedBlock } from './types';
-import { USER_FACTS_V1 } from './user-facts.v1';
 import { USER_FACTS_V2 } from './user-facts.v2';
 
-export {
-  COURSE_DIRECTIVE_V1,
-  EPISODE_SUMMARIES_V1,
-  EPISODE_SUMMARIES_V2,
-  POST_TOOL_NUDGE_V1,
-  USER_FACTS_V1,
-  USER_FACTS_V2,
-};
+export { EPISODE_SUMMARIES_V2, USER_FACTS_V2 };
 // The current version (v2, AC-SI-5c) — every production caller renders through it.
 export { episodeParagraph } from './episode-summaries.v2';
 export type { EpisodeParagraphSource, EpisodeSummariesContext } from './episode-summaries.v2';
@@ -39,18 +28,14 @@ export type { TimeGapContext } from './time-gap.v1';
 // the gap note (moved from directives/) — exported with its label prefix (D4).
 export { CURRENT_TIME_PREFIX, CURRENT_TIME_V1 } from './current-time.v1';
 export type { CurrentTimeContext } from './current-time.v1';
-export type { CourseDirectiveContext } from './course-directive.v1';
 export type { UserFactsContext } from './user-facts.v2';
 // Stable block headers (cache-accounting plan Task 1 follow-up): cache-attribution.ts's label
 // derivation matches on these, not copied string literals.
 export { USER_FACTS_HEADER } from './user-facts.v2';
-export { COURSE_DIRECTIVE_HEADER } from './course-directive.v1';
 export { EPISODE_SUMMARIES_HEADER } from './episode-summaries.v2';
 
 export type { ContextBlock, ContextBlockCtx, RenderableBlock, RenderedBlock } from './types';
 
-export { CHAT_CONTEXT_V1, type ChatContextData } from './chat-context.v1';
-export { CHAT_CONTEXT_V2 } from './chat-context.v2';
 export {
   buildClientProfileText,
   PLAN_CREATION_CLIENT_PROFILE_V1,
@@ -61,12 +46,6 @@ export {
   SESSION_PLANNING_ACTIVE_PLAN_V1,
   type SessionPlanningActivePlanData,
 } from './session-planning-active-plan.v1';
-export { SESSION_PLANNING_ACTIVE_PLAN_V2 } from './session-planning-active-plan.v2';
-export {
-  buildHistorySection,
-  SESSION_PLANNING_RECENT_HISTORY_V1,
-  type SessionPlanningRecentHistoryData,
-} from './session-planning-recent-history.v1';
 export {
   buildRecoverySection,
   SESSION_PLANNING_RECOVERY_TIMELINE_V1,

@@ -1,5 +1,5 @@
 /**
- * Starting a workout — shared by the agent `start_workout` tool and the LangGraph `start_training_session` tool
+ * Starting a workout — behind the agent `start_workout` tool
  * (claude-runtime-r1 T11c). `createWorkoutSession` is the one place a session row is created from a session plan;
  * `startWorkoutOp` adds the chat rules on top: one active workout per user, and a workout prepared in the web app
  * (`planning`) is begun instead of creating a second one (D26).

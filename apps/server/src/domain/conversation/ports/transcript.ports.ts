@@ -10,7 +10,7 @@ import type { ConversationPhase } from '../phases';
 export const TRANSCRIPT_PORT_TOKEN = Symbol('TranscriptPort');
 
 /**
- * LangChain-free domain union: one graph message as the transcript sees it.
+ * Domain union: one graph message as the transcript sees it.
  * The `BaseMessage` → `TranscriptMessage` mapping lives in infra (commit node).
  */
 export type TranscriptMessage =

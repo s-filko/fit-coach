@@ -2,14 +2,14 @@
  * The composition root (claude-runtime-r1 T8c, AC-CR1-8c, D12): `registerInfraServices` puts the coach turn service,
  * behind the per-user run mutex, at the run port, builds the agent runtime from the config, sets
  * `process.env.CLAUDE_CONFIG_DIR` from `COACH_AGENT_CONFIG_DIR` (the SDK's `getSessionInfo` reads it in this process,
- * T7c), and builds no LangGraph graph, checkpointer or LangChain gateway.
+ * T7c).
  *
  * Everything is real (container, runtime, session service, close jobs, repositories, test database) except the model
  * and the CLI process: the SDK module is mapped to `scripted-sdk-module.ts`. The settings are given unusual values in
  * the environment so the test sees them reach the query, and the mutex wait is short so a busy user is seen quickly.
  *
- * Module sentinels: the graph, its run adapter, the Postgres checkpointer and the LangChain gateway are mocked with
- * factories that record that they were loaded (and then load the real module). The composition must never load them.
+ * That no graph or LangChain module is named by the composition is `src/main/__tests__/composition-imports.unit.test.ts`
+ * (the T8c sentinels on the graph modules went with those modules in T13a).
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -31,25 +31,6 @@ import { createTestUserData, generateTelegramId } from '../../../shared/test-fac
 jest.mock('@anthropic-ai/claude-agent-sdk', () =>
   jest.requireActual('../../../helpers/scripted-sdk-module').scriptedSdkModule(),
 );
-
-/** Modules the agent composition must not load (recorded by the sentinel factories below). */
-const mockLoadedLegacyModules: string[] = [];
-jest.mock('@infra/ai/graph/conversation.graph', () => {
-  mockLoadedLegacyModules.push('infra/ai/graph/conversation.graph');
-  return jest.requireActual('@infra/ai/graph/conversation.graph');
-});
-jest.mock('@infra/ai/graph/conversation-run.adapter', () => {
-  mockLoadedLegacyModules.push('infra/ai/graph/conversation-run.adapter');
-  return jest.requireActual('@infra/ai/graph/conversation-run.adapter');
-});
-jest.mock('@langchain/langgraph-checkpoint-postgres', () => {
-  mockLoadedLegacyModules.push('@langchain/langgraph-checkpoint-postgres');
-  return jest.requireActual('@langchain/langgraph-checkpoint-postgres');
-});
-jest.mock('@infra/ai/llm.gateway', () => {
-  mockLoadedLegacyModules.push('infra/ai/llm.gateway');
-  return jest.requireActual('@infra/ai/llm.gateway');
-});
 
 const SETTINGS_ENV = {
   COACH_AGENT_MODEL: 'composition-root-test-model',
@@ -125,10 +106,6 @@ describe('composition root: the coach turn service at the run port (T8c)', () =>
 
   it('sets process.env.CLAUDE_CONFIG_DIR from COACH_AGENT_CONFIG_DIR (T7c note)', () => {
     expect(process.env.CLAUDE_CONFIG_DIR).toBe(configDir);
-  });
-
-  it('loads no LangGraph graph, run adapter, Postgres checkpointer or LangChain gateway', () => {
-    expect(mockLoadedLegacyModules).toEqual([]);
   });
 
   it('a turn through the run port is an agent turn with the configured settings, stored as a coach run', async () => {

@@ -1,5 +1,22 @@
+import type { UserFact } from '@domain/user/ports';
 import { BREAK_REASONS, SCHEMES } from '@domain/user/services/fact-formats';
 import { FACT_LIFECYCLE_BOUNDS } from '@domain/user/services/fact-lifecycle';
+
+/** One known fact as the facts job must see it: the id comes first, verbatim. */
+export function knownFactLine(fact: UserFact): string {
+  const bits = [
+    fact.category,
+    `${fact.confirmations}× confirmed`,
+    `updated ${fact.updatedAt.toISOString().slice(0, 10)}`,
+  ];
+  if (fact.durability !== 'permanent') {
+    bits.push(fact.durability);
+  }
+  if (fact.muscleGroup !== null) {
+    bits.push(fact.muscleGroup);
+  }
+  return `- id ${fact.id}: ${fact.fact} (${bits.join(', ')})`;
+}
 
 /**
  * The facts job's system prompt (claude-runtime-r1 T12c, D13): the fact rules of the episode summariser v7 (known

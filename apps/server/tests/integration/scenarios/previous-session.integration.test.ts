@@ -13,11 +13,15 @@
  * data invisible), AC-EH-2 (a planned-only exercise still gets its history) and AC-EH-3 (an
  * exercise with no real history ever renders an explicit "no completed record" line).
  *
- * Real training PhaseSpec.loadContext over real repositories; every context block of the phase is
- * rendered and joined — this is what the model sees. Dates are explicit; "now" is pinned, nothing
- * is relative to the clock.
+ * The agent's workout context over real repositories (`loadWorkoutContext`, rendered by `renderOpeningContext` —
+ * the graph's training PhaseSpec it replaced left in claude-runtime-r1 T13a): this is what the model sees. Dates are
+ * explicit; "now" is pinned, nothing is relative to the clock.
  */
-import { buildTrainingSpec, type TrainingData } from '@infra/ai/graph/phases/training.spec';
+import type { IUserFactsService } from '@domain/user/ports';
+
+import { loadWorkoutContext } from '@infra/agent/context/load-context';
+import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
+import { renderOpeningContext } from '@infra/ai/prompts/agent/context';
 
 import { buildRealTrainingService } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
@@ -77,14 +81,8 @@ describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
     sessionExerciseRepo,
     sessionSetRepo,
   } = buildRealTrainingService();
-  const spec = buildTrainingSpec({
-    trainingService,
-    workoutSessionRepo: sessionRepo,
-    exerciseRepository: exerciseRepo,
-    embeddingService: {},
-    userService: {},
-    userFacts: { getForPrompt: async () => [] },
-  } as never);
+  /** The user has no facts: only the history and the today blocks are under test. */
+  const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;
   let todayId: string;
 
@@ -102,6 +100,7 @@ describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
     }
 
     userId = (await userRepo.create(createTestUserData({ username: `prev_sess_repro_${Date.now()}` }))).id;
+    await userRepo.updateProfileData(userId, { timezone: 'Asia/Manila' });
     const seedSession = createSessionSeeder({ userId, exerciseIds, sessionExerciseRepo, sessionSetRepo });
     await seedSession('completed', OLD_SAME_KEY);
     for (const s of RECENT) {
@@ -116,23 +115,22 @@ describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
     });
   });
 
-  /** Everything the model sees in the training phase, via the phase's own context blocks. */
-  const loadAndRender = async (): Promise<{ data: TrainingData; context: string }> => {
-    const loaded = await spec.loadContext({ userId, user: null, activeSessionId: todayId, now: NOW }, {
-      trainingService,
-      workoutSessionRepo: sessionRepo,
-      exerciseRepository: exerciseRepo,
-      userFacts: { getForPrompt: async () => [] },
-    } as never);
-    if (!loaded.ok) {
-      throw new Error(`loadContext failed: ${loaded.reply}`);
+  /** Everything the model sees at the start of a workout: the opening context of the agent's workout mode. */
+  const loadAndRender = async (): Promise<{ data: TrainingFactsData; context: string }> => {
+    const session = await trainingService.getSessionDetails(todayId);
+    if (!session) {
+      throw new Error(`seeded workout ${todayId} not found`);
     }
-    const ctx = { now: NOW, timezone: 'Asia/Manila', user: null };
-    const context = spec.contextBlocks
-      .map(b => b.render(loaded.data as never, ctx, 0))
-      .filter(Boolean)
-      .join('\n');
-    return { data: loaded.data, context };
+    const data = await loadWorkoutContext(
+      { exerciseRepository: exerciseRepo, workoutSessionRepo: sessionRepo, userFacts: NO_FACTS },
+      { userId, session, now: NOW, coachReplied: false },
+    );
+    const user = await userRepo.getById(userId);
+    if (!user) {
+      throw new Error(`seeded user ${userId} not found`);
+    }
+    const context = renderOpeningContext({ mode: 'workout', data, user, now: NOW, gapMs: null, dueForReview: [] });
+    return { data, context };
   };
 
   it('control: a History block is built', async () => {

@@ -6,7 +6,6 @@
  */
 import { renderBlock } from '@infra/ai/prompts/blocks';
 
-import { DEFAULT_DIRECTIVES_V1, DEFAULT_DIRECTIVES_V2, DIRECTIVES_WITHOUT_IDENTITY_V2 } from '../../directives';
 import { CURRENT_TIME_PREFIX, CURRENT_TIME_V1 } from '../current-time.v1';
 
 describe('CURRENT_TIME_V1 (BUG-032 — the coach knows the current time)', () => {
@@ -43,22 +42,5 @@ describe('CURRENT_TIME_V1 (BUG-032 — the coach knows the current time)', () =>
     const unknown = renderBlock(CURRENT_TIME_V1, { now: new Date('2026-09-25T06:20:00.000Z'), timezone: null });
     expect(known.startsWith(CURRENT_TIME_PREFIX)).toBe(true);
     expect(unknown.startsWith(CURRENT_TIME_PREFIX)).toBe(true);
-  });
-});
-
-describe('DEFAULT_DIRECTIVES_V2 / DIRECTIVES_WITHOUT_IDENTITY_V2 (now-line-last, D3)', () => {
-  it('no longer contains current-time — the NOW line left block 1 for its own message before `current`', () => {
-    expect(DEFAULT_DIRECTIVES_V2.map(d => d.id)).toEqual(DEFAULT_DIRECTIVES_V1.map(d => d.id));
-    expect(DEFAULT_DIRECTIVES_V2.map(d => d.id)).not.toContain('current-time');
-  });
-
-  it('DEFAULT_DIRECTIVES_V1 stays untouched — the frozen v1 snapshots must never gain this line', () => {
-    expect(DEFAULT_DIRECTIVES_V1.map(d => d.id)).not.toContain('current-time');
-    expect(DEFAULT_DIRECTIVES_V1).toHaveLength(9);
-  });
-
-  it('the no-identity variant still drops only identity (same slice rule, no current-time)', () => {
-    expect(DIRECTIVES_WITHOUT_IDENTITY_V2.map(d => d.id)).toEqual(DEFAULT_DIRECTIVES_V2.map(d => d.id).slice(1));
-    expect(DIRECTIVES_WITHOUT_IDENTITY_V2.map(d => d.id)).not.toContain('current-time');
   });
 });

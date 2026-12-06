@@ -1,4 +1,4 @@
-/** Semantic exercise search — shared by the LangGraph `search_exercises` tool and the agent tool. */
+/** Semantic exercise search — behind the agent `search_exercises` tool. */
 import { ok, type ToolOutcome, userError } from '@domain/conversation/tool-outcome';
 import type { IEmbeddingService, IExerciseRepository } from '@domain/training/ports';
 import type { MuscleGroup } from '@domain/training/types';

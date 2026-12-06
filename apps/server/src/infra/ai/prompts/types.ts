@@ -1,5 +1,11 @@
-import type { PromptContextBase } from '@domain/ai/prompt-context.types';
 import type { User } from '@domain/user/services/user.service';
+
+/** ADR-0013 §5.2 — what every prompt render receives; `now` is injected, never read from the clock. */
+export interface PromptContextBase {
+  now: Date;
+  timezone: string | null;
+  client: 'telegram';
+}
 
 /** ADR-0013 §5.2 */
 export interface Section {

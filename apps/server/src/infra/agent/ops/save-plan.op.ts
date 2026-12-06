@@ -1,6 +1,6 @@
 /**
  * Saving the user's workout plan — the one implementation (input schema included) behind the agent `save_plan`
- * tool and the LangGraph `save_workout_plan` tool (claude-runtime-r1 T11b). The stored JSON shape is unchanged
+ * tool (claude-runtime-r1 T11b). The stored JSON shape is unchanged
  * (the web app reads it).
  */
 import { z } from 'zod';

@@ -444,4 +444,105 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(retract.isError).toBe(false);
     expect((await w.call('list_facts', {})).text).toContain('Nothing is remembered');
   });
+
+  /**
+   * Rule 3 (claude-runtime-r1 T13a): a refusal states what is true — what was not found, what was not stored and why —
+   * and never tells the model what to call or ask next. The texts are pinned whole.
+   */
+  describe('refusals state facts, no advice (T13a)', () => {
+    const INSTRUCTION = /\b(call|retry|try again|ask the user|use the exact|copy the id|never invent|pass )/i;
+
+    it('manage_fact: a query that matches no active fact', async () => {
+      const w = await world('fact_nomatch');
+
+      const result = await w.call('manage_fact', { operation: 'retract', factQuery: 'kettlebell swings' });
+
+      expect(result).toEqual({ text: 'No active fact matches "kettlebell swings".', isError: true });
+    });
+
+    it('manage_fact: a query that matches several active facts lists them, nothing is changed', async () => {
+      const w = await world('fact_several');
+      for (const fact of ['Left knee clicks on lunges', 'Right knee aches after running']) {
+        await w.call('manage_fact', {
+          operation: 'save',
+          category: 'physical_constraint',
+          fact,
+          durability: 'long_term',
+        });
+      }
+      const listed = await new UserFactsRepository().listFacts(w.userId, false, NOW);
+      const byText = new Map(listed.active.map(f => [f.fact, f.id]));
+
+      const result = await w.call('manage_fact', { operation: 'delete', factQuery: 'knee' });
+
+      expect(result.isError).toBe(true);
+      expect(result.text.split('\n')[0]).toBe('Several active facts match "knee":');
+      expect(result.text).toContain(`- id ${byText.get('Left knee clicks on lunges')}: Left knee clicks on lunges`);
+      expect(result.text).toContain(
+        `- id ${byText.get('Right knee aches after running')}: Right knee aches after running`,
+      );
+      expect(result.text).not.toMatch(INSTRUCTION);
+      expect((await new UserFactsRepository().listFacts(w.userId, false, NOW)).active).toHaveLength(2);
+    });
+
+    it("manage_fact: an id that is not one of the user's facts", async () => {
+      const w = await world('fact_unknown_id');
+      const factId = randomUUID();
+
+      for (const operation of ['retract', 'delete']) {
+        const result = await w.call('manage_fact', { operation, factId });
+
+        expect(result).toEqual({ text: `No fact with id "${factId}" for this user.`, isError: true });
+      }
+    });
+
+    it('manage_fact: neither an id nor a query', async () => {
+      const w = await world('fact_no_target');
+
+      const result = await w.call('manage_fact', { operation: 'retract' });
+
+      expect(result).toEqual({ text: 'Neither factId nor factQuery was given.', isError: true });
+    });
+
+    it("manage_fact: a permanent fact without the user's explicit statement is not saved — the rule, no advice", async () => {
+      const w = await world('fact_permanent');
+
+      const result = await w.call('manage_fact', {
+        operation: 'save',
+        category: 'physical_constraint',
+        fact: 'Torn ACL on the left knee',
+        durability: 'permanent',
+      });
+
+      expect(result).toEqual({
+        text:
+          'Not saved: "permanent" needs an explicit statement from the user (e.g. an amputation or an irreversible ' +
+          'diagnosis) or repeated confirmations of the same fact.',
+        isError: true,
+      });
+      expect((await new UserFactsRepository().listFacts(w.userId, false, NOW)).active).toEqual([]);
+    });
+
+    it('get_history: a name that is not in the catalog', async () => {
+      const w = await world('history_unknown_name');
+
+      const result = await w.call('get_history', { exerciseName: 'Zercher Squat' });
+
+      expect(result).toEqual({ text: 'Exercise "Zercher Squat" not found in the catalog.', isError: true });
+    });
+
+    it('log_sets: an exercise id that is in neither the catalog nor the workout; nothing is stored', async () => {
+      const w = await world('unknown_exercise_id');
+      const invented = randomUUID();
+
+      const result = await w.call('log_sets', { sets: [{ exerciseId: invented, reps: 5, weight: 100 }] });
+
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain(
+        `Item 1 failed: Unknown exerciseId ${invented}: not in the exercise catalog, the workout or its plan.`,
+      );
+      expect(result.text).not.toMatch(INSTRUCTION);
+      expect((await service.getSessionDetails(w.sessionId))?.exercises ?? []).toEqual([]);
+    });
+  });
 });

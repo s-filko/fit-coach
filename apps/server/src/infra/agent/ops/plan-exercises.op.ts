@@ -1,16 +1,15 @@
 /**
- * The exercise checks `save_plan` and `start_workout` share (claude-runtime-r1 T11b/T11c), moved out of the
- * LangGraph `save_workout_plan` / `start_training_session` tools: every id exists in the catalog, every entry's name
- * matches its id's catalog row (the stored name is the catalog's), and no PERMANENT physical constraint hits a
- * primary muscle (any other conflict comes back as an advisory).
+ * The exercise checks `save_plan` and `start_workout` share (claude-runtime-r1 T11b/T11c): every id exists in the
+ * catalog, every entry's name matches its id's catalog row (the stored name is the catalog's), and no PERMANENT
+ * physical constraint hits a primary muscle (any other conflict comes back as an advisory).
  */
 import { llmError, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { IEmbeddingService, IExerciseRepository } from '@domain/training/ports';
 import type { IUserFactsService } from '@domain/user/ports';
 
+import { checkExerciseNamesAgainstCatalog, type NamedExerciseRef } from '@infra/agent/ops/exercise-name-check';
+import { guardFactConstraints } from '@infra/agent/ops/fact-constraint-guard';
 import { searchExercisesOp } from '@infra/agent/ops/search-exercises.op';
-import { checkExerciseNamesAgainstCatalog, type NamedExerciseRef } from '@infra/ai/tools/exercise-name-check';
-import { guardFactConstraints } from '@infra/ai/tools/fact-constraint-guard';
 
 const CANDIDATES_PER_UNKNOWN_ID = 3;
 

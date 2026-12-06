@@ -1,6 +1,6 @@
 /**
- * Record where a workout happens — the one implementation behind the LangGraph `set_session_place` tool and the agent
- * `set_place` tool (claude-runtime-r1 T11e, D18). Free text in the user's own words; no inference.
+ * Record where a workout happens — the implementation behind the agent `set_place`
+ * tool (claude-runtime-r1 T11e, D18). Free text in the user's own words; no inference.
  */
 import { llmError, ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { ITrainingService } from '@domain/training/ports';

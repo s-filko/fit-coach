@@ -1,5 +1,5 @@
 /**
- * Complete the session — shared by the LangGraph `finish_training` tool and the agent `finish_workout` tool
+ * Complete the session — the implementation behind the agent `finish_workout` tool
  * (claude-runtime-r1 T5). A stale session is completed at its last activity (BUG-043).
  */
 import { llmError, ok, type ToolOutcome } from '@domain/conversation/tool-outcome';

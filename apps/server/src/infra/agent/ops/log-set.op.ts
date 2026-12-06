@@ -1,5 +1,5 @@
 /**
- * log a set — the one implementation behind the LangGraph `log_set` tool and the agent `log_sets` tool
+ * log a set — the implementation behind the agent `log_sets` tool
  * (claude-runtime-r1 T5). Same validation, same retro timing, same weight-mode rules (those live in TrainingService).
  */
 import { llmError, ok, systemError, type ToolOutcome } from '@domain/conversation/tool-outcome';
@@ -7,9 +7,9 @@ import type { ITrainingService } from '@domain/training/ports';
 import { isRetroLog, lastActivityOf, RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 import { SetDataSchema } from '@domain/training/set-data.types';
 
+import { formatExerciseSummary } from '@infra/agent/ops/format-exercise-summary';
+import { flatSetData, type FlatSetFields } from '@infra/agent/ops/set-input';
 import { formatSetData } from '@infra/ai/prompts/blocks/set-format';
-import { formatExerciseSummary } from '@infra/ai/tools/format-exercise-summary';
-import { flatSetData, type FlatSetFields } from '@infra/ai/tools/set-input';
 
 import { createLogger } from '@shared/logger';
 import { isDatabaseFailure } from '@shared/pg-error-cause';
@@ -126,7 +126,7 @@ export async function logSetOp(
   } catch (err) {
     if (isDatabaseFailure(err)) {
       log.error({ err, sessionId }, 'log_set failed: repository/DB error');
-      return systemError('Could not save the set — a database error occurred. Try again.');
+      return systemError('Could not save the set — a database error occurred.');
     }
     const message = err instanceof Error ? err.message : 'Unknown error';
     log.error({ err, sessionId }, 'log_set failed');

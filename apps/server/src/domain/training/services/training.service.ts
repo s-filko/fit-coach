@@ -203,7 +203,7 @@ export class TrainingService implements ITrainingService {
     if (!exerciseId) {
       // We cannot guess which exercise the user is doing — only a name (off-plan exercise) is acceptable.
       if (!opts?.exerciseName) {
-        throw new Error('exerciseId is required to log a set. AI must identify the exercise being performed.');
+        throw new Error('A set needs an exerciseId or an exerciseName; neither was given.');
       }
       exerciseId = await this.resolveExerciseIdByName(opts.exerciseName);
       resolvedFromCatalog = true;
@@ -217,11 +217,7 @@ export class TrainingService implements ITrainingService {
       session.exercises.some(ex => ex.exerciseId === exerciseId) ||
       (session.sessionPlanJson?.exercises.some(ex => ex.exerciseId === exerciseId) ?? false);
     if (!resolvedFromCatalog && !knownToSession && !(await this.exerciseRepo.findById(exerciseId))) {
-      throw new Error(
-        `Unknown exerciseId ${exerciseId}: it is not in the exercise catalog. ` +
-          'Call search_exercises and copy the ID verbatim from the results, ' +
-          'or pass exerciseName instead. Never invent an id.',
-      );
+      throw new Error(`Unknown exerciseId ${exerciseId}: not in the exercise catalog, the workout or its plan.`);
     }
 
     // Auto-complete current in_progress exercise if switching to a different one. A finished

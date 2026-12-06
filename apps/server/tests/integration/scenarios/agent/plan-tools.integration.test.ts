@@ -98,6 +98,13 @@ function upperLowerPlan(name = 'Upper-Lower Split, 4 days a week'): PlanArgs {
   };
 }
 
+/**
+ * Rule 3 (claude-runtime-r1 T13a): a refusal or a constraint note states the facts, never what the model should do.
+ * These are the phrasings the graph-era texts used to instruct the model with.
+ */
+const INSTRUCTION =
+  /remove or replace|explain the substitution|must address|ask whether|offer a replacement|search_exercises|use the english|fix the id/i;
+
 describe('plan tools (AC-CR1-11b)', () => {
   const userRepo = new DrizzleUserRepository();
   const workoutPlanRepository = new WorkoutPlanRepository();
@@ -248,8 +255,11 @@ describe('plan tools (AC-CR1-11b)', () => {
       const result = await u.call('save_plan', plan);
 
       expect(result.isError).toBe(true);
-      expect(result.text).toContain('Romanian Deadlift');
-      expect(result.text).toContain('Barbell Back Squat');
+      expect(result.text).toContain(
+        'Exercise name does not match its id in the catalog: "Romanian Deadlift" → id is "Barbell Back Squat". ' +
+          'Catalog names are English.',
+      );
+      expect(result.text).not.toMatch(INSTRUCTION);
       expect(await u.plans()).toEqual([]);
     });
 
@@ -264,8 +274,11 @@ describe('plan tools (AC-CR1-11b)', () => {
       const result = await u.call('save_plan', upperLowerPlan('Plan with squats'));
 
       expect(result.isError).toBe(true);
-      expect(result.text).toContain('Knee replacement, no loaded squats ever');
-      expect(result.text).toContain('Barbell Back Squat');
+      expect(result.text).toContain(
+        'Rejected: "Barbell Back Squat" primarily trains the quads, and the user has a permanent physical constraint: ' +
+          '"Knee replacement, no loaded squats ever".',
+      );
+      expect(result.text).not.toMatch(INSTRUCTION);
       expect((await u.plans()).map(p => [p.name, p.status])).toEqual([['Current plan', 'active']]);
     });
 
@@ -280,8 +293,11 @@ describe('plan tools (AC-CR1-11b)', () => {
       const result = await u.call('save_plan', upperLowerPlan());
 
       expect(result.isError).toBe(false);
-      expect(result.text).toContain('Sore left knee after a ski fall');
-      expect(result.text).toContain('Barbell Back Squat');
+      expect(result.text).toContain(
+        'Non-permanent physical constraints on the muscle groups these exercises primarily train:\n' +
+          '- "Sore left knee after a ski fall" (long_term) vs "Barbell Back Squat" — primarily trains the quads',
+      );
+      expect(result.text).not.toMatch(INSTRUCTION);
       expect(await u.activePlans()).toHaveLength(1);
     });
 

@@ -136,45 +136,4 @@ describe('POST /api/bot/chat error mapping — AC-1352, INV-LLM-006', () => {
       expect(rawBody).not.toContain('at '); // stack-frame marker
     },
   );
-
-  it('AC-1352: the run row records outcome llm_unavailable for a real provider-error throw through the adapter', async () => {
-    // Exercise the real adapter (not the stub) so the run row's outcome is
-    // proven, not just the route's status mapping. Full unit coverage of the
-    // adapter's classification lives in conversation-run.adapter.unit.test.ts;
-    // this proves the same classification survives the route round-trip.
-    // The route only ever calls app.services.conversationRun (a fixed
-    // decorator set once in beforeAll), so the stub's `run` is redirected to
-    // the real adapter here instead of re-decorating (Fastify forbids
-    // decorating after the app has started).
-    const { buildConversationRunner } = await import('../../../src/infra/ai/graph/conversation-run.adapter');
-    const { telegramId, userId } = await telegramUser();
-
-    const recorded: Array<{ outcome: string; userId: string }> = [];
-    const providerError = Object.assign(new Error(SENTINEL), { status: 503 });
-    const runner = buildConversationRunner({
-      graph: {
-        invoke: async () => {
-          throw providerError;
-        },
-      },
-      userService: { getUser: async () => ({ id: userId, languageCode: 'en' }) } as never,
-      runService: { recordRun: async (record: never) => void recorded.push(record as never) } as never,
-      checkpointer: { deleteThread: async () => undefined },
-      transcript: { appendRunMessages: async () => undefined, appendSystemNote: async () => undefined } as never,
-    });
-
-    stubRun.run.mockImplementationOnce((input: never) => runner.run(input));
-
-    const res = await app.inject({
-      method: 'POST',
-      url: '/api/bot/chat',
-      headers: { 'x-api-key': process.env.BOT_API_KEY! },
-      payload: { telegramId, message: 'hi' },
-    });
-
-    expect(res.statusCode).toBe(503);
-    expect(res.json()).toEqual({ error: { code: 'LLM_UNAVAILABLE' } });
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0].outcome).toBe('llm_unavailable');
-  });
 });

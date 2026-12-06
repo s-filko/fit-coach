@@ -2,21 +2,19 @@
  * AC-CB-4 / BUG-031 regression test — needs the local fitcoach_test database.
  * Promoted from the reproduction test written before the fix.
  *
- * "Recent sessions" for the session_planning and chat phases is findRecentByUserIdWithDetails —
- * findRecentByUserId filtered by user only, so skipped, planning and in_progress rows enter the
- * history, and so does a session that ended `completed` with zero logged sets (an explicit
- * "закончил" with nothing logged ends completed via completeSession). daysSinceLastWorkout is
- * then computed from whichever row is newest (completedAt ?? createdAt).
+ * The recent workouts of the coach context come from findRecentByUserIdWithDetails (realWorkoutsOnly). Before the
+ * fix the query filtered by user only, so skipped, planning and in_progress rows entered the history, and so did a
+ * session that ended `completed` with zero logged sets (a finish with nothing logged ends completed).
  *
- * Real workout (owner, 2026-09-24): status `completed` AND at least one session_sets row. Only
- * those may appear in the two history loaders; getActiveSession must keep seeing planning /
- * in_progress rows (control — its query is unchanged by design D-1).
+ * Real workout (owner, 2026-09-24): status `completed` AND at least one session_sets row. Only those may appear in
+ * the coach context (`loadCoachContext`; the graph's chat and session_planning loaders left in claude-runtime-r1
+ * T13a); getActiveSession must keep seeing planning / in_progress rows (control — its query is unchanged by design
+ * D-1).
  *
  * Real builders and repositories over the real test DB; dates are explicit and "now" is pinned,
  * nothing is relative to the clock.
  */
-import { SessionPlanningContextBuilder } from '@domain/training/services/session-planning-context.builder';
-import { buildChatSpec } from '@infra/ai/graph/phases/chat.spec';
+import { loadCoachContext } from '@infra/agent/context/load-context';
 import { db } from '@infra/db/drizzle';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { workoutSessions } from '@infra/db/schema';
@@ -109,8 +107,6 @@ describe('recent history counts only real workouts (BUG-031)', () => {
     sessionExerciseRepo,
     sessionSetRepo,
   } = buildRealTrainingService();
-  const contextBuilder = new SessionPlanningContextBuilder(new WorkoutPlanRepository(), sessionRepo);
-  const chatSpec = buildChatSpec({ userService: {}, userFacts: {} } as never);
   let userId: string;
   let realId: string;
   let realLaterCompletedId: string;
@@ -165,32 +161,21 @@ describe('recent history counts only real workouts (BUG-031)', () => {
     jest.useRealTimers();
   });
 
-  it('session_planning context: recentSessions is both real workouts, most recently COMPLETED first (review advisory 4)', async () => {
-    const { recentSessions } = await contextBuilder.buildContext(userId);
+  it('coach context: recentWorkouts is both real workouts, most recently COMPLETED first (review advisory 4)', async () => {
+    const data = await loadCoachContext(
+      {
+        userFacts: { getForPrompt: async () => [] } as never,
+        workoutPlanRepo: new WorkoutPlanRepository(),
+        workoutSessionRepo: sessionRepo,
+        episodeNotes: { findRecentNotes: async () => [] },
+      },
+      { userId, now: NOW },
+    );
 
-    // hist_20260921_lower completed 09-21 (after hist_20260920_upper's 09-20) but was imported
-    // FIRST (createdAt 09-18, before the other's 09-22) — ordering by createdAt would reverse this.
-    expect(recentSessions.map(s => s.id)).toEqual([realLaterCompletedId, realId]);
-  });
-
-  it("session_planning context: daysSinceLastWorkout is 3, from the LATEST real workout's completedAt (review advisory 4)", async () => {
-    const { daysSinceLastWorkout } = await contextBuilder.buildContext(userId);
-
-    // NOW is 2026-09-24T09:30Z, the latest completedAt (hist_20260921_lower) is 2026-09-21T06:00Z
-    // → 3; the other real workout's completedAt (09-20) would say 4, its createdAt (09-22) would say 1.
-    expect(daysSinceLastWorkout).toBe(3);
-  });
-
-  it('chat loadContext: data.recentSessions is both real workouts, most recently completed first', async () => {
-    const loaded = await chatSpec.loadContext({ userId, user: null, activeSessionId: inProgressId }, {
-      workoutPlanRepo: new WorkoutPlanRepository(),
-      workoutSessionRepo: sessionRepo,
-    } as never);
-    if (!loaded.ok) {
-      throw new Error(`loadContext failed: ${loaded.reply}`);
-    }
-
-    expect(loaded.data.recentSessions.map(s => s.id)).toEqual([realLaterCompletedId, realId]);
+    // hist_20260921_lower completed 09-21 (after hist_20260920_upper's 09-20) but was imported FIRST (createdAt
+    // 09-18, before the other's 09-22) — ordering by createdAt would reverse this. The empty completed workout, the
+    // skipped one, the planning one and the in-progress one are not recent workouts.
+    expect(data.recentWorkouts.map(s => s.id)).toEqual([realLaterCompletedId, realId]);
   });
 
   it('control: getActiveSession still returns the in_progress session', async () => {

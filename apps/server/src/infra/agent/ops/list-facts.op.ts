@@ -1,4 +1,4 @@
-/** list_facts — shared by the LangGraph tool and the agent tool (claude-runtime-r1 T5). Uses the caller's clock. */
+/** list_facts — behind the agent tool (claude-runtime-r1 T5). Uses the caller's clock. */
 import { ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import type { IUserFactsService, UserFact } from '@domain/user/ports';
 

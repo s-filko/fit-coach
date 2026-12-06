@@ -71,22 +71,20 @@ export function blockingConflicts(conflicts: FactConflict[]): FactConflict[] {
  */
 export function factConflictMessage(conflicts: FactConflict[]): string {
   const line = ({ exerciseName, fact }: FactConflict): string =>
-    `"${exerciseName}" primarily trains the ${fact.muscleGroup}, but the user has a physical constraint: "${fact.fact}"`;
+    `"${exerciseName}" primarily trains the ${fact.muscleGroup}, and the user has a permanent physical constraint: "${fact.fact}"`;
   if (conflicts.length === 1) {
-    return `Cannot proceed: ${line(conflicts[0])}. Remove or replace that exercise and explain the substitution to the user.`;
+    return `Rejected: ${line(conflicts[0])}.`;
   }
   return (
-    `Cannot proceed: ${conflicts.length} exercises hit permanent physical constraints:\n` +
-    conflicts.map(c => `- ${line(c)}`).join('\n') +
-    '\nRemove or replace those exercises and explain the substitution to the user.'
+    `Rejected: ${conflicts.length} exercises hit permanent physical constraints:\n` +
+    conflicts.map(c => `- ${line(c)}`).join('\n')
   );
 }
 
 /**
  * The advisory appended to a SUCCESSFUL tool result for non-blocking conflicts:
  * names each fact (with its durability and phase note) and EVERY exercise it
- * touches, and tells the coach it must address them in its reply. The user's
- * word decides — the coach explains, asks or substitutes; it does not refuse.
+ * touches. The user's word decides; the text states facts only.
  */
 export function factConflictAdvisory(conflicts: FactConflict[]): string {
   const byFact = new Map<string, { fact: UserFact; exercises: string[] }>();
@@ -101,8 +99,6 @@ export function factConflictAdvisory(conflicts: FactConflict[]): string {
     return `- "${fact.fact}" (${fact.durability}${phase}) vs ${names} — primarily trains the ${fact.muscleGroup}`;
   });
   return (
-    'ADVISORY — saved, but these exercises primarily train a muscle group the user has a non-permanent constraint on:\n' +
-    lines.join('\n') +
-    '\nYou must address this in your reply: tell the user, and ask whether it is still an issue or offer a replacement. The user’s word decides.'
+    'Non-permanent physical constraints on the muscle groups these exercises primarily train:\n' + lines.join('\n')
   );
 }

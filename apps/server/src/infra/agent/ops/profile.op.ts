@@ -1,6 +1,5 @@
 /**
- * Profile writes — the one implementation behind the agent `save_profile` / `complete_registration` tools and the
- * LangGraph `save_profile_fields`, `save_timezone`, `set_language`, `complete_registration` tools
+ * Profile writes — the one implementation behind the agent `save_profile` / `complete_registration` tools
  * (claude-runtime-r1 T11a). Field rules live in `registration.validation`; timezone in `@shared/date-utils`.
  */
 import { ok, systemError, type ToolOutcome, userError } from '@domain/conversation/tool-outcome';

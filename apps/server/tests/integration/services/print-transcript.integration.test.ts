@@ -10,10 +10,10 @@ import { randomUUID } from 'node:crypto';
 
 import { eq } from 'drizzle-orm';
 
-import { recordLlmCall } from '@infra/ai/llm-call-recorder';
 import { DrizzleConversationRunService } from '@infra/conversation/drizzle-conversation-run.service';
 import { DrizzleTranscriptService } from '@infra/conversation/drizzle-transcript.service';
 import { db } from '@infra/db/drizzle';
+import { storePromptBlob } from '@infra/db/prompt-blobs';
 import { conversationRuns, conversationTurns, llmCalls, promptBlobs, workoutSessions } from '@infra/db/schema';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 
@@ -46,14 +46,18 @@ async function seedNormalRun(userId: string): Promise<string> {
     messages: [{ kind: 'human', text: 'следующий подход' }],
   });
 
-  await recordLlmCall({
+  // The row as the graph's call recorder stored it (the recorder left with the graph in claude-runtime-r1 T13a): the
+  // system message is replaced by the hash of its blob, everything else is kept as sent.
+  const systemHash = await storePromptBlob('RULES: only discuss fitness.');
+  await db.insert(llmCalls).values({
     runId,
     userId,
+    callIndex: 1,
     model: 'z-ai/glm-5.3',
     request: {
       model: 'z-ai/glm-5.3',
       messages: [
-        { role: 'system', content: 'RULES: only discuss fitness.' },
+        { role: 'system', contentHash: systemHash },
         { role: 'user', content: 'следующий подход' },
       ],
       temperature: 0.7,
@@ -64,7 +68,9 @@ async function seedNormalRun(userId: string): Promise<string> {
       finishReason: 'tool_calls',
       usage: { promptTokens: 100, completionTokens: 10 },
     },
-    startedAt: Date.now(),
+    promptHashes: [systemHash],
+    inputTokens: 100,
+    outputTokens: 10,
     latencyMs: 400,
   });
 

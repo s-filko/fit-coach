@@ -304,12 +304,26 @@ describe('TrainingService.ensureCurrentExercise — exerciseId must exist in the
     mockSessionRepo.findByIdWithDetails.mockResolvedValue(makeSession([current]));
     mockExerciseRepo.findById.mockResolvedValue(null);
 
+    // A plain fact (claude-runtime-r1 T13a, rule 3): which id, and where it was looked for — no instruction.
     await expect(trainingService.ensureCurrentExercise('session-1', { exerciseId: INVENTED_ID })).rejects.toThrow(
-      /Unknown exerciseId 780d096a.*not in the exercise catalog.*search_exercises.*exerciseName/s,
+      new Error(`Unknown exerciseId ${INVENTED_ID}: not in the exercise catalog, the workout or its plan.`),
     );
 
     expect(mockExerciseRepo.findById).toHaveBeenCalledWith(INVENTED_ID);
     // The in-progress exercise must NOT be auto-completed by a call that then fails
+    expect(mockSessionExerciseRepo.update).not.toHaveBeenCalled();
+    expect(mockSessionExerciseRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('a set with neither an exercise id nor a name is refused with the plain fact, and changes nothing', async () => {
+    const { trainingService, mockSessionRepo, mockSessionExerciseRepo } = createMocks();
+    const current = makeExerciseWithDetails({ id: 'se-A', status: 'in_progress', sets: [makeSessionSet()] });
+    mockSessionRepo.findByIdWithDetails.mockResolvedValue(makeSession([current]));
+
+    await expect(trainingService.ensureCurrentExercise('session-1', {})).rejects.toThrow(
+      new Error('A set needs an exerciseId or an exerciseName; neither was given.'),
+    );
+
     expect(mockSessionExerciseRepo.update).not.toHaveBeenCalled();
     expect(mockSessionExerciseRepo.create).not.toHaveBeenCalled();
   });

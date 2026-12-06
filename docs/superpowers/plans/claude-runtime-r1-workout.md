@@ -352,7 +352,8 @@ Decisions added with this detail:
 - Custom migration: drop `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`,
   `conversation_summaries`, `load_recommendations`; backfill `mode` from `phase` (registration → onboarding;
   chat/plan_creation/session_planning → coach; training → workout) and make it NOT NULL; drop `phase`, `phase_in`,
-  `phase_out`, `prompt_versions`, `transition`, `budget_report`, `tokens_reasoning`; delete `summary` turn rows and
+  `phase_out`, `prompt_versions`, `transition`, `budget_report`, `tokens_reasoning`; delete
+  `src/domain/conversation/phases.ts` with the `phase` columns (moved here from T13a, D33); delete `summary` turn rows and
   recreate kind/role enums without it; outcome `budget_exhausted` → `core_error` and recreate the enum; drop
   `conversation_phase`; `llm_calls` drops `reasoning_tokens` and the six `cache_*` attribution columns. Applied on
   the test DB, `npm run test:scenarios`; on dev only through deploy.sh after its pre-deploy backup. FI: MEM-06,
@@ -361,7 +362,8 @@ Decisions added with this detail:
 ### T13c — Config, deps, scripts, evals (AC-CR1-13c)
 - Delete knobs: `LLM_API_KEY`, `LLM_API_URL`, `LLM_MODEL`, `LLM_STRUCTURED_OUTPUT_MODE`, `LLM_PROFILE_*`,
   `EPISODE_*`, `COURSE_CHECK_*`, `LLM_MAX_TOKENS`, `LLM_REASONING_EFFORT`, `LLM_TEMPERATURE`, `LLM_CACHE_*`,
-  `LLM_PROMPT_CACHE*`, `LLM_CONTEXT_HARD_CAP_TOKENS`, `LLM_MODEL_PRICES`, `LLM_BUDGET_*`,
+  `LLM_PROMPT_CACHE*`, `LLM_CONTEXT_HARD_CAP_TOKENS`, `LLM_MODEL_PRICES` (with `src/infra/ai/model-prices.ts`, moved
+  here from T13a, D33: its last importer is `cache-report.ts`, rewired below), `LLM_BUDGET_*`,
   `TRANSITION_HANDOFF_TARGETS`; keep `LLM_RUN_MUTEX_WAIT_MS`, `LLM_CALLS_RETENTION_DAYS`; update `.env.example`.
 - Deps: remove `@langchain/*`, and `zod-to-json-schema` if unused. npm scripts: remove `evals:ledger`,
   `backfill:sidecars`, `print-training-request`, `db:prune-checkpoints`, `db:cleanup-orphan-checkpoints`; `smoke` and
@@ -1310,3 +1312,182 @@ current code; no production bug was exposed.
   "http://json-schema.org/draft-07/schema#"]`. The rest of `test:unit` green (206 of 207 suites). Type-check clean;
   lint 0 errors; prettier clean.
 - Green (2026-12-06): `runJob` uses `z.toJSONSchema(job.schema, { target: 'draft-7' })`; type-check, lint, test:unit, test:scenarios green.
+
+### T13a (red) — test agent 2026-12-06, not committed
+
+#### T13a deletion list
+
+The implementer deletes exactly this. Proof: an import graph (static `import`/`export from`/`import()`/`require`/
+`jest.mock`, tsconfig aliases resolved) from the roots that stay — `src/index.ts`, every non-test file of `src/main`,
+`src/app`, `src/infra/agent`, `src/infra/db/seeds/*`, `src/infra/db/stamp-baseline.ts`,
+`src/infra/db/scripts/{prune-llm-calls.cli,sync-user-data}.ts`, `scripts/{cache-report,print-agent-context,
+print-transcript,stamp-baseline}.ts`, `evals/export.ts`, `evals/judge/coach-quality-judge.ts` — reaches none of
+A–B except through the importers in D; a symbol-level pass over `prompts/blocks` found which block files only the
+barrel re-exports. Then, in a scratch copy of `apps/server`: A–B deleted, C left in place, D applied, the reworded texts
+below applied → `tsc --noEmit` clean, `test:unit` 97/97 suites (943 tests), `test:integration` 61/61 (566), `lint`
+0 errors, the T13a grep empty, and the graph run again finds no unreachable file under `src`.
+
+A. Directories (every non-test file):
+- `src/infra/ai/graph/**`, `src/infra/ai/context/**`, `src/infra/ai/course-check/**`
+- `src/infra/ai/prompts/{phases,summarizer,fact-verifier,course-check,directives}/**`
+- `src/domain/ai/**` (`ports/index.ts`, `ports/llm.gateway.ports.ts`, `types.ts`, `prompt-context.types.ts`)
+- `src/infra/ai/tools/**` except the four modules of C
+
+B. Files:
+- `src/infra/ai/prompts/{index,effort}.ts`
+- `src/infra/ai/prompts/blocks/{chat-context.v1,chat-context.v2,course-directive.v1,episode-summaries.v1,
+  post-tool-nudge.v1,session-planning-active-plan.v2,session-planning-recent-history.v1,user-facts.v1}.ts`
+  (the other blocks are rendered by `prompts/agent/context.ts` or used by agent tools and stay)
+- `src/infra/ai/{cache-attribution,cache-break-reasons,llm-call-recorder,llm-log-handler,llm.gateway,message-text,
+  model.factory,run-metrics,structured-json,usage}.ts`
+- `src/domain/conversation/{transitions,events}.ts`, `src/domain/conversation/ports/summary.ports.ts`,
+  `src/infra/conversation/drizzle-summary.service.ts`
+- `src/domain/training/services/session-planning-context.builder.ts`: the class `SessionPlanningContextBuilder` (built
+  only by the graph's session-planning spec); the type `SessionPlanningContextData` stays (it types
+  `buildActivePlanSection`), e.g. moved next to it
+- `scripts/{probe-fact-verifier,print-training-request}.ts`,
+  `src/infra/db/scripts/{prune-checkpoints,prune-checkpoints.cli,cleanup-orphan-checkpoints}.ts`
+- `evals/{run,ledger}.ts`, `evals/levels/{l0,l1,l3}.ts`, `evals/lib/{run-case,run-scenario,build-stub-deps,
+  seeded-search-keys,seed-messages,cost-ledger,quota,backfill-requests-sidecars}.ts`
+- `evals/lib/scenario-world.ts`: the function `seedCheckpointState` (graph checkpoint seeding; no test calls it).
+- (`evals/fixtures/{personas,prompt-contexts}.ts` are deleted by the test agent, D33; `l0.ts` above is the only
+  production-side file that still imports them, so `type-check` is red on `l0.ts` until it is deleted.)
+
+C. Move, not delete (`git mv`; importers `log-set.op.ts`, `plan-exercises.op.ts` change their import paths):
+`src/infra/ai/tools/{exercise-name-check,fact-constraint-guard,format-exercise-summary,set-input}.ts` →
+`src/infra/agent/ops/`. Not the domain: each builds tool-reply text or tool input — the name check returns a
+`ToolOutcome` refusal, the guard does I/O (reads the constraints) around the domain rule `fact-conflicts.ts`, the
+summary formats a tool reply with `prompts/blocks/set-format`, `set-input` maps the tool's flat set fields. The graph-only
+`userIdOf` / `sessionIdOf` in `format-exercise-summary.ts` are deleted in the move. Their tests are already moved by
+the test agent (D33) to `src/infra/agent/ops/__tests__/{exercise-name-check.unit,fact-constraint-guard.unit,
+format-exercise-summary.unit,format-exercise-summary.repro}.test.ts`, importing `../<module>`: red (module not found)
+until the implementer moves the modules.
+
+D. Importer edits these deletions require (each proved necessary by the scratch type-check):
+1. `domain/conversation/ports/index.ts`: drop `export * from './summary.ports'`.
+2. `domain/conversation/tool-outcome.ts`: drop the `TransitionRequest` import and the graph-only `ToolStateUpdate`,
+   `ToolReturn`, `isToolReturnWithUpdate`.
+3. `infra/agent/jobs/facts.job.ts`: `knownFactLine` (from `prompts/summarizer/v7.ts`) moves into the agent prompt
+   code, e.g. `prompts/agent/facts-extraction.ts`; covered by `agent/facts-job` ("the job input lists the user's
+   active facts with their ids …").
+4. `infra/ai/prompts/blocks/index.ts`: drop every export of the eight deleted blocks (`COURSE_DIRECTIVE_V1`,
+   `COURSE_DIRECTIVE_HEADER`, `CourseDirectiveContext`, `EPISODE_SUMMARIES_V1`, `POST_TOOL_NUDGE_V1`, `USER_FACTS_V1`,
+   `CHAT_CONTEXT_V1/V2`, `ChatContextData`, `SESSION_PLANNING_ACTIVE_PLAN_V2`, `buildHistorySection`,
+   `SESSION_PLANNING_RECENT_HISTORY_V1`, `SessionPlanningRecentHistoryData`).
+5. `infra/ai/prompts/types.ts`: `PromptContextBase` declared there (its file in `domain/ai` is deleted).
+6. `infra/observability/cache-report.ts`: `PromptCacheTtl` (`'5m' | '1h'`) declared locally (`cache-breakpoints.ts`
+   imports `@langchain/core` and is deleted).
+7. `infra/observability/transcript-formatter.ts`: the stored request/response row shapes (`RecordedRequestMessage`,
+   `RecordLlmCallRequest`, `RecordLlmCallResponse`) declared locally.
+8. `evals/lib/scenario-world.ts`: with `seedCheckpointState` gone, drop its imports (graph type, `seed-messages`);
+   `seedScenarioRows` stays (scenario-world-seed and smoke-seed suites, T10a).
+9. `session-planning-context.builder.ts`: with the class gone, drop its repository-port imports.
+
+E. On the plan's T13a list but not deletable in T13a (D33, noted under T13b / T13c in § 2):
+- `src/infra/ai/model-prices.ts` → T13c: its last importer is `observability/cache-report.ts` (`priceOf`), which T13c
+  rewires to `conversation_runs.cost_usd`; it stays with `model-prices.unit.test.ts`.
+- `src/domain/conversation/phases.ts` → T13b: `ConversationPhase` still types `conversation-run.ports.ts` (`phaseIn`,
+  `phaseOut`), `transcript.ports.ts` and `drizzle-transcript.service.ts`, i.e. the `phase` columns T13b drops.
+- `src/config/{llm-budget-overrides,llm-profiles,model-prices,transition-handoff-targets}.ts` are T13c knobs.
+- Kept on purpose (not graph-coupled, no graph import): `evals/lib/{baseline,reporter,run-guard,run-cleanup,
+  scenario-db-guard,persisted-expectations,scenario-world,cli-args,redact,transcript-parser,export-query,draft-case,
+  weight-oracle,write-requests-sidecar}.ts`, `evals/schema/**`, `evals/scenarios/**` (scenario worlds; the judge
+  imports two of them). They are reachable only from their own tests or T10a-to-be; T10a/T13c decide.
+- `eslint.config.js` still names `src/infra/ai/{graph,context,tools}/**` in a rule override (harmless; config cleanup).
+
+#### T13a tests (test agent)
+
+- Deleted 135 test-owned files (with D33's two fixtures): 123 test files, 5 helpers (`graph/__tests__/{graph-test-support,
+  training-request-fixture}.ts`, `graph/nodes/__tests__/prompt-cache-harness.ts`, `context/__tests__/request-capture.ts`,
+  `tools/__tests__/log-set-test-support.ts`), 3 snapshot files, 4 fixtures (`evals/fixtures/{assembly-scenarios,
+  long-training-transcript,personas,prompt-contexts}.ts`). Groups: every `__tests__` under `infra/ai/{graph,context,course-check}` and
+  `prompts/{phases,summarizer,fact-verifier,course-check,directives}`; `infra/ai/__tests__/` for the B files plus the
+  two langchain-era guards (`legacy-path-retired`, `single-model-site`); `prompts/__tests__/registry`; block tests of
+  the eight deleted blocks plus `client-profile.v1` and `session-planning-blocks.v1` (both pinned equality with deleted
+  phase prompts); 22 graph tool tests in `infra/ai/tools/__tests__/`; `domain/conversation/transitions`,
+  `drizzle-summary.service`, `prune-checkpoints` (unit, integration); `tests/unit/domain/training/
+  session-planning-context.builder`; evals `levels/{budget-replay,l0,l1,l3}`, `lib/{backfill-requests-sidecars,
+  build-stub-deps,cost-ledger,quota,run-case}`, `snapshots/**`; integration `api/chat-run-log`,
+  `database/plan-name-check`, `scenarios/exercise-history-lookup`, `services/{cache-break-guard,llm-call-cache-write,
+  llm-call-recorder,llm-invocation-wiring,edit-last-workout,log-set}`, `services/tool-ordering.repro`.
+- Behaviour still alive, where it is covered now:
+  - run row facts (chat-run-log) → `agent/coach-turn` ("stores the human turn, then the stream in order, one run row
+    …"); provider error → `llm_unavailable` run row (chat-error-mapping's adapter case, removed) → `agent/coach-turn`
+    ("an outage: LLM_UNAVAILABLE (503) …"), the route mapping stays in `chat-error-mapping`.
+  - plan/start name check and catalog-name correction (plan-name-check, graph tool tests) → `agent/plan-tools`,
+    `agent/start-workout` (mismatch, partial name stored as catalog name) + `exercise-name-check.unit` (rules).
+  - get_exercise_history by id / limit / by name / no record (exercise-history-lookup) → `workout-tools` ("get_history
+    returns completed performances …", new "get_history: a name that is not in the catalog"), `agent/past-workout-edit`.
+  - fractional RPE rounding (log-set) → `workout-tools` ("logs mixed kinds … rounded RPE"); edit of the last finished
+    workout (edit-last-workout) → `agent/past-workout-edit`; delete + re-log in one batch (tool-ordering) →
+    `workout-tools` (edit/delete by number, numbering after a failed item), `agent/journeys/set-edit`.
+  - stale auto-close (graph prepare tests) → `agent/coach-turn`, `agent/journeys/stale-session-autoclose`.
+  - the KNOWN facts line of the summariser (v7-provenance) → `agent/facts-job` ("the job input lists the user's
+    active facts with their ids …").
+  - coach profile / plan / recovery rendering (client-profile.v1, session-planning-blocks.v1) →
+    `prompts/agent/__tests__/context.unit` ("coach: profile, facts, plan with ids, dated workouts with ids, recovery …").
+  - print-transcript: kept; its one `recordLlmCall` seed is now a direct `llm_calls` insert (system message as a blob
+    hash, as the recorder stored it).
+- Ported (same assertions, now on the agent code): `scenarios/previous-session` and `scenarios/overlapping-load`
+  (BUG-030 history anchor, planned-only exercise, "no earlier record", previous workout line and date) render
+  `loadWorkoutContext` + `renderOpeningContext` instead of the graph training spec; `database/recent-history-status`
+  (BUG-031) asserts `loadCoachContext().recentWorkouts` instead of the chat / session-planning loaders.
+- Trimmed: `messages/__tests__/catalog` pins the two live keys (`empty_reply`, `context_cleared`);
+  `current-time.v1` drops its directives block; `conversation-transcript-summary` drops the summary half;
+  `agent/composition-root` drops the graph-module sentinels (the modules no longer exist);
+  `evals/levels/__tests__/no-inline-prompts` scans `src/infra/agent` and `src/infra/ai/messages`.
+- New guard: `src/main/__tests__/composition-imports.unit.test.ts` › "the old runtime is gone from src, evals and
+  scripts (T13a)" — the plan's T13a grep as a test (red until the deletion; 76 matching lines today).
+
+#### Reworded tool / domain texts (rule 3) — expected strings
+
+| # | Where | New text (exact) |
+|---|---|---|
+| R1 | `factConflictMessage`, one conflict | `Rejected: "<exercise>" primarily trains the <muscle>, and the user has a permanent physical constraint: "<fact>".` |
+| R2 | `factConflictMessage`, n conflicts | `Rejected: <n> exercises hit permanent physical constraints:` then one line per conflict `- "<exercise>" primarily trains the <muscle>, and the user has a permanent physical constraint: "<fact>"` (no trailing line) |
+| R3 | `factConflictAdvisory` | `Non-permanent physical constraints on the muscle groups these exercises primarily train:` then the unchanged per-fact lines `- "<fact>" (<durability>[; <phase note>]) vs "<ex1>", "<ex2>" — primarily trains the <muscle>` (no trailing line) |
+| R4 | `checkExerciseNamesAgainstCatalog` | `Exercise name does not match its id in the catalog: <mismatches joined by "; ">. Catalog names are English.` |
+| R5 | `manageFactOp`, query matches none | `No active fact matches "<query>".` |
+| R6 | `manageFactOp`, query matches several | `Several active facts match "<query>":` then the unchanged `- id <id>: <fact>` lines |
+| R7 | `manageFactOp`, permanent gate | the message unchanged, the hint ("Ask the user … instead.") removed |
+| R8 | `manageFactOp`, retract / delete of an unknown id | `No fact with id "<id>" for this user.` |
+| R9 | `exerciseHistoryOp`, name not in catalog | `Exercise "<name>" not found in the catalog.` (hint removed) |
+| R10 | `TrainingService.ensureCurrentExercise`, no id and no name | `A set needs an exerciseId or an exerciseName; neither was given.` |
+| R11 | `TrainingService.ensureCurrentExercise`, unknown id | `Unknown exerciseId <id>: not in the exercise catalog, the workout or its plan.` |
+| R12 | `logSetOp`, database failure | `Could not save the set — a database error occurred.` |
+| R13 | `manageFactOp`, neither factId nor factQuery | `Neither factId nor factQuery was given.` |
+
+Tests that pin them (red today, each failing only on the old wording): `fact-conflicts.unit` (R1–R3, 3),
+`fact-constraint-guard.unit` (R1, R3, 3), `exercise-name-check.unit` (R4, 3), `training-service-hardening.unit`
+(R10, R11, 2), new `src/infra/agent/__tests__/log-set.op.unit.test.ts` (R12, 1); `agent/plan-tools` (R1, R3, R4, 3),
+`agent/start-workout` (R1, R3, R4, 3), `workout-tools` new block "refusals state facts, no advice (T13a)" (R5–R9,
+R11, R13, 7); plus the T13a grep guard. The eval scenario `fl-e-advisory-plan` expects the R3 header instead of
+`ADVISORY` / `must address`.
+
+- Run on this worktree (unchanged production code): `type-check` clean; `lint` 0 errors; `format:check` clean;
+  `test:unit` 91 of 97 suites green, 13 red tests = 12 R-cases + the T13a grep guard; `test:integration` (incl.
+  scenarios) 58 of 61 suites green, 13 red tests = the agent R-cases; `test:scenarios` is the subset of the same
+  integration run. Nothing else is red.
+- Left as they are (case 4: a shared module loses graph-only exports later): `domain/conversation/__tests__/
+  episode.unit` (`EpisodeSummarySchema`, `EpisodeSummaryV4Schema`) and `prompts/blocks/__tests__/
+  episode-summaries.v2.unit` (`StoredEpisodeSummary`) break only if those graph-era exports of `episode.ts` are removed;
+  `config/__tests__/llm-budget-overrides.unit` breaks with T13c's knob deletion. None is touched by the list above.
+- D33 (orchestrator 2026-12-06): (1) the four live `infra/ai/tools` modules move to `src/infra/agent/ops/` (C) and
+  the test agent moves their tests now; (2) `model-prices.ts` → T13c, `phases.ts` → T13b; (3) the eval fixtures
+  `personas`, `prompt-contexts` are deleted by the test agent, `l0.ts` is on the implementer's list; (4)
+  `ActiveSessionExistsError`'s text (user-facing, shared with the web app) and the workout context's "Check-in" line
+  (a D14-class mechanism) stay as they are; (5) `SessionPlanningContextBuilder` and `seedCheckpointState` are on the
+  list (B; the builder's unit test is deleted, `seedCheckpointState` has none).
+- After D33, on this worktree: `type-check` fails only on `l0.ts` (deleted fixtures) and the four moved tests
+  (modules not moved yet); unit / integration red as above plus the four moved suites (module not found).
+- Scratch proof re-run after D33 (A–B deleted, C moved, D applied, R1–R13 applied, builder class and
+  `seedCheckpointState` removed): `tsc --noEmit` clean, `lint` 0 errors, `test:unit` 97/97 suites (943 tests),
+  `test:integration` 61/61 (566).
+
+### T13a — done (implementer 2026-12-06)
+- Deleted the lists A–B of the guardian's deletion list (incl. `evals/levels/l0.ts`, `SessionPlanningContextBuilder`,
+  `seedCheckpointState`); moved `exercise-name-check`, `fact-constraint-guard`, `format-exercise-summary`, `set-input`
+  to `src/infra/agent/ops/` (graph-only `userIdOf` / `sessionIdOf` dropped); applied D1–D9 and R1–R13; stale
+  "shared with the LangGraph tools" comments reworded.
+- Green: `type-check`, `lint` 0 errors, `format:check`, `test:unit` 97/97 (943), `test:scenarios` 36/36 (331),
+  `test:integration` 61/61 (566). `grep -rn "langchain\|langgraph" apps/server/src apps/server/evals apps/server/scripts` is empty.

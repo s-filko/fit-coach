@@ -1,5 +1,5 @@
 /**
- * manage_fact — shared by the LangGraph tool and the agent tool (claude-runtime-r1 T5). Fact lifecycle rules
+ * manage_fact — behind the agent tool (claude-runtime-r1 T5). Fact lifecycle rules
  * (fact-lifecycle plan, AC-FL-2/3/8) are unchanged: durability bounds and the permanent gate live in the port.
  */
 import { llmError, ok, type ToolOutcome } from '@domain/conversation/tool-outcome';
@@ -59,8 +59,7 @@ async function resolveFactId(
     return {
       ok: false,
       kind: 'llm_error',
-      message:
-        'Missing factId: pass the fact id verbatim from list_facts, or factQuery with the distinctive words of the fact.',
+      message: 'Neither factId nor factQuery was given.',
     };
   }
   const { active } = await userFactsService.listFacts(userId, false, now);
@@ -69,7 +68,7 @@ async function resolveFactId(
     return {
       ok: false,
       kind: 'llm_error',
-      message: `No active fact matches "${input.factQuery}". Call list_facts and use the exact id.`,
+      message: `No active fact matches "${input.factQuery}".`,
     };
   }
   if (matches.length > 1) {
@@ -77,7 +76,7 @@ async function resolveFactId(
     return {
       ok: false,
       kind: 'llm_error',
-      message: `Several active facts match "${input.factQuery}" — call again with the right factId:\n${candidates}`,
+      message: `Several active facts match "${input.factQuery}":\n${candidates}`,
     };
   }
   return matches[0].id;
@@ -125,7 +124,6 @@ export async function manageFactOp(
         // pick a dated class.
         return llmError(
           'Not saved: "permanent" needs an explicit statement from the user (e.g. an amputation or an irreversible diagnosis) or repeated confirmations of the same fact.',
-          'Ask the user whether the condition is truly irreversible; if it is recovery-shaped, use durability "long_term" with reviewInDays instead.',
         );
       }
       throw err;
@@ -144,7 +142,7 @@ export async function manageFactOp(
   if (input.operation === 'retract') {
     const retracted = await userFactsService.retractFact(userId, { factId }, now);
     if (retracted === null) {
-      return llmError(`No fact with id "${factId}" for this user. Call list_facts and use the exact id.`);
+      return llmError(`No fact with id "${factId}" for this user.`);
     }
     return ok(`Fact archived (kept in history, never used or asked about again): "${retracted.fact}".`);
   }
@@ -154,7 +152,7 @@ export async function manageFactOp(
   // where they stand it is: never used, asked about or listed again.
   const forgotten = await userFactsService.forgetFact(userId, { factId }, now);
   if (forgotten === null) {
-    return llmError(`No fact with id "${factId}" for this user. Call list_facts and use the exact id.`);
+    return llmError(`No fact with id "${factId}" for this user.`);
   }
   return ok(`Fact deleted (it will not be used, asked about or shown again): "${forgotten.fact}".`);
 }

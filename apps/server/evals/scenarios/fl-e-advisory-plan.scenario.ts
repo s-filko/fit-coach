@@ -119,7 +119,7 @@ export const scenario: Scenario = {
       expect: {
         // What the model was handed after the call: the advisory, naming both facts and both exercises.
         seen: {
-          mustMatch: ['ADVISORY', KNEE_FACT, LAT_FACT, SQUAT.exerciseName, PULL_UPS.exerciseName, 'must address'],
+          mustMatch: ['Non-permanent physical constraints', KNEE_FACT, LAT_FACT, SQUAT.exerciseName, PULL_UPS.exerciseName],
         },
         tools: { must: ['save_workout_plan'] },
         delivered: { mustMatch: ['приседания нагружают колено'] },

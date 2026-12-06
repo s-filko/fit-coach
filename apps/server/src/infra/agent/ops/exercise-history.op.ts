@@ -1,4 +1,4 @@
-/** Exercise history lookup — shared by the LangGraph `get_exercise_history` tool and the agent `get_history` tool. */
+/** Exercise history lookup — behind the agent `get_history` tool. */
 import { llmError, ok, systemError, type ToolOutcome } from '@domain/conversation/tool-outcome';
 import { ExerciseNotFoundError } from '@domain/training/errors';
 import type { IExerciseRepository, ITrainingService, IWorkoutSessionRepository } from '@domain/training/ports';
@@ -43,10 +43,7 @@ export async function exerciseHistoryOp(
       // the model can fix it (close-out review item 4, mirrors log_set's DB/not-found split).
       if (err instanceof ExerciseNotFoundError) {
         log.warn({ exerciseName: input.exerciseName }, 'get_exercise_history: exercise name not found');
-        return llmError(
-          `Exercise "${input.exerciseName}" not found in the catalog.`,
-          'Call search_exercises to find the correct exercise, then retry with its exerciseId.',
-        );
+        return llmError(`Exercise "${input.exerciseName}" not found in the catalog.`);
       }
       log.error({ err, exerciseName: input.exerciseName }, 'get_exercise_history: name resolution failed');
       return systemError('Could not resolve the exercise name — a database or embedding error occurred.');

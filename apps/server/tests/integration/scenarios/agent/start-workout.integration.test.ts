@@ -72,6 +72,13 @@ const PLAN_JSON = {
   progressionRules: ['Add 2.5 kg when every set reaches the top of the rep range'],
 };
 
+/**
+ * Rule 3 (claude-runtime-r1 T13a): a refusal or a constraint note states the facts, never what the model should do.
+ * These are the phrasings the graph-era texts used to instruct the model with.
+ */
+const INSTRUCTION =
+  /remove or replace|explain the substitution|must address|ask whether|offer a replacement|search_exercises|use the english|fix the id/i;
+
 describe('start_workout (AC-CR1-11c)', () => {
   const { service: trainingService, userRepo, exerciseRepo } = buildRealTrainingService();
   const workoutPlanRepository = new WorkoutPlanRepository();
@@ -224,8 +231,11 @@ describe('start_workout (AC-CR1-11c)', () => {
     const result = await u.call(lowerBodyDay());
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain('Knee replacement, no loaded squats ever');
-    expect(result.text).toContain('Barbell Back Squat');
+    expect(result.text).toContain(
+      'Rejected: "Barbell Back Squat" primarily trains the quads, and the user has a permanent physical constraint: ' +
+        '"Knee replacement, no loaded squats ever".',
+    );
+    expect(result.text).not.toMatch(INSTRUCTION);
     expect(await u.sessions()).toEqual([]);
   });
 
@@ -241,8 +251,11 @@ describe('start_workout (AC-CR1-11c)', () => {
     const result = await u.call(lowerBodyDay());
 
     expect(result.isError).toBe(false);
-    expect(result.text).toContain('Tight quads after yesterday hike');
-    expect(result.text).toContain('Barbell Back Squat');
+    expect(result.text).toContain(
+      'Non-permanent physical constraints on the muscle groups these exercises primarily train:\n' +
+        '- "Tight quads after yesterday hike" (short) vs "Barbell Back Squat" — primarily trains the quads',
+    );
+    expect(result.text).not.toMatch(INSTRUCTION);
     expect((await u.sessions()).map(s => s.status)).toEqual(['in_progress']);
   });
 
@@ -254,8 +267,11 @@ describe('start_workout (AC-CR1-11c)', () => {
     const result = await u.call(args);
 
     expect(result.isError).toBe(true);
-    expect(result.text).toContain('Lat Pulldown');
-    expect(result.text).toContain('Barbell Bench Press');
+    expect(result.text).toContain(
+      'Exercise name does not match its id in the catalog: "Lat Pulldown" → id is "Barbell Bench Press". ' +
+        'Catalog names are English.',
+    );
+    expect(result.text).not.toMatch(INSTRUCTION);
     expect(await u.sessions()).toEqual([]);
   });
 
