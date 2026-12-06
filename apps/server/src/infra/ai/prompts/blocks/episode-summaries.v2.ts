@@ -13,7 +13,7 @@ export interface EpisodeSummariesContext {
 
 /**
  * What one paragraph needs of an episode: a label (the phase the graph's episode ended in; the mode of the agent
- * session whose note this is), when it ended, and the five lists. A `StoredEpisodeSummary` satisfies it as it is.
+ * session whose note this is), when it ended, and the five lists.
  */
 export interface EpisodeParagraphSource {
   phaseAtEnd: string;
@@ -51,9 +51,7 @@ function relativeDate(endedAt: string, now: Date, timezone: string | null): stri
 
 /**
  * D-C-style: one deterministic paragraph per episode — also what `SummaryPort.insert` stores as `rendered`.
- * D-D (P6 Task 2, verified 2026-09-19): this function names its five fields explicitly rather than
- * iterating `s.summary` generically — adding `EpisodeSummary.facts` therefore does NOT change this
- * function's output. No change was needed here for Task 2; this comment records that it was checked.
+ * This function names its five fields explicitly rather than iterating `s.summary` generically.
  */
 export function episodeParagraph(s: EpisodeParagraphSource, now: Date, timezone: string | null): string {
   const parts = [

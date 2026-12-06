@@ -5,32 +5,8 @@ import { FACT_CATEGORIES, FACT_DURABILITIES, FACT_ON_EXPIRY } from '@domain/user
 /**
  * Episode memory types. An episode note carries five lists (`EpisodeNoteLists`);
  * the rendering (`episodeParagraph`, `episode-summaries.v2.ts`) names those five
- * fields explicitly and reads neither `facts` nor `factOperations`.
- * `FactOperationSchema` is the fact operation shape the facts job and
- * `manage_fact` apply (`domain/user/services/fact-operations.ts`).
- */
-export const EpisodeSummarySchema = z
-  .object({
-    topics: z.array(z.string()),
-    decisions: z.array(z.string()),
-    userState: z.array(z.string()),
-    trainingFeedback: z.array(z.string()),
-    openItems: z.array(z.string()),
-    facts: z.array(
-      z
-        .object({
-          category: z.enum(FACT_CATEGORIES),
-          fact: z.string(),
-          muscleGroup: z.string().optional(),
-        })
-        .strict(),
-    ),
-  })
-  .strict();
-
-export type EpisodeSummary = z.infer<typeof EpisodeSummarySchema>;
-
-/**
+ * fields explicitly.
+ *
  * One fact operation in the v4 summariser's structured output (AC-FL-4): the
  * summariser SEES the known active facts and says what to do with them, instead
  * of a blind upsert list. Flat on purpose — the same shape `manage_fact`'s
@@ -69,39 +45,11 @@ export const FactOperationSchema = z
 
 export type FactOperation = z.infer<typeof FactOperationSchema>;
 
-/**
- * The episode summariser's structured output, SHARED by prompts v4 and v5
- * (fact-provenance D14: v5 adds only the provenance rules and the optional
- * `evidence` on operations, so one schema serves both): v3's five list
- * fields, with `factOperations` replacing `facts` (AC-FL-4). Empty is the
- * expected common answer — most episodes state nothing durable.
- */
-export const EpisodeSummaryV4Schema = z
-  .object({
-    topics: z.array(z.string()),
-    decisions: z.array(z.string()),
-    userState: z.array(z.string()),
-    trainingFeedback: z.array(z.string()),
-    openItems: z.array(z.string()),
-    factOperations: z.array(FactOperationSchema),
-  })
-  .strict();
-
-export type EpisodeSummaryV4 = z.infer<typeof EpisodeSummaryV4Schema>;
-
 /** The five lists every episode note carries. */
-export type EpisodeNoteLists = Pick<
-  EpisodeSummary,
-  'topics' | 'decisions' | 'userState' | 'trainingFeedback' | 'openItems'
->;
-
-/** One stored episode summary as the `## Previous episodes` renderer reads it. */
-export interface StoredEpisodeSummary {
-  episodeId: string;
-  /** The coach mode (or, for a graph-era summary, the phase) the episode ended in. */
-  phaseAtEnd: string;
-  /** ISO timestamp of the compaction that ended the episode. */
-  endedAt: string;
-  /** v3 (legacy, `facts`) or v4 (`factOperations`) — renderers read only the five list fields. */
-  summary: EpisodeSummary | EpisodeSummaryV4;
+export interface EpisodeNoteLists {
+  topics: string[];
+  decisions: string[];
+  userState: string[];
+  trainingFeedback: string[];
+  openItems: string[];
 }

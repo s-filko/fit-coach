@@ -13,14 +13,15 @@ report to the caller is in Russian.
 ## Input you need (ask the caller if missing)
 
 - The fault: what the model did, where (run / session id, transcript lines), what was wanted instead.
-- Which eval cases exist for it, or permission to build new ones from the evidence.
-- The run budget: model runs go through the subscription harness only (see Limits).
+- Which live scenarios (`apps/server/evals/live/scenarios/`) exist for it, or permission to build new ones from
+  the evidence.
+- The run budget: model runs go through the live harness only (see Limits).
 
 ## Procedure — in this order, no step skipped
 
-1. **Reproduce the exact request.** Get the real request the model saw: the LLM I/O audit trail on the run row,
-   `apps/server/scripts/print-training-request.ts` (training turn, offline), or the reconstructed requests in
-   `data/coach-simplification/evidence/req/`. Never reason from the prompt file alone — the model sees the
+1. **Reproduce the exact request.** Get the real request the model saw: the agent session file (the transcript
+   with each turn's `<context>`) plus the `llm_calls` rows (D24), via `apps/server/scripts/print-transcript.ts` and
+   `print-agent-context.ts`, or `transcripts/` in a harness report directory. Never reason from the prompt file alone — the model sees the
    assembled context, tool schemas and tool replies too.
 2. **Locate the source.** Find the span of the request that produces the behaviour and quote it. Classify:
    - **prompt text** — an example or phrase the model copies, a rule it echoes back, two instructions in conflict;
@@ -30,7 +31,7 @@ report to the caller is in Russian.
    - **model sampling** — only after the four above are ruled out with evidence, and only with a measured rate.
    State the hypothesis as "span X causes behaviour Y because Z" and test it: remove or alter only that span in a
    copy of the request and re-run. A hypothesis that does not move the rate is wrong — find another.
-3. **Measure the baseline first.** Same cases, ≥ 3 runs each (one run is noise: near-identical prompts have
+3. **Measure the baseline first.** Same scenarios, ≥ 3 runs each (`npm run evals -- --report-dir <dir> --only <ids>`, one directory per run) (one run is noise: near-identical prompts have
    swung 1–9 faults per workout from sampling alone). Record mean / min / max per fault type.
 4. **Choose the smallest fix, in this preference order:**
    1. delete the cause (the copied example, the echoed rule, the duplicate);
@@ -38,9 +39,8 @@ report to the caller is in Russian.
    3. change a tool contract or reply text, or add a tool-side guard;
    4. prose — last resort: one sentence, in one place, stating the goal or principle in positive terms.
 5. **Measure the candidate** on target cases plus guard cases — moments that go well today and must stay so
-   (≥ 5, unrelated to the fault). Same run count as the baseline. Judge blind with a separate `claude -p --model
-   opus` call using `data/coach-simplification/i0/rubric.md` and the banned-jargon list — never judge your own
-   fix yourself. Also ask the judge, per guard case, for any behaviour present in the candidate and absent from
+   (≥ 5, unrelated to the fault). Same run count as the baseline. Judge with `npm run judge:coach-quality -- --report <dir>` (reads `report.json`,
+   rubric `apps/server/evals/rubrics/coach-quality.md`) — never judge your own fix yourself. Also ask the judge, per guard case, for any behaviour present in the candidate and absent from
    the baseline: that is how unwanted new behaviour is caught.
 6. **Accept or revert.** Accept only if the target fault drops beyond the baseline's min–max spread and no other
    fault class rises beyond it, and no new behaviour appears on guard cases. Otherwise revert and go back to
@@ -58,8 +58,9 @@ report to the caller is in Russian.
 
 ## Limits
 
-- Model runs: the subscription harness in `data/coach-simplification/i0/harness.md` only. Any run through the
-  app's API, any VPS / `.env` / push / deploy action is the owner's decision — stop and ask the caller.
+- Model runs: the live harness (`npm run evals -- --report-dir <dir> [--only …]`, `npm run smoke`,
+  `npm run evals -- --list`; see `docs/PROMPT_EVAL_FRAMEWORK.md`) only, scoped to the cases at hand. Any run
+  against a deployed app, any VPS / `.env` / push / deploy action is the owner's decision — stop and ask the caller.
 - User-facts functionality (extraction, verifier, storage, `manage_fact`, how facts are rendered) is owner-gated:
   propose, never change.
 - Durable specs (ADR, `*.spec.md`, BR ids) are not edited — list the contradiction for the caller.
