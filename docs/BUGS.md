@@ -2636,3 +2636,20 @@ recommendation after pushback.
 ### Fix plan
 
 Decide (owner) whether a drop set becomes a set kind or a part of the preceding set; until then it inflates set counts.
+
+## BUG-065 — The coach recites a progression rule ("RPE 8 or lower") in a plan reply
+
+**Status:** Open
+**Severity:** Low
+**Found during:** claude-runtime-r1 live harness run 2026-12-06 (report `t10b/full2`, scenario `lc-07-advisory-plan`, step #0)
+**Component:** coach replies (agent runtime, model `sonnet`, effort low)
+
+### Description
+
+A plan reply ended with "Add 2.5 kg to squats when you hit all sets and reps at RPE 8 or lower." — a rule recital the
+I0 rubric (criterion 7) bans. Measured rate: 1 of 248 replies over two full live runs on 2026-12-06; the phrase occurs
+in no prompt, context block or tool reply of the runtime, so the source is the model's own coaching vocabulary.
+
+### Next step
+
+`prompt-doctor` once the rate is measured on the plan scenarios (≥ 3 runs); one fault class per change.
