@@ -1,31 +1,28 @@
-import type { ConversationRunRecord } from '@domain/conversation/ports';
+import type { AgentRunRecord } from '@domain/conversation/ports';
 
 /**
- * The fields every `ConversationRunRecord` literal in this directory's tests sets identically —
- * `phaseIn`/`model`/`tokensIn`/`tokensOut`/`latencyMs`/`outcome` vary per scenario, `runId`/`userId`
- * per run; everything else here does not.
+ * The fields every `AgentRunRecord` literal in this directory's tests sets identically — `runId`/`userId`/`mode`/
+ * `model`/tokens/`latencyMs`/`outcome`/`createdAt` vary per scenario; everything else here does not.
  */
-export const BASE_CONVERSATION_RUN_RECORD: Pick<
-  ConversationRunRecord,
-  | 'phaseOut'
-  | 'trigger'
-  | 'client'
-  | 'promptVersions'
-  | 'toolCalls'
-  | 'transition'
-  | 'budgetReport'
+export const BASE_AGENT_RUN_RECORD: Pick<
+  AgentRunRecord,
+  | 'agentSessionId'
   | 'tokensCached'
-  | 'tokensReasoning'
   | 'tokensCacheWrite'
+  | 'costUsd'
+  | 'numTurns'
+  | 'rateLimit'
+  | 'toolCalls'
+  | 'errorClass'
+  | 'errorMessage'
 > = {
-  phaseOut: null,
-  trigger: 'user_message',
-  client: 'telegram',
-  promptVersions: {},
-  toolCalls: null,
-  transition: null,
-  budgetReport: null,
+  agentSessionId: null,
   tokensCached: null,
-  tokensReasoning: null,
   tokensCacheWrite: null,
+  costUsd: null,
+  numTurns: null,
+  rateLimit: null,
+  toolCalls: [],
+  errorClass: null,
+  errorMessage: null,
 };

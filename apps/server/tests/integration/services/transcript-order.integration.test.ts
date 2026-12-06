@@ -29,7 +29,7 @@ import { conversationRuns, conversationTurns } from '@infra/db/schema';
 
 import { fetchRunsSince } from '../../../evals/lib/export-query';
 import { createTestUserData } from '../../shared/test-factories';
-import { BASE_CONVERSATION_RUN_RECORD } from './conversation-run-record.fixture';
+import { BASE_AGENT_RUN_RECORD } from './conversation-run-record.fixture';
 
 /** A run shaped like the live ones: user message, tool round-trips, final reply. Every row is distinguishable. */
 const messages = [
@@ -58,7 +58,7 @@ describe('order of the rows of one run is recoverable from the database (BUG-029
   beforeAll(async () => {
     const user = await new DrizzleUserRepository().create(createTestUserData({ username: `ord_repro_${Date.now()}` }));
     runId = randomUUID();
-    const input = { userId: user.id, runId, phase: 'training' as const, episodeId: runId, messages };
+    const input = { userId: user.id, runId, mode: 'workout' as const, at: new Date(), messages };
     produced = toTurnRows(input).map(label);
 
     // INV-LLM-009's split (Task 1): the adapter pre-persists the human message in
@@ -69,11 +69,12 @@ describe('order of the rows of one run is recoverable from the database (BUG-029
     // could go green by the same luck it exists to remove.
     await new DrizzleTranscriptService().appendRunMessages({ ...input, messages: [messages[0]!] });
     await new DrizzleTranscriptService().appendRunMessages(input);
-    await new DrizzleConversationRunService().recordRun({
-      ...BASE_CONVERSATION_RUN_RECORD,
+    await new DrizzleConversationRunService().recordAgentRun({
+      ...BASE_AGENT_RUN_RECORD,
       runId,
       userId: user.id,
-      phaseIn: 'training',
+      mode: 'workout',
+      createdAt: input.at,
       model: 'test-model',
       tokensIn: 1,
       tokensOut: 1,
@@ -153,16 +154,15 @@ describe('fetchRunsSince orders whole runs oldest-first, not by a shared-pool se
     const user = await new DrizzleUserRepository().create(createTestUserData({ username: `ord_limit_${Date.now()}` }));
 
     const baseRun = {
-      ...BASE_CONVERSATION_RUN_RECORD,
       userId: user.id,
-      phaseIn: 'chat' as const,
+      mode: 'coach' as const,
       model: null,
       tokensIn: null,
       tokensOut: null,
       latencyMs: 10,
       outcome: 'ok' as const,
     };
-    const baseTurn = { userId: user.id, phase: 'chat' as const, kind: 'human' as const, role: 'user' as const };
+    const baseTurn = { userId: user.id, mode: 'coach' as const, kind: 'human' as const, role: 'user' as const };
 
     // The historical run: OLDEST, and — like every pre-migration row — its turns carry no seq at all.
     historicalRunId = randomUUID();

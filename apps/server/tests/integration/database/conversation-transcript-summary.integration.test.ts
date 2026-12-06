@@ -31,13 +31,13 @@ describe('DrizzleTranscriptService – integration', () => {
     await transcript.appendRunMessages({
       userId,
       runId,
-      phase: 'plan_creation',
-      episodeId: '11111111-1111-4111-8111-111111111111',
+      mode: 'coach',
+      at: new Date('2026-12-01T10:00:00.000Z'),
       messages: [
-        { kind: 'human', text: 'составь план' },
+        { kind: 'human', text: 'make me a plan' },
         { kind: 'ai', text: '', toolCalls: [{ id: 'call-1', name: 'search_exercises', args: { query: 'chest' } }] },
         { kind: 'tool_result', toolCallId: 'call-1', text: 'Found 1 exercises:', status: 'ok' },
-        { kind: 'ai', text: 'Предлагаю жим лёжа' },
+        { kind: 'ai', text: 'I suggest the bench press' },
       ],
     });
 
@@ -51,13 +51,19 @@ describe('DrizzleTranscriptService – integration', () => {
     // The textless AI message (tool-call carrier) derives role system, the
     // closing text message derives assistant (D-K).
     expect(rows.filter(r => r.kind === 'ai').map(r => r.role)).toEqual(['system', 'assistant']);
+    expect(rows.every(r => r.mode === 'coach')).toBe(true);
   });
 
   it('appendSystemNote writes a system_note row without a run id', async () => {
-    await transcript.appendSystemNote({ userId, phase: 'chat', text: 'Context cleared' });
+    await transcript.appendSystemNote({
+      userId,
+      mode: 'coach',
+      at: new Date('2026-12-01T10:00:00.000Z'),
+      text: 'Context cleared',
+    });
     const rows = await db.select().from(conversationTurns).where(eq(conversationTurns.userId, userId));
     const note = rows.find(r => r.kind === 'system_note');
-    expect(note).toMatchObject({ role: 'system', content: 'Context cleared' });
+    expect(note).toMatchObject({ role: 'system', content: 'Context cleared', mode: 'coach' });
     expect(note?.runId).toBeNull();
   });
 });

@@ -2,25 +2,24 @@ import type { CoachMode } from '@domain/conversation/mode';
 import type {
   AppendRunMessagesInput,
   AppendSystemNoteInput,
-  ConversationPhase,
   TranscriptLabel,
   TranscriptMessage,
   TranscriptPort,
 } from '@domain/conversation/ports';
 
-/** The label columns of a turn row: the graph's phase, or the agent turn's mode and run clock (D29). */
-type LabelColumns = { phase: ConversationPhase } | { phase: null; mode: CoachMode; createdAt: Date };
+/** The label columns of a turn row: the turn's mode and the run clock (D29). */
+type LabelColumns = { mode: CoachMode; createdAt: Date };
 
-function labelColumns(label: TranscriptLabel | AppendSystemNoteInput): LabelColumns {
-  return 'mode' in label ? { phase: null, mode: label.mode, createdAt: label.at } : { phase: label.phase };
+function labelColumns(label: TranscriptLabel): LabelColumns {
+  return { mode: label.mode, createdAt: label.at };
 }
 
 /** The turn-row value shape (drizzle insert values for `conversation_turns`). */
 export type TurnRow = LabelColumns & {
   userId: string;
   runId: string;
-  kind: 'human' | 'ai' | 'tool_call' | 'tool_result' | 'system_note' | 'summary';
-  role: 'user' | 'assistant' | 'system' | 'summary';
+  kind: 'human' | 'ai' | 'tool_call' | 'tool_result' | 'system_note';
+  role: 'user' | 'assistant' | 'system';
   content: string;
   payload: Record<string, unknown> | null;
   /** INV-LLM-010: this row's position in the run, closes BUG-029. */
@@ -29,14 +28,13 @@ export type TurnRow = LabelColumns & {
 
 /**
  * Pure projection of run messages to turn rows (D-K, ADR-0013 §8). `role` is
- * derived so a P3 rollback — which reads history as `role IN ('user','assistant')`
- * and context as the latest `role='summary'` row — sees only real user/assistant
- * text, never tool plumbing.
+ * derived so a reader of `role IN ('user','assistant')` sees only real
+ * user/assistant text, never tool plumbing.
  *
  * `startSeq` (INV-LLM-010, default 1) numbers the OUTPUT rows `startSeq..startSeq+n-1`
  * in message order. It exists because a run's messages reach the table through
- * TWO `appendRunMessages` calls (INV-LLM-009: the adapter pre-persists the human
- * message before `graph.invoke`, commit projects the rest) — each call to this
+ * TWO `appendRunMessages` calls (INV-LLM-009: the coach turn service persists the
+ * human message before the runtime runs, then the streamed rest) — each call to this
  * function only ever sees its own slice, so numbering has to be seeded from
  * outside, by whatever `seq` the run already has in the database, or every
  * call would restart at 1 and the order would still be unrecoverable across
@@ -106,10 +104,9 @@ export class DrizzleTranscriptService implements TranscriptPort {
 
     let { messages } = input;
     if (messages.some(m => m.kind === 'human')) {
-      // INV-LLM-009: the adapter persists the run's human message before
-      // graph.invoke, keyed by run_id. When commit later projects the same
-      // run's messages, its own human message is the one already there —
-      // drop it before numbering so it is never written twice and never
+      // INV-LLM-009: the run's human message is persisted before the runtime
+      // runs, keyed by run_id. A later call for the same run that carries it
+      // again must not write it twice — drop it before numbering so it never
       // wastes a seq slot.
       const [existing] = await db
         .select({ id: conversationTurns.id })
@@ -125,7 +122,7 @@ export class DrizzleTranscriptService implements TranscriptPort {
     }
 
     // INV-LLM-010: this run's messages arrive through up to two calls (the
-    // pre-persisted human message, then commit's projection of the rest) —
+    // pre-persisted human message, then the streamed rest) —
     // continue numbering from whatever this run_id already has, so seq stays
     // monotonic across both inserts instead of restarting at 1 each call.
     const startSeq = await nextSeqForRun(db, input.runId);

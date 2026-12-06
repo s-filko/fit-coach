@@ -193,19 +193,20 @@ describe('agent session repository (AC-CR1-7a)', () => {
       agentSessionId: sessionId,
       costUsd: '0.012345',
       numTurns: 3,
-      phaseIn: null,
       outcome: 'limit_reached',
     });
 
     await db.insert(conversationTurns).values({ userId, mode: 'coach', role: 'user', content: 'hi', runId });
     const [turn] = await db.select().from(conversationTurns).where(eq(conversationTurns.runId, runId));
-    expect(turn).toMatchObject({ mode: 'coach', phase: null });
+    expect(turn).toMatchObject({ mode: 'coach' });
+    expect(turn).not.toHaveProperty('phase');
 
     expect(
       await sqlState(
         db.insert(conversationRuns).values({
           runId: randomUUID(),
           userId,
+          mode: 'coach',
           agentSessionId: randomUUID(),
           latencyMs: 1,
           outcome: 'ok',

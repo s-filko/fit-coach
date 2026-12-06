@@ -149,7 +149,6 @@ describe('audit importer (AC-CR1-12a)', () => {
       outputTokens: 103,
       cacheReadTokens: 671,
       cacheWriteTokens: 406,
-      reasoningTokens: null,
       latencyMs: 2500,
       job: null,
       errorClass: null,

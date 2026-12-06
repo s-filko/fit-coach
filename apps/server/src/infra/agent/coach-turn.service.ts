@@ -29,6 +29,7 @@ import {
   LimitReachedError,
   LlmUnavailableError,
   type RunInput,
+  type RunResult,
   type TranscriptMessage,
   UserNotFoundError,
 } from '@domain/conversation/ports';
@@ -65,12 +66,6 @@ export interface CoachTurnServiceDeps extends Omit<CoachMcpDeps, 'timezone'> {
   logger: { info: LogFn; warn: LogFn; error: LogFn };
 }
 
-export interface CoachRunResult {
-  text: string;
-  runId: string;
-  mode: CoachMode;
-}
-
 /** The user's state a turn runs in: the mode and, in workout mode, the workout in progress. */
 interface TurnState {
   mode: CoachMode;
@@ -94,7 +89,7 @@ export class CoachTurnService implements ConversationRunPort {
 
   constructor(private readonly deps: CoachTurnServiceDeps) {}
 
-  async run(input: RunInput): Promise<CoachRunResult> {
+  async run(input: RunInput): Promise<RunResult> {
     const { userId, text } = input;
     const startedAt = this.deps.now();
     const user = await this.requireUser(userId);

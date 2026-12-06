@@ -95,7 +95,7 @@ describe('UserFactsRepository – integration', () => {
       // source_turn_id is a real FK — seed the turn row it cites.
       const [turn] = await db
         .insert(conversationTurns)
-        .values({ userId: testUserId, phase: 'chat', role: 'user', content: 'колено болит' })
+        .values({ userId: testUserId, mode: 'coach', role: 'user', content: 'my knee hurts' })
         .returning({ id: conversationTurns.id });
       await remember(testUserId, 'Knee pain on lunges', 'physical_constraint', {
         muscleGroup: 'quads',

@@ -41,27 +41,27 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
       const runId = randomUUID();
       const createdAt = new Date();
       await new Promise(resolve => setTimeout(resolve, SIMULATED_LATENCY_MS));
-      await runService.recordRun({
+      await runService.recordAgentRun({
         runId,
         userId: input.userId,
-        phaseIn: 'chat',
-        phaseOut: null,
+        mode: 'coach',
+        agentSessionId: null,
         model: 'stub-model',
-        trigger: 'user_message',
-        client: 'telegram',
-        promptVersions: {},
         tokensIn: 1,
         tokensOut: 1,
         tokensCached: null,
-        tokensReasoning: null,
         tokensCacheWrite: null,
+        costUsd: null,
+        numTurns: null,
+        rateLimit: null,
         latencyMs: Date.now() - createdAt.getTime(),
-        toolCalls: null,
-        transition: null,
+        toolCalls: [],
         outcome: 'ok',
-        budgetReport: null,
+        errorClass: null,
+        errorMessage: null,
+        createdAt,
       });
-      return { text: `reply for ${input.userId}`, phase: 'chat', runId };
+      return { text: `reply for ${input.userId}`, mode: 'coach', runId };
     },
     clearContext: async () => undefined,
     compact: async () => 'nothing_to_compact' as const,

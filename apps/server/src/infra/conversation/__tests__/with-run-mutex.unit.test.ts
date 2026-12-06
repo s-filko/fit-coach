@@ -16,7 +16,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
   it('D-A: delegates run/clearContext through the mutex for a single caller', async () => {
     const run = jest.fn<Promise<RunResult>, [RunInput]>().mockResolvedValue({
       text: 'hi',
-      phase: 'chat',
+      mode: 'coach',
       runId: 'r1',
     });
     const clearContext = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined);
@@ -25,7 +25,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
     const decorated = withRunMutex(inner, { waitMs: 1000 });
 
     const result = await decorated.run({ userId: 'u1', text: 'hello' });
-    expect(result).toEqual({ text: 'hi', phase: 'chat', runId: 'r1' });
+    expect(result).toEqual({ text: 'hi', mode: 'coach', runId: 'r1' });
     expect(run).toHaveBeenCalledWith({ userId: 'u1', text: 'hello' });
 
     await decorated.clearContext('u1');
@@ -43,7 +43,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
         await gate.promise;
       }
       ends.push(Date.now());
-      return { text: input.text, phase: 'chat', runId: input.text };
+      return { text: input.text, mode: 'coach', runId: input.text };
     });
     const inner: ConversationRunPort = { run, clearContext: jest.fn(), compact: jest.fn() };
     const decorated = withRunMutex(inner, { waitMs: 1000 });
@@ -68,7 +68,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
       if (input.userId === 'u1') {
         await gate.promise;
       }
-      return { text: 'ok', phase: 'chat', runId: input.userId };
+      return { text: 'ok', mode: 'coach', runId: input.userId };
     });
     const inner: ConversationRunPort = { run, clearContext: jest.fn(), compact: jest.fn() };
     const decorated = withRunMutex(inner, { waitMs: 1000 });
@@ -90,7 +90,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
       if (input.text === 'first') {
         await gate.promise;
       }
-      return { text: input.text, phase: 'chat', runId: input.text };
+      return { text: input.text, mode: 'coach', runId: input.text };
     });
     const inner: ConversationRunPort = { run, clearContext: jest.fn(), compact: jest.fn() };
     const decorated = withRunMutex(inner, { waitMs: 20 });
@@ -120,7 +120,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
         await gate.promise;
       }
       await recordRun();
-      return { text: input.text, phase: 'chat', runId: input.text };
+      return { text: input.text, mode: 'coach', runId: input.text };
     });
     const inner: ConversationRunPort = { run, clearContext: jest.fn(), compact: jest.fn() };
     const decorated = withRunMutex(inner, { waitMs: 20 });
@@ -144,7 +144,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
       order.push('run-start');
       await gate.promise;
       order.push('run-end');
-      return { text: 'ok', phase: 'chat', runId: 'r' };
+      return { text: 'ok', mode: 'coach', runId: 'r' };
     });
     const clearContext = jest.fn<Promise<void>, [string]>().mockImplementation(async () => {
       order.push('clear');
@@ -170,7 +170,7 @@ describe('withRunMutex (D-A, D-12, AC-1351)', () => {
       order.push('run-start');
       await gate.promise;
       order.push('run-end');
-      return { text: 'ok', phase: 'chat', runId: 'r' };
+      return { text: 'ok', mode: 'coach', runId: 'r' };
     });
     const compact = jest.fn<Promise<'compacted'>, [string]>().mockImplementation(async () => {
       order.push('compact');

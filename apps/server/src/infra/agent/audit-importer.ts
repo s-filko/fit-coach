@@ -83,7 +83,6 @@ export async function importAgentCalls(input: ImportAgentCallsInput): Promise<vo
       outputTokens: usage.outputTokens,
       cacheReadTokens: usage.cacheReadInputTokens,
       cacheWriteTokens: usage.cacheCreationInputTokens,
-      reasoningTokens: null,
     });
     delta = [];
   }
