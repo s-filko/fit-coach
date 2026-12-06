@@ -18,6 +18,8 @@ import { FactsJobOutputSchema } from '@infra/agent/jobs/facts.job';
 
 import { type AgentQueryFn, AgentSdkRuntime, type AgentSessionInfoFn } from '../agent-sdk.runtime';
 
+import { recordingLogger } from '../../../../tests/helpers/recording-logger';
+
 type Msg = Record<string, unknown>;
 type Call = { prompt: unknown; options: Record<string, unknown> };
 
@@ -148,6 +150,7 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
     const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-agent-job-test-'));
     dirs.push(configDir);
     const calls: Call[] = [];
+    const logs = recordingLogger();
     const query = ((params: Call) => {
       calls.push(params);
       return (async function* () {
@@ -164,8 +167,9 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
       env: { oauthToken: 'tok-job', configDir },
       processEnv,
       now: () => new Date('2026-12-06T10:00:00.000Z'),
+      logger: logs.logger,
     });
-    return { rt, calls, configDir };
+    return { rt, calls, configDir, logs };
   }
 
   /** Every `runJob` failure carries the calls made before it (`events`, T7c), so the job can audit them. */
@@ -448,5 +452,39 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
 
     expect(err).toBeInstanceOf(AgentLimitError);
     expect(eventsOf(err)).toHaveLength(1);
+  });
+
+  /**
+   * The job path of the abandoned-attempt contract (see the coach-turn suite, "abandoned and non-streamed API calls"):
+   * the CLI abandons the first attempt after its `message_start` (529 before content) and retries under a new id.
+   * The job succeeds; its `events`, which the job audit imports, carry the abandoned call before the completed one.
+   */
+  it('an attempt abandoned before content is retried: the job succeeds and its events carry the abandoned call', async () => {
+    const [start] = structuredCall();
+    const abandonedStart = streamEvent({
+      ...(start!.event as Msg),
+      message: { ...((start!.event as Msg).message as Msg), id: 'msg_job_0' },
+    });
+    const total = { ...usage, input_tokens: 20, output_tokens: 25 };
+    const { rt, logs } = build([
+      init(),
+      abandonedStart,
+      streamEvent({ type: 'message_stop' }),
+      ...structuredCall(),
+      success({ usage: total }),
+    ]);
+
+    const result = await rt.runJob(job());
+
+    expect(result.output).toEqual({ topics: ['squats'], openItems: [] });
+    expect(result.events.map(e => [e.kind, e.messageId])).toEqual([
+      ['abandoned_call', 'msg_job_0'],
+      ['assistant', MESSAGE_ID],
+    ]);
+    expect(result.events[0]).toMatchObject({
+      usage: { inputTokens: 10, outputTokens: null, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
+    });
+    expect(result.totalUsage).toMatchObject({ inputTokens: 20, outputTokens: 25 });
+    expect(logs.warn.some(l => JSON.stringify(l).includes('msg_job_0'))).toBe(true);
   });
 });

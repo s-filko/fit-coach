@@ -30,6 +30,7 @@ import {
   type CoachTurnEvent,
   type CoachTurnResult,
   type CoachUsage,
+  isCallEvent,
 } from '@domain/conversation/ports';
 
 /** The SDK `query` function; tests inject a fake async generator instead. */
@@ -54,6 +55,11 @@ export interface AgentSdkRuntimeDeps {
   /** Environment the child process inherits (minus the Claude/Anthropic variables). */
   processEnv: NodeJS.ProcessEnv;
   now: () => Date;
+  logger: {
+    info: (obj: Record<string, unknown>, msg: string) => void;
+    warn: (obj: Record<string, unknown>, msg: string) => void;
+    error: (obj: Record<string, unknown>, msg: string) => void;
+  };
 }
 
 /** Turn limit, below the 420 s request timeout (FI-API-18). */
@@ -73,6 +79,8 @@ export function shortToolName(name: string): string {
 /** The tool the SDK adds to answer with the `outputFormat` schema. */
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 const STRIPPED_ENV = /^(CLAUDE_CODE_|ANTHROPIC_|CLAUDECODE$)/;
+/** System messages of a CLI retry or model fallback: logged, the turn goes on. */
+const CLI_RETRY_SUBTYPES: ReadonlySet<string> = new Set(['api_retry', 'model_fallback']);
 
 /** Assistant `error` values that mean the agent or the API is unusable, by the reason they are reported under. */
 const UNAVAILABLE_REASONS: Record<string, AgentUnavailableReason> = {
@@ -103,6 +111,11 @@ const USAGE_FIELDS = [
   'cacheCreation5mInputTokens',
   'cacheCreation1hInputTokens',
 ] as const satisfies readonly (keyof CoachUsage)[];
+
+/** The usage fields an abandoned attempt reports exactly (all but the output). */
+const INPUT_USAGE_FIELDS = USAGE_FIELDS.filter(
+  (f): f is Exclude<(typeof USAGE_FIELDS)[number], 'outputTokens'> => f !== 'outputTokens',
+);
 
 function requireCacheCreation(source: string, split: SdkCacheCreation | null | undefined): SdkCacheCreation {
   if (!split) {
@@ -142,26 +155,35 @@ async function* turnPrompt(turn: AgentTurn): AsyncGenerator<SDKUserMessage> {
   };
 }
 
-/** The API calls of one turn, in the order their `message_start` arrived. */
+/**
+ * The API calls of one turn. A streamed call starts at its `message_start` and completes at its `message_delta`; one
+ * that reaches its `message_stop`, the next `message_start` or the result without a `message_delta` was abandoned by
+ * the CLI, which retries it under a new id. An `assistant` message whose id had no `message_start` is a call the CLI
+ * delivered whole (non-streaming fallback).
+ */
 interface CallTrace {
   calls: Map<string, CallState>;
-  /** The call whose `message_start` came last: the `message_delta` and content deltas that follow belong to it. */
+  /** The streamed call still open: the content deltas and the `message_delta` that follow belong to it. */
   current: CallState | null;
-  /** Ids of assistant messages that arrived without a `message_start`. */
-  unstartedIds: string[];
+  /** Ids of the calls delivered whole, each an assistant event already. */
+  nonStreamedIds: Set<string>;
+  /** Every tool use any call carried, by id: a tool call is recorded when its tool result arrives. */
+  toolUses: Map<string, { id: string; name: string; input: unknown }>;
 }
 
-/** One API call while its frames arrive; it becomes an event at its `message_delta`. */
+/** One streamed API call while its frames arrive; it becomes an event when it completes or is abandoned. */
 interface CallState {
   id: string;
   startedAt: Date;
   firstContentAt: Date | null;
+  /** The usage its `message_start` reported: an abandoned call's billed input and cache tokens. */
+  startUsage: SdkUsage;
   cacheCreation: SdkCacheCreation;
   requestId: string | null;
   model: string;
   text: string;
   toolUses: { id: string; name: string; input: unknown }[];
-  completed: boolean;
+  status: 'open' | 'completed' | 'abandoned';
 }
 
 function toolResultText(content: unknown): string {
@@ -330,7 +352,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
         }
         return {
           output: parsed.data,
-          events: events.filter((e): e is CoachAssistantEvent => e.kind === 'assistant'),
+          events: events.filter(isCallEvent),
           totalUsage,
           costUsd: result.total_cost_usd,
           durationMs: result.duration_ms,
@@ -391,15 +413,15 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   }> {
     let sawInit = false;
     const toolCalls: CoachToolCall[] = [];
-    const trace: CallTrace = { calls: new Map(), current: null, unstartedIds: [] };
+    const trace: CallTrace = { calls: new Map(), current: null, nonStreamedIds: new Set(), toolUses: new Map() };
     let assistantError: string | null = null;
     let rateLimit: CoachRateLimit | null = null;
 
     for await (const msg of stream) {
       switch (msg.type) {
         case 'system':
+          this.onSystem(msg, checkInit);
           if (msg.subtype === 'init') {
-            checkInit(msg);
             sawInit = true;
           }
           break;
@@ -407,13 +429,15 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           this.onStreamEvent(msg.event, trace, events);
           break;
         case 'assistant':
-          this.onAssistant(msg, trace, toolCalls);
           if (msg.error !== undefined) {
+            // The CLI's synthetic report of a failed API call, not a call: the error result follows.
             assistantError = msg.error;
+          } else {
+            this.onAssistant(msg, trace, events);
           }
           break;
         case 'user':
-          this.collectToolResults(msg.message.content, toolCalls, events);
+          this.collectToolResults(msg.message.content, trace, toolCalls, events);
           break;
         case 'rate_limit_event': {
           const i = msg.rate_limit_info;
@@ -429,11 +453,12 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           if (!sawInit) {
             throw new Error('Agent runtime: result arrived without an init message');
           }
+          this.abandonOpenCall(trace, events);
           if (msg.subtype !== 'success' || msg.is_error) {
             throw this.failure(msg, events, assistantError, rateLimit);
           }
           const totalUsage = mapUsage(msg.usage, requireCacheCreation('result usage', msg.usage.cache_creation));
-          this.checkCalls(trace, events, totalUsage);
+          this.checkUsage(events, totalUsage);
           return { result: msg, toolCalls, totalUsage, rateLimit };
         }
         default:
@@ -447,50 +472,121 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     );
   }
 
-  private onStreamEvent(ev: SdkStreamEvent, trace: CallTrace, events: CoachTurnEvent[]): void {
-    if (ev.type === 'message_start') {
-      trace.current = this.startCall(ev.message);
-      trace.calls.set(trace.current.id, trace.current);
-    } else if (ev.type === 'content_block_delta' && trace.current && trace.current.firstContentAt === null) {
-      trace.current.firstContentAt = this.deps.now();
-    } else if (ev.type === 'message_delta') {
-      if (!trace.current) {
-        throw new Error('Agent runtime: message_delta arrived before any message_start');
-      }
-      events.push(this.completeCall(trace.current, ev));
+  /** `init` is checked; a CLI retry or model fallback is logged — the turn goes on. */
+  private onSystem(
+    msg: { subtype: string } & Partial<{ tools: string[]; mcp_servers: { name: string; status: string }[] }>,
+    checkInit: (msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }) => void,
+  ): void {
+    if (msg.subtype === 'init') {
+      checkInit(msg as { tools: string[]; mcp_servers: { name: string; status: string }[] });
+    } else if (CLI_RETRY_SUBTYPES.has(msg.subtype)) {
+      const { session_id: _sessionId, uuid: _uuid, type: _type, ...detail } = msg as Record<string, unknown>;
+      this.deps.logger.warn(detail, `Agent runtime: CLI ${msg.subtype}`);
     }
   }
 
-  private onAssistant(msg: SDKAssistantMessage, trace: CallTrace, toolCalls: CoachToolCall[]): void {
-    const call = trace.calls.get(msg.message.id);
+  private onStreamEvent(ev: SdkStreamEvent, trace: CallTrace, events: CoachTurnEvent[]): void {
+    switch (ev.type) {
+      case 'message_start':
+        this.abandonOpenCall(trace, events);
+        trace.current = this.startCall(ev.message);
+        trace.calls.set(trace.current.id, trace.current);
+        break;
+      case 'content_block_delta':
+        if (trace.current && trace.current.firstContentAt === null) {
+          trace.current.firstContentAt = this.deps.now();
+        }
+        break;
+      case 'message_delta':
+        if (!trace.current) {
+          throw new Error('Agent runtime: message_delta arrived with no open message_start');
+        }
+        events.push(this.completeCall(trace.current, ev));
+        break;
+      case 'message_stop':
+        this.abandonOpenCall(trace, events);
+        trace.current = null;
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** The open call, if it never got its `message_delta`, was abandoned by the CLI: it becomes an `abandoned_call`. */
+  private abandonOpenCall(trace: CallTrace, events: CoachTurnEvent[]): void {
+    const call = trace.current;
+    if (call === null || call.status !== 'open') {
+      return;
+    }
+    call.status = 'abandoned';
+    trace.current = null;
+    const usage = mapUsage(call.startUsage, call.cacheCreation);
+    events.push({
+      kind: 'abandoned_call',
+      messageId: call.id,
+      model: call.model,
+      usage: { ...usage, outputTokens: null },
+      startedAt: call.startedAt,
+      abandonedAt: this.deps.now(),
+    });
+    this.deps.logger.warn(
+      { messageId: call.id, model: call.model },
+      'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id',
+    );
+  }
+
+  private onAssistant(msg: SDKAssistantMessage, trace: CallTrace, events: CoachTurnEvent[]): void {
+    const { id } = msg.message;
     const blocks = this.readBlocks(msg.message.content);
     for (const use of blocks.toolUses) {
-      toolCalls.push({ ...use, result: '', isError: false });
+      trace.toolUses.set(use.id, use);
     }
+    const call = trace.calls.get(id);
     if (call) {
       call.requestId = msg.request_id ?? null;
       call.text += blocks.text;
       call.toolUses.push(...blocks.toolUses);
-    } else {
-      trace.unstartedIds.push(msg.message.id);
+      return;
     }
+    if (trace.nonStreamedIds.has(id)) {
+      throw new Error(`Agent runtime: non-streamed API call ${id} arrived as more than one assistant message`);
+    }
+    trace.nonStreamedIds.add(id);
+    const at = this.deps.now();
+    events.push({
+      kind: 'assistant',
+      messageId: id,
+      requestId: msg.request_id ?? null,
+      model: msg.message.model,
+      text: blocks.text,
+      toolUses: blocks.toolUses,
+      usage: mapUsage(
+        msg.message.usage,
+        requireCacheCreation(`assistant message ${id}`, msg.message.usage.cache_creation),
+      ),
+      stopReason: msg.message.stop_reason,
+      startedAt: at,
+      firstContentAt: null,
+      completedAt: at,
+    });
   }
 
   private startCall(message: {
     id: string;
     model: string;
-    usage: { cache_creation?: SdkCacheCreation | null };
+    usage: SdkUsage & { cache_creation?: SdkCacheCreation | null };
   }): CallState {
     return {
       id: message.id,
       startedAt: this.deps.now(),
       firstContentAt: null,
+      startUsage: message.usage,
       cacheCreation: requireCacheCreation(`message_start of ${message.id}`, message.usage.cache_creation),
       requestId: null,
       model: message.model,
       text: '',
       toolUses: [],
-      completed: false,
+      status: 'open',
     };
   }
 
@@ -512,7 +608,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     call: CallState,
     ev: { delta: { stop_reason: string | null }; usage: SdkUsage },
   ): CoachAssistantEvent {
-    call.completed = true;
+    call.status = 'completed';
     return {
       kind: 'assistant',
       messageId: call.id,
@@ -528,8 +624,10 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     };
   }
 
+  /** A tool call is recorded when its result arrives, whichever call (completed or abandoned) carried its tool use. */
   private collectToolResults(
     content: SDKUserMessage['message']['content'],
+    trace: CallTrace,
     toolCalls: CoachToolCall[],
     events: CoachTurnEvent[],
   ): void {
@@ -540,12 +638,16 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       if (block.type !== 'tool_result') {
         continue;
       }
-      const call = toolCalls.find(c => c.id === block.tool_use_id);
-      if (!call) {
+      const use = trace.toolUses.get(block.tool_use_id);
+      if (!use) {
         throw new Error(`Agent runtime: tool_result for unknown tool_use id ${block.tool_use_id}`);
       }
-      call.result = toolResultText(block.content);
-      call.isError = block.is_error === true;
+      const call: CoachToolCall = {
+        ...use,
+        result: toolResultText(block.content),
+        isError: block.is_error === true,
+      };
+      toolCalls.push(call);
       events.push({
         kind: 'tool_result',
         toolUseId: call.id,
@@ -557,30 +659,45 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     }
   }
 
-  /** On a success result every call must be complete and the per-call usages must add up to the result's. */
-  private checkCalls(trace: CallTrace, events: CoachTurnEvent[], totalUsage: CoachUsage): void {
-    if (trace.unstartedIds.length > 0) {
-      throw new Error(
-        `Agent runtime: assistant message ${trace.unstartedIds[0]} has no message_start (partial messages are not streamed)`,
-      );
-    }
-    for (const call of trace.calls.values()) {
-      if (!call.completed) {
-        throw new Error(`Agent runtime: API call ${call.id} has no message_delta`);
-      }
-    }
+  /**
+   * The per-call usages must add up to the result's: every input and cache field exactly, over completed, non-streamed
+   * and abandoned calls. Output exactly when nothing was abandoned; otherwise the result also counts the CLI's estimate
+   * for the abandoned attempts, so it may exceed the completed calls' output (the residual is logged) but never fall
+   * below it.
+   */
+  private checkUsage(events: CoachTurnEvent[], totalUsage: CoachUsage): void {
+    const calls = events.filter(isCallEvent);
+    const abandonedIds = calls.flatMap(e => (e.kind === 'abandoned_call' ? [e.messageId] : []));
     const sum = Object.fromEntries(USAGE_FIELDS.map(f => [f, 0])) as unknown as CoachUsage;
-    for (const e of events) {
-      if (e.kind === 'assistant') {
-        for (const f of USAGE_FIELDS) {
-          sum[f] += e.usage[f];
-        }
+    for (const e of calls) {
+      switch (e.kind) {
+        case 'assistant':
+          for (const f of USAGE_FIELDS) {
+            sum[f] += e.usage[f];
+          }
+          break;
+        case 'abandoned_call':
+          // Its output is unknown: the completed calls' output sum leaves it out.
+          for (const f of INPUT_USAGE_FIELDS) {
+            sum[f] += e.usage[f];
+          }
+          break;
       }
     }
-    const differing = USAGE_FIELDS.filter(f => sum[f] !== totalUsage[f]);
+    const outputDiffers =
+      abandonedIds.length === 0
+        ? sum.outputTokens !== totalUsage.outputTokens
+        : sum.outputTokens > totalUsage.outputTokens;
+    const differing = USAGE_FIELDS.filter(f => (f === 'outputTokens' ? outputDiffers : sum[f] !== totalUsage[f]));
     if (differing.length > 0) {
       const detail = differing.map(f => `${f}: calls ${sum[f]}, result ${totalUsage[f]}`).join('; ');
       throw new Error(`Agent runtime: per-call usage does not add up to the result usage (${detail})`);
+    }
+    if (abandonedIds.length > 0) {
+      this.deps.logger.warn(
+        { abandonedIds, outputResidual: totalUsage.outputTokens - sum.outputTokens },
+        'Agent runtime: result output includes the CLI estimate for abandoned API calls',
+      );
     }
   }
 

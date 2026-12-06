@@ -20,6 +20,7 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { UserService } from '@domain/user/services/user.service';
 
+import { recordingLogger } from '../../../helpers/recording-logger';
 import { createScriptedQuery, SCRIPTED_MODEL } from '../../../helpers/scripted-query';
 import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
@@ -54,6 +55,7 @@ describe('AC-CR1-8a — scripted query (test helper) against the real runtime', 
       env: { oauthToken: 'tok', configDir },
       processEnv: {},
       now: () => new Date(),
+      logger: recordingLogger().logger,
     });
     const user = await training.userRepo.create(createTestUserData({ username: `sq_${randomUUID()}` }));
     const workout = await training.service.startSession(user.id, { status: 'in_progress' } as never);

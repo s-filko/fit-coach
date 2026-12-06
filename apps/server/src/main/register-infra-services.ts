@@ -120,6 +120,7 @@ export async function registerInfraServices(container: Container = getGlobalCont
     env: { oauthToken: config.CLAUDE_CODE_OAUTH_TOKEN, configDir: config.COACH_AGENT_CONFIG_DIR },
     processEnv: process.env,
     now,
+    logger: agentLogger,
   });
   const agentSessionRepo = new AgentSessionRepository();
   const closeJobs = new AgentSessionCloseJobs({

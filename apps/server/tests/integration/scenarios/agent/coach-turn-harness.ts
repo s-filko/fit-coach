@@ -103,6 +103,7 @@ export function buildCoachTurnHarness(opts: { jobAnswer?: (job: RecordedJob) => 
     env: { oauthToken: 'test-oauth-token', configDir },
     processEnv: {},
     now,
+    logger,
   });
   const agentSessionRepo = new AgentSessionRepository();
   const userFacts = new UserFactsRepository();

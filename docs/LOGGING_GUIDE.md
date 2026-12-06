@@ -76,6 +76,15 @@ log.warn({ tokenCount: 14200, limit: 16000, model }, 'prompt approaching token l
 log.warn({ userId, field: 'age', value: -5 }, 'LLM returned invalid field value, using default');
 ```
 
+The agent runtime warns on what the CLI recovered from inside a turn or job (2026-12-06); the turn goes on:
+
+```typescript
+log.warn({ messageId, model }, 'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id');
+log.warn({ abandonedIds, outputResidual }, 'Agent runtime: result output includes the CLI estimate for abandoned API calls');
+log.warn({ subtype: 'api_retry', attempt, error, ... }, 'Agent runtime: CLI api_retry');
+log.warn({ subtype: 'model_fallback', original_model, fallback_model, ... }, 'Agent runtime: CLI model_fallback');
+```
+
 ### error — operation failed
 
 Must contain enough context to begin debugging **without searching for other logs**.

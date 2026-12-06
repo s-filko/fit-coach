@@ -70,7 +70,14 @@ export type ScriptedCall =
   /** The stream itself throws (the CLI process failed). Ends the turn. */
   | { crash: Error }
   /** Waits for `hold` to settle before the next step (concurrency tests). */
-  | { hold: Promise<void> };
+  | { hold: Promise<void> }
+  /**
+   * An API attempt the CLI abandons mid-stream (529 after headers, idle timeout, connection error; SDK 0.3.337): its
+   * `message_start`, `abandon` streamed as a text block, `message_stop` — no `message_delta`. The next step is the
+   * CLI's retry under a new message id. The attempt's input and cache tokens (as its `message_start` reported them)
+   * and an output estimate of `ABANDONED_OUTPUT_ESTIMATE` join `result.usage`, as the CLI counts them.
+   */
+  | { abandon: string };
 
 export interface ScriptedTurn {
   calls: ScriptedCall[];
@@ -112,9 +119,14 @@ export interface QueryRecord {
   /** The session the stream reported (`resume` or `sessionId`). */
   sessionId: string;
   toolCalls: RecordedToolCall[];
+  /** The attempts the CLI abandoned (`{ abandon }` steps): message id and the usage their `message_start` carried. */
+  abandoned: { messageId: string; usage: ScriptedUsage }[];
   /** Model, usage totals and cost the scripted stream reported for this turn (null when it failed before a result). */
   streamed: { model: string; usage: ScriptedUsage; costUsd: number; numTurns: number; rateLimit: RateLimitInfo } | null;
 }
+
+/** Output tokens the CLI adds to `result.usage` for an abandoned attempt: an estimate the stream never shows. */
+export const ABANDONED_OUTPUT_ESTIMATE = 7;
 
 /** The model every scripted API call reports. */
 export const SCRIPTED_MODEL = 'claude-sonnet-5-5';
@@ -228,7 +240,7 @@ export function createScriptedQuery(): ScriptedQuery {
       if (resume !== undefined && !sessions.has(resume)) {
         throw new Error(`scripted query: No conversation found with session ID: ${resume}`);
       }
-      const record: QueryRecord = { options, prompt, sessionId, toolCalls: [], streamed: null };
+      const record: QueryRecord = { options, prompt, sessionId, toolCalls: [], abandoned: [], streamed: null };
       queries.push(record);
       const turn = turns.shift();
       if (!turn) {
@@ -321,6 +333,70 @@ export function createScriptedQuery(): ScriptedQuery {
             session_id: sessionId,
           };
           return;
+        }
+
+        if ('abandon' in step) {
+          // The attempt repeats the request the retry will send, so it reports the same input as the next call.
+          const id = `msg_scripted_${(messageSeq += 1)}`;
+          const usage = callUsage(apiCalls);
+          const snapshot = wireUsage(usage, 1);
+          const block = { type: 'text', text: step.abandon };
+          yield {
+            type: 'stream_event',
+            event: {
+              type: 'message_start',
+              message: {
+                id,
+                type: 'message',
+                role: 'assistant',
+                model: SCRIPTED_MODEL,
+                content: [],
+                stop_reason: null,
+                usage: snapshot,
+              },
+            },
+            ...base,
+          };
+          yield {
+            type: 'stream_event',
+            event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+            ...base,
+          };
+          yield {
+            type: 'stream_event',
+            event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: step.abandon } },
+            ...base,
+          };
+          yield {
+            type: 'assistant',
+            message: {
+              id,
+              type: 'message',
+              role: 'assistant',
+              model: SCRIPTED_MODEL,
+              content: [block],
+              stop_reason: null,
+              usage: snapshot,
+            },
+            request_id: `req_scripted_${messageSeq}`,
+            ...base,
+          };
+          yield { type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...base };
+          yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+          record.abandoned.push({
+            messageId: id,
+            usage: {
+              inputTokens: usage.inputTokens,
+              outputTokens: ABANDONED_OUTPUT_ESTIMATE,
+              cacheReadInputTokens: usage.cacheReadInputTokens,
+              cacheCreationInputTokens: usage.cacheCreationInputTokens,
+            },
+          });
+          totals.inputTokens += usage.inputTokens;
+          totals.outputTokens += ABANDONED_OUTPUT_ESTIMATE;
+          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
+          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
+          continue;
         }
 
         // One API call.

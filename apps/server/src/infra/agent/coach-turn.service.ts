@@ -16,7 +16,7 @@ import {
   AgentLimitError,
   type AgentRunRecord,
   AgentUnavailableError,
-  type CoachAssistantEvent,
+  type CoachCallEvent,
   type CoachRuntime,
   type CoachTurn,
   type CoachTurnEvent,
@@ -27,6 +27,7 @@ import {
   eventsOfFailure,
   type IAgentSessionRepository,
   type IConversationRunService,
+  isCallEvent,
   LimitReachedError,
   LlmUnavailableError,
   type RunInput,
@@ -200,7 +201,7 @@ export class CoachTurnService implements ConversationRunPort {
     await this.persistEvents(sent, result.events);
     await this.audit(sent, result.events);
     await this.deps.runs.recordAgentRun({
-      ...this.runFacts(sent, result.events),
+      ...this.runFacts(sent, result.events, result.totalUsage.outputTokens),
       model: modelOf(result.events),
       costUsd: result.costUsd,
       numTurns: result.numTurns,
@@ -246,9 +247,10 @@ export class CoachTurnService implements ConversationRunPort {
 
   /** The turn's rows after the human one, in stream order: text, tool calls (short names), tool results. */
   private async persistEvents(sent: SentTurn, events: CoachTurnEvent[]): Promise<void> {
-    const messages = events.flatMap((e): TranscriptMessage[] =>
-      e.kind === 'assistant'
-        ? [
+    const messages = events.flatMap((e): TranscriptMessage[] => {
+      switch (e.kind) {
+        case 'assistant':
+          return [
             ...(e.text !== '' ? [{ kind: 'ai' as const, text: e.text }] : []),
             ...e.toolUses.map(u => ({
               kind: 'tool_call' as const,
@@ -256,9 +258,14 @@ export class CoachTurnService implements ConversationRunPort {
               name: shortToolName(u.name),
               args: u.input,
             })),
-          ]
-        : [{ kind: 'tool_result', toolCallId: e.toolUseId, text: e.result, status: e.isError ? 'error' : 'ok' }],
-    );
+          ];
+        case 'abandoned_call':
+          // An attempt the CLI abandoned and retried: its text is not the turn's (the audit keeps the attempt).
+          return [];
+        case 'tool_result':
+          return [{ kind: 'tool_result', toolCallId: e.toolUseId, text: e.result, status: e.isError ? 'error' : 'ok' }];
+      }
+    });
     await this.deps.transcript.appendRunMessages({
       userId: sent.userId,
       runId: sent.runId,
@@ -291,10 +298,16 @@ export class CoachTurnService implements ConversationRunPort {
     });
   }
 
-  /** The run row's facts every outcome shares: tokens are the totals of the calls that completed. */
+  /**
+   * The run row's facts every outcome shares. Input and cache tokens are the totals over every API call, abandoned
+   * attempts included (on success: the result's totals). Output tokens are `billedOutput`, the result's total, which
+   * includes the CLI's estimate for abandoned attempts; a failed turn has no result, so its output is the completed
+   * calls' sum.
+   */
   private runFacts(
     sent: SentTurn,
     events: CoachTurnEvent[],
+    billedOutput: number | null,
   ): Pick<
     AgentRunRecord,
     | 'runId'
@@ -309,8 +322,8 @@ export class CoachTurnService implements ConversationRunPort {
     | 'toolCalls'
     | 'createdAt'
   > {
-    const calls = events.filter((e): e is CoachAssistantEvent => e.kind === 'assistant');
-    const total = (pick: (e: CoachAssistantEvent) => number): number | null =>
+    const calls = events.filter(isCallEvent);
+    const total = (pick: (e: CoachCallEvent) => number): number | null =>
       calls.length === 0 ? null : calls.reduce((sum, e) => sum + pick(e), 0);
     return {
       runId: sent.runId,
@@ -318,7 +331,7 @@ export class CoachTurnService implements ConversationRunPort {
       mode: sent.mode,
       agentSessionId: sent.session?.id ?? null,
       tokensIn: total(e => e.usage.inputTokens),
-      tokensOut: total(e => e.usage.outputTokens),
+      tokensOut: billedOutput ?? total(completedOutput),
       tokensCached: total(e => e.usage.cacheReadInputTokens),
       tokensCacheWrite: total(e => e.usage.cacheCreationInputTokens),
       latencyMs: this.latencyOf(sent),
@@ -345,7 +358,7 @@ export class CoachTurnService implements ConversationRunPort {
       await this.persistEvents(sent, events);
       await this.audit(sent, events, { errorClass, errorMessage });
       await this.deps.runs.recordAgentRun({
-        ...this.runFacts(sent, events),
+        ...this.runFacts(sent, events, null),
         model: modelOf(events),
         costUsd: null,
         numTurns: null,
@@ -366,7 +379,17 @@ export class CoachTurnService implements ConversationRunPort {
 
 /** The model of the turn's API calls; null when none completed. */
 function modelOf(events: CoachTurnEvent[]): string | null {
-  return events.find((e): e is CoachAssistantEvent => e.kind === 'assistant')?.model ?? null;
+  return events.find(isCallEvent)?.model ?? null;
+}
+
+/** A call's output tokens: an abandoned attempt's output is unknown and counts as none. */
+function completedOutput(e: CoachCallEvent): number {
+  switch (e.kind) {
+    case 'assistant':
+      return e.usage.outputTokens;
+    case 'abandoned_call':
+      return 0;
+  }
 }
 
 function outcomeOf(err: unknown): AgentRunRecord['outcome'] {

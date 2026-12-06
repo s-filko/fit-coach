@@ -628,6 +628,60 @@ describe('AC-CR1-8a — persistence of a turn (FI-API-04, FI-AUD-01/02)', () => 
   });
 });
 
+/**
+ * A turn with an abandoned API attempt (live defect 2026-12-06: such turns failed with `API call <id> has no
+ * message_delta` → HTTP 500). The CLI abandons an attempt after its `message_start` and retries under a new message id;
+ * `result.usage` includes the attempt. The turn succeeds; the abandoned attempt's text is neither in the reply nor in
+ * the transcript; the audit keeps the attempt as its own `llm_calls` row (input and cache tokens from its
+ * `message_start`, output unknown → null), in stream order; the run row's input and cache totals are the result's,
+ * the attempt included; a warn log names the abandoned id.
+ */
+describe('AC-CR1-8a — a turn with an abandoned API attempt (INV-LLM-008, FI-AUD-01)', () => {
+  it('succeeds, keeps the abandoned text out of the reply and transcript, and audits the attempt', async () => {
+    const userId = await newUser(h, 'abandoned');
+    await seedWorkout(userId, { key: 'upper_a', status: 'in_progress', startedAt: new Date(Date.now() - 10 * MIN) });
+    h.fake.enqueue([
+      { abandon: 'Logging the bench at 8 r' },
+      { say: 'Logging.', use: { tool: 'log_sets', input: BENCH_SET } },
+      { say: 'Set 1: 8 x 80 kg.' },
+    ]);
+
+    const result = await h.service.run({ userId, text: 'bench 80 for 8' });
+
+    expect(result.text).toBe('Logging.\n\nSet 1: 8 x 80 kg.');
+    const q = h.fake.last();
+    const [attempt] = q.abandoned;
+    expect(q.abandoned).toHaveLength(1);
+
+    const rows = await turnsOfRun(result.runId);
+    expect(rows.map(r => r.kind)).toEqual(['human', 'ai', 'tool_call', 'tool_result', 'ai']);
+    expect(JSON.stringify(rows)).not.toContain('Logging the bench at 8 r');
+
+    const calls = await llmCallsOfRun(result.runId);
+    expect(calls.map(c => c.callIndex)).toEqual([1, 2, 3]);
+    expect(calls[0]).toMatchObject({
+      model: SCRIPTED_MODEL,
+      inputTokens: attempt!.usage.inputTokens,
+      cacheReadTokens: attempt!.usage.cacheReadInputTokens,
+      cacheWriteTokens: attempt!.usage.cacheCreationInputTokens,
+      outputTokens: null,
+    });
+    expect(JSON.stringify(calls[0]!.response)).toContain(attempt!.messageId);
+    expect(JSON.stringify(calls[0]!.response)).not.toContain('Logging the bench at 8 r');
+    expect(calls.slice(1).map(c => (c.response as { text: string }).text)).toEqual(['Logging.', 'Set 1: 8 x 80 kg.']);
+
+    const run = (await runRow(result.runId))!;
+    expect(run).toMatchObject({
+      outcome: 'ok',
+      tokensIn: q.streamed!.usage.inputTokens,
+      tokensCached: q.streamed!.usage.cacheReadInputTokens,
+      tokensCacheWrite: q.streamed!.usage.cacheCreationInputTokens,
+    });
+    expect(run.toolCalls).toEqual([expect.objectContaining({ name: 'log_sets', isError: false })]);
+    expect(h.logs.warn.some(l => JSON.stringify(l).includes(attempt!.messageId))).toBe(true);
+  });
+});
+
 describe('AC-CR1-8a — failed turns (FI-API-03/04, FI-AUD-02)', () => {
   const workoutUser = async (label: string) => {
     const userId = await newUser(h, label);

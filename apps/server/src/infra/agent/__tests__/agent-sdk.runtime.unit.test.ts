@@ -33,6 +33,8 @@ import {
   type AgentSessionInfoFn,
 } from '../agent-sdk.runtime';
 
+import { recordingLogger } from '../../../../tests/helpers/recording-logger';
+
 type Msg = Record<string, unknown>;
 
 const MCP = { type: 'sdk', name: 'coach', instance: {} } as unknown as CoachTurn<never>['mcpServer'];
@@ -296,14 +298,16 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       ((async () => {
         throw new Error('getSessionInfo is not expected in this test');
       }) as unknown as AgentSessionInfoFn);
+    const logs = recordingLogger();
     const rt = new AgentSdkRuntime({
       query,
       getSessionInfo,
       env,
       processEnv: opts.processEnv ?? {},
       now: () => clock,
+      logger: logs.logger,
     });
-    return { rt, calls, env };
+    return { rt, calls, env, logs };
   }
 
   /** The rejection of a run, for assertions on its type and fields. */
@@ -581,10 +585,12 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       });
     });
 
-    it('a stream without partial messages (no message_start / message_delta) fails loudly, naming the call', async () => {
+    it('a stream without partial messages fails loudly: its snapshot output counts (24 + 38) miss the result (141)', async () => {
+      // Every assistant message here has no message_start, so each counts as a non-streamed call with the usage it
+      // carries; that usage is the snapshot, so the output tokens cannot add up and nothing is abandoned to explain it.
       const { rt } = build(loadFixture('sdk-turn.json'));
 
-      await expect(rt.run(turn({ allowedTools: REAL_TOOLS }))).rejects.toThrow(/msg_011ChjArjWW2vFBJ4c8G3Tbv/);
+      await expect(rt.run(turn({ allowedTools: REAL_TOOLS }))).rejects.toThrow(/outputTokens: calls 62, result 141/);
     });
   });
 
@@ -784,23 +790,309 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         await expect(rt.run(turn())).rejects.toThrow(/usage/i);
       },
     );
+  });
 
-    it('a call that never got its message_delta throws, naming the call', async () => {
+  /**
+   * Abandoned API attempts (live defect 2026-12-06: `API call <id> has no message_delta` on a success result under five
+   * parallel harnesses). Facts of the bundled CLI (SDK 0.3.337): a mid-stream failure (529 before content, stream idle
+   * timeout, connection error, error event, output-filter retry, thinking-only yield) abandons the attempt after its
+   * `message_start` — the consumer sees message_start, maybe deltas and frames, `message_stop`, never `message_delta` —
+   * and the CLI retries under a NEW message id; a non-streaming fallback arrives as one `assistant` message with final
+   * usage and stop reason and no stream events; `result.usage` includes the abandoned attempt (input and cache tokens
+   * as its message_start reported them, output a CLI estimate); only connection retries send `system/api_retry`, a
+   * model fallback sends `system/model_fallback`, most retries send nothing.
+   *
+   * Contract (orchestrator decision 2026-12-06):
+   * - A call that reaches `message_stop`, the next `message_start` or the result without a `message_delta` is
+   *   abandoned: the turn goes on; an `abandoned_call` event (message id, model, usage from its message_start with
+   *   `outputTokens: null`, startedAt, abandonedAt) is emitted in stream order and a warn log names the id.
+   * - An `assistant` message whose id had no `message_start` is a non-streamed call: an assistant event with the usage
+   *   and stop reason it carries.
+   * - Reply text and assistant events come only from completed and non-streamed calls. A tool_use is a tool call only
+   *   when its tool_result arrives, whichever call carried it.
+   * - Usage: every non-output field summed over completed + non-streamed + abandoned calls equals `result.usage`;
+   *   output equals exactly when nothing was abandoned, otherwise the result may exceed the completed sum (the residual
+   *   is logged with the abandoned ids) but never fall below it.
+   * - Still loud: a `message_delta` with no `message_start`, an error result.
+   * - `system/api_retry` and `system/model_fallback` are warn-logged, not errors.
+   */
+  describe('abandoned and non-streamed API calls (INV-LLM-008)', () => {
+    const A: Tokens = { input: 3, output: 0, cache1h: 150, cacheRead: 2000 };
+    const B: Tokens = { input: 3, output: 40, cache1h: 150, cacheRead: 2000 };
+    const C: Tokens = { input: 2, output: 9, cache1h: 60, cacheRead: 2150 };
+    /** Usage the result reports: the sum of `calls`, plus `extraOutput` (the CLI's estimate for abandoned attempts). */
+    const resultUsage = (calls: Tokens[], extraOutput = 0): Msg =>
+      usage({
+        input: calls.reduce((n, t) => n + t.input, 0),
+        output: calls.reduce((n, t) => n + t.output, 0) + extraOutput,
+        cache1h: calls.reduce((n, t) => n + (t.cache1h ?? 0), 0),
+        cacheRead: calls.reduce((n, t) => n + (t.cacheRead ?? 0), 0),
+      });
+    /** An attempt abandoned mid-stream: `apiCall` without its `message_delta`, ending on `message_stop`. */
+    const abandonedCall = (id: string, blocks: Msg[], t: Tokens): Msg[] => apiCall(id, blocks, t, { withDelta: false });
+    /** The same attempt cut before `message_stop`: the next `message_start` or the result is what ends it. */
+    const cutCall = (id: string, blocks: Msg[], t: Tokens): Msg[] => abandonedCall(id, blocks, t).slice(0, -1);
+    /** A non-streaming fallback: one `assistant` message with every block, the final usage and the stop reason. */
+    const nonStreamed = (id: string, blocks: Msg[], t: Tokens, stopReason: string): Msg => {
+      const f = frame(id, blocks[0]!, usage(t), { stopReason });
+      return { ...f, message: { ...(f.message as Msg), content: blocks } };
+    };
+    const startOf = (messages: Msg[], id: string): number =>
+      indexOf(messages, m => isEvent(m, 'message_start') && (m.event as { message: { id: string } }).message.id === id);
+    const abandonedEvent = (id: string, t: Tokens, startedAt: Date, abandonedAt: Date) => ({
+      kind: 'abandoned_call',
+      messageId: id,
+      model: 'claude-sonnet',
+      usage: {
+        inputTokens: t.input,
+        outputTokens: null,
+        cacheCreationInputTokens: (t.cache5m ?? 0) + (t.cache1h ?? 0),
+        cacheReadInputTokens: t.cacheRead ?? 0,
+        cacheCreation5mInputTokens: t.cache5m ?? 0,
+        cacheCreation1hInputTokens: t.cache1h ?? 0,
+      },
+      startedAt,
+      abandonedAt,
+    });
+    const kinds = (events: CoachTurnEvent[]): string[] => events.map(e => e.kind);
+    const warnsNaming = (logs: { warn: { obj: Msg; msg: string }[] }, needle: string) =>
+      logs.warn.filter(l => JSON.stringify(l).includes(needle));
+
+    it('an attempt abandoned at message_stop and retried under a new id: the turn succeeds (the live defect)', async () => {
+      const messages = [
+        init(),
+        ...abandonedCall('msg_a', [text('Half a sent')], A),
+        ...apiCall('msg_b', [text('Full reply.')], B),
+        success({ result: 'Full reply.', usage: resultUsage([A, B], 12) }),
+      ];
+      const { rt, logs } = build(messages);
+
+      const r = await rt.run(turn());
+
+      const aStart = startOf(messages, 'msg_a');
+      const aStop = indexOf(messages, m => isEvent(m, 'message_stop'), aStart);
+      expect(r.events).toEqual([
+        abandonedEvent('msg_a', A, arrival(aStart), arrival(aStop)),
+        expect.objectContaining({ kind: 'assistant', messageId: 'msg_b', text: 'Full reply.', stopReason: 'end_turn' }),
+      ]);
+      expect(r.replyText).toBe('Full reply.');
+      expect(JSON.stringify(r.events)).not.toContain('Half a sent');
+      expect(r.totalUsage).toMatchObject({ inputTokens: 6, outputTokens: 52, cacheReadInputTokens: 4000 });
+      expect(warnsNaming(logs, 'msg_a').length).toBeGreaterThanOrEqual(1);
+      // The output residual (52 - 40 = 12) is the CLI's estimate for msg_a: logged with the abandoned id.
+      const residual = [...logs.warn, ...logs.info].filter(
+        l => JSON.stringify(l).includes('msg_a') && Object.values(l.obj).includes(12),
+      );
+      expect(residual).toHaveLength(1);
+    });
+
+    it('an attempt cut before message_stop is abandoned at the next message_start', async () => {
+      const messages = [
+        init(),
+        ...cutCall('msg_a', [text('Half')], A),
+        ...apiCall('msg_b', [text('Full reply.')], B),
+        success({ result: 'Full reply.', usage: resultUsage([A, B], 3) }),
+      ];
+      const { rt } = build(messages);
+
+      const r = await rt.run(turn());
+
+      expect(r.events[0]).toEqual(
+        abandonedEvent('msg_a', A, arrival(startOf(messages, 'msg_a')), arrival(startOf(messages, 'msg_b'))),
+      );
+      expect(kinds(r.events)).toEqual(['abandoned_call', 'assistant']);
+    });
+
+    it('an attempt still open when the result arrives is abandoned at the result, after the completed calls', async () => {
+      const messages = [
+        init(),
+        ...apiCall('msg_b', [text('Full reply.')], B),
+        ...cutCall('msg_c', [], C),
+        success({ result: 'Full reply.', usage: resultUsage([B, { ...C, output: 0 }], 4) }),
+      ];
+      const { rt } = build(messages);
+
+      const r = await rt.run(turn());
+
+      expect(kinds(r.events)).toEqual(['assistant', 'abandoned_call']);
+      expect(r.events[1]).toEqual(
+        abandonedEvent('msg_c', C, arrival(startOf(messages, 'msg_c')), arrival(messages.length - 1)),
+      );
+    });
+
+    it('a tool_use of an abandoned attempt that never ran is no tool call; the retried one that ran is', async () => {
+      const messages = [
+        init(),
+        ...abandonedCall('msg_a', [toolUse('tu_a', 'mcp__coach__log_sets', { sets: [] })], A),
+        ...apiCall('msg_b', [toolUse('tu_b', 'mcp__coach__log_sets', { sets: [] })], B, { stopReason: 'tool_use' }),
+        toolResult('tu_b', 'Set 1 logged'),
+        ...apiCall('msg_c', [text('Logged.')], C),
+        success({ result: 'Logged.', usage: resultUsage([A, B, C], 5) }),
+      ];
+      const { rt } = build(messages);
+
+      const r = await rt.run(turn());
+
+      expect(r.toolCalls).toEqual([
+        { id: 'tu_b', name: 'mcp__coach__log_sets', input: { sets: [] }, result: 'Set 1 logged', isError: false },
+      ]);
+      expect(kinds(r.events)).toEqual(['abandoned_call', 'assistant', 'tool_result', 'assistant']);
+    });
+
+    it('a tool_use carried by an abandoned attempt whose tool_result arrives ran: it is recorded', async () => {
+      const messages = [
+        init(),
+        ...abandonedCall('msg_a', [toolUse('tu_a', 'mcp__coach__log_sets', { sets: [] })], A),
+        toolResult('tu_a', 'Set 1 logged'),
+        ...apiCall('msg_b', [text('Logged.')], B),
+        success({ result: 'Logged.', usage: resultUsage([A, B], 5) }),
+      ];
+      const { rt } = build(messages);
+
+      const r = await rt.run(turn());
+
+      expect(r.toolCalls).toEqual([
+        { id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] }, result: 'Set 1 logged', isError: false },
+      ]);
+      expect(kinds(r.events)).toEqual(['abandoned_call', 'tool_result', 'assistant']);
+      expect(r.events[1]).toMatchObject({ kind: 'tool_result', toolUseId: 'tu_a', result: 'Set 1 logged' });
+    });
+
+    it('a non-streamed call (no stream events) is an assistant event with the usage and stop reason it carries', async () => {
+      const N: Tokens = { input: 3, output: 31, cache1h: 150, cacheRead: 2000 };
+      const messages = [
+        init(),
+        ...abandonedCall('msg_a', [], A),
+        nonStreamed('msg_n', [text('Logging.'), toolUse('tu_n', 'mcp__coach__log_sets', { sets: [] })], N, 'tool_use'),
+        toolResult('tu_n', 'Set 1 logged'),
+        ...apiCall('msg_c', [text('Logged.')], C),
+        success({ result: 'Logged.', usage: resultUsage([A, N, C], 6) }),
+      ];
+      const { rt } = build(messages);
+
+      const r = await rt.run(turn());
+
+      expect(kinds(r.events)).toEqual(['abandoned_call', 'assistant', 'tool_result', 'assistant']);
+      expect(r.events[1]).toMatchObject({
+        kind: 'assistant',
+        messageId: 'msg_n',
+        text: 'Logging.',
+        toolUses: [{ id: 'tu_n', name: 'mcp__coach__log_sets', input: { sets: [] } }],
+        usage: {
+          inputTokens: 3,
+          outputTokens: 31,
+          cacheCreationInputTokens: 150,
+          cacheReadInputTokens: 2000,
+          cacheCreation5mInputTokens: 0,
+          cacheCreation1hInputTokens: 150,
+        },
+        stopReason: 'tool_use',
+      });
+      expect(r.toolCalls.map(c => c.id)).toEqual(['tu_n']);
+    });
+
+    it('a non-streamed call with nothing abandoned: the output must add up exactly', async () => {
+      const N: Tokens = { input: 3, output: 31, cache1h: 150, cacheRead: 2000 };
+      const ok = build([init(), nonStreamed('msg_n', [text('Hi.')], N, 'end_turn'), success({ usage: usage(N) })]);
+      await expect(ok.rt.run(turn())).resolves.toMatchObject({ events: [{ kind: 'assistant', text: 'Hi.' }] });
+
+      const off = build([
+        init(),
+        nonStreamed('msg_n', [text('Hi.')], N, 'end_turn'),
+        success({ usage: usage({ ...N, output: 32 }) }),
+      ]);
+      await expect(off.rt.run(turn())).rejects.toThrow(/outputTokens: calls 31, result 32/);
+    });
+
+    describe('usage reconciliation with an abandoned attempt', () => {
+      const script = (result: Msg): Msg[] => [
+        init(),
+        ...abandonedCall('msg_a', [], A),
+        ...apiCall('msg_b', [text('Full reply.')], B),
+        success({ result: 'Full reply.', usage: result }),
+      ];
+
+      it('a result output equal to the completed sum (no estimate) succeeds', async () => {
+        await expect(build(script(resultUsage([A, B]))).rt.run(turn())).resolves.toMatchObject({
+          totalUsage: { outputTokens: 40 },
+        });
+      });
+
+      it('input tokens that leave out the abandoned attempt throw', async () => {
+        await expect(build(script(resultUsage([B], 5))).rt.run(turn())).rejects.toThrow(
+          /inputTokens: calls 6, result 3/,
+        );
+      });
+
+      it('cache read tokens that differ from the sum including the abandoned attempt throw', async () => {
+        const off = resultUsage([A, { ...B, cacheRead: 1999 }], 5);
+        await expect(build(script(off)).rt.run(turn())).rejects.toThrow(/cacheReadInputTokens/);
+      });
+
+      it('a result output below the completed calls throws', async () => {
+        const below = resultUsage([A, { ...B, output: 39 }]);
+        await expect(build(script(below)).rt.run(turn())).rejects.toThrow(/outputTokens/);
+      });
+    });
+
+    it('a message_delta with no message_start still throws', async () => {
       const { rt } = build([
         init(),
-        ...apiCall(
-          'msg_1',
-          [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
-          { input: 3, output: 40 },
-          { stopReason: 'tool_use', withDelta: false },
-        ),
-        toolResult('tu1', 'Set 1 logged'),
-        ...apiCall('msg_2', [text('Logged.')], { input: 2, output: 9 }),
-        // Equal to the sum with msg_1's snapshot usage (output 1), so only the missing message_delta can fail it.
-        success({ usage: usage({ input: 5, output: 10 }) }),
+        streamEvent({
+          type: 'message_delta',
+          delta: { stop_reason: 'end_turn', stop_sequence: null },
+          usage: deltaUsage(B),
+        }),
+        success({ usage: resultUsage([B]) }),
+      ]);
+      await expect(rt.run(turn())).rejects.toThrow(/message_delta/);
+    });
+
+    it('an error result after an abandoned attempt still fails, carrying the abandoned call', async () => {
+      const { rt } = build([
+        init(),
+        ...abandonedCall('msg_a', [], A),
+        success({ subtype: 'error_during_execution', is_error: true, errors: ['stream died'] }),
       ]);
 
-      await expect(rt.run(turn())).rejects.toThrow(/msg_1/);
+      const err = (await failureOf(rt.run(turn()))) as { name: string; message: string; events: CoachTurnEvent[] };
+
+      expect(err.name).toBe('AgentRunError');
+      expect(err.message).toMatch(/stream died/);
+      expect(kinds(err.events)).toEqual(['abandoned_call']);
+    });
+
+    it('system/api_retry and system/model_fallback are logged as warnings, the turn succeeds', async () => {
+      const { rt, logs } = build([
+        init(),
+        {
+          type: 'system',
+          subtype: 'api_retry',
+          attempt: 1,
+          max_retries: 10,
+          retry_delay_ms: 500,
+          error_status: null,
+          error: 'server_error',
+          uuid: 'uuid-retry-1',
+          session_id: SESSION_ID,
+        },
+        {
+          type: 'system',
+          subtype: 'model_fallback',
+          trigger: 'overloaded',
+          original_model: 'claude-sonnet',
+          fallback_model: 'claude-haiku',
+          content: 'Switched to claude-haiku',
+          uuid: 'uuid-fallback-1',
+          session_id: SESSION_ID,
+        },
+        ...apiCall('msg_b', [text('Full reply.')], B),
+        success({ result: 'Full reply.', usage: usage(B) }),
+      ]);
+
+      await expect(rt.run(turn())).resolves.toMatchObject({ replyText: 'Full reply.' });
+      expect(warnsNaming(logs, 'api_retry')).toHaveLength(1);
+      expect(warnsNaming(logs, 'model_fallback')).toHaveLength(1);
     });
   });
 
@@ -1041,6 +1333,7 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         env: { oauthToken: 'tok-123', configDir: tempConfigDir() },
         processEnv: {},
         now: () => new Date(T0),
+        logger: recordingLogger().logger,
       });
       let settled: unknown = 'pending';
       const outcome = rt.run(turn()).then(
