@@ -156,9 +156,6 @@ export function fakeJobRunner(answer: (job: CoachJob<unknown>) => unknown | Prom
       return {
         output: parsed.data,
         events: [callEvent(raw)],
-        totalUsage: JOB_CALL_USAGE,
-        costUsd: 0.0005,
-        durationMs: 1300,
       };
     },
   };

@@ -30,6 +30,7 @@ import {
   isCallEvent,
   LimitReachedError,
   LlmUnavailableError,
+  type LogPort,
   type RunInput,
   type RunResult,
   type TranscriptMessage,
@@ -51,8 +52,6 @@ import { renderTurnContext, type TurnContextInput } from '@infra/ai/prompts/agen
 
 import { classifyError } from '@shared/classify-error';
 
-type LogFn = (obj: Record<string, unknown>, msg: string) => void;
-
 export interface CoachTurnSettings {
   model: string;
   effort: CoachTurn['effort'];
@@ -67,7 +66,7 @@ export interface CoachTurnServiceDeps extends Omit<CoachMcpDeps, 'timezone'> {
   transcript: TranscriptPort;
   runs: IConversationRunService;
   settings: CoachTurnSettings;
-  logger: { info: LogFn; warn: LogFn; error: LogFn };
+  logger: LogPort;
 }
 
 /** The user's state a turn runs in: the mode and, in workout mode, the workout in progress. */
@@ -247,21 +246,21 @@ export class CoachTurnService implements ConversationRunPort {
 
   /** The turn's rows after the human one, in stream order: text, tool calls (short names), tool results. */
   private async persistEvents(sent: SentTurn, events: CoachTurnEvent[]): Promise<void> {
+    const ran = new Set(events.flatMap(e => (e.kind === 'tool_result' ? [e.toolUseId] : [])));
+    const toolCall = (u: { id: string; name: string; input: unknown }): TranscriptMessage => ({
+      kind: 'tool_call',
+      id: u.id,
+      name: shortToolName(u.name),
+      args: u.input,
+    });
     const messages = events.flatMap((e): TranscriptMessage[] => {
       switch (e.kind) {
         case 'assistant':
-          return [
-            ...(e.text !== '' ? [{ kind: 'ai' as const, text: e.text }] : []),
-            ...e.toolUses.map(u => ({
-              kind: 'tool_call' as const,
-              id: u.id,
-              name: shortToolName(u.name),
-              args: u.input,
-            })),
-          ];
+          return [...(e.text !== '' ? [{ kind: 'ai' as const, text: e.text }] : []), ...e.toolUses.map(toolCall)];
         case 'abandoned_call':
-          // An attempt the CLI abandoned and retried: its text is not the turn's (the audit keeps the attempt).
-          return [];
+          // An attempt the CLI abandoned and retried: its text is not the turn's, but a tool use it delivered that ran
+          // (its result arrived) is an executed call, recorded before its result (RV-46).
+          return e.toolUses.filter(u => ran.has(u.id)).map(toolCall);
         case 'tool_result':
           return [{ kind: 'tool_result', toolCallId: e.toolUseId, text: e.result, status: e.isError ? 'error' : 'ok' }];
       }

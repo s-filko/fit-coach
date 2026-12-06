@@ -2,6 +2,7 @@ import type {
   AgentSession,
   CoachJobRunner,
   IAgentSessionRepository,
+  LogPort,
   SessionCloseJobs,
 } from '@domain/conversation/ports';
 import type { IUserFactsService } from '@domain/user/ports';
@@ -15,10 +16,7 @@ export interface AgentSessionCloseJobsDeps {
   userFacts: IUserFactsService;
   model: string;
   now: () => Date;
-  logger: {
-    warn: (obj: Record<string, unknown>, msg: string) => void;
-    error: (obj: Record<string, unknown>, msg: string) => void;
-  };
+  logger: Pick<LogPort, 'warn' | 'error'>;
 }
 
 /**

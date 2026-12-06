@@ -127,4 +127,67 @@ describe('due for review (AC-CR1-6c)', () => {
     await userFacts.markReviewAsked(mine, [foreign], NOW);
     expect((await rowOf(foreign)).status).toBe('active');
   });
+
+  /**
+   * D39 (owner direction 2026-12-06) with BR-CONV-026: a long-term fact past its review date is raised once; when it
+   * is not confirmed within ASK_ONCE_WINDOW_MS (7 days) after the ask, the next turn's expiry pass archives it as
+   * expired and it is never listed again. A confirmation after the ask (`rememberFact` outcome `updated`) sets a new
+   * review date and keeps it active. Permanent facts never expire.
+   */
+  describe('D39 — an ignored long-term review expires after the ask window', () => {
+    const KNEE = 'Knee pain on deep squats';
+    const raised = async (label: string): Promise<{ userId: string; id: string }> => {
+      const userId = await newUser(label);
+      const id = await insert(userId, KNEE, {
+        category: 'physical_constraint',
+        durability: 'long_term',
+        reviewAfter: daysFromNow(-1),
+      });
+      expect((await loadDueForReview({ userFacts }, { userId, now: NOW })).map(f => f.id)).toEqual([id]);
+      await userFacts.markReviewAsked(userId, [id], NOW);
+      return { userId, id };
+    };
+
+    it('not confirmed: still active on day 7, archived as expired on day 8, never listed again', async () => {
+      const { userId, id } = await raised('ignored');
+
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(7) })).toEqual([]);
+      expect((await rowOf(id)).status).toBe('active');
+
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
+      const row = await rowOf(id);
+      expect(row).toMatchObject({ status: 'archived', archivedReason: 'expired', archivedAt: daysFromNow(8) });
+
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(60) })).toEqual([]);
+      expect(await userFacts.getForPrompt(userId, daysFromNow(60))).toEqual([]);
+    });
+
+    it('confirmed after the ask: a new review date, still active on day 8 and not listed', async () => {
+      const { userId, id } = await raised('confirmed');
+      const confirmedAt = daysFromNow(3);
+
+      const outcome = await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact: KNEE, factId: id, durability: 'long_term', reviewInDays: 30 },
+        confirmedAt,
+      );
+
+      expect(outcome).toMatchObject({ outcome: 'updated', fact: { id } });
+      expect((await rowOf(id)).reviewAfter).toEqual(new Date(confirmedAt.getTime() + 30 * DAY_MS));
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
+      expect((await rowOf(id)).status).toBe('active');
+    });
+
+    it('a permanent fact never expires, however long ago a question was stamped', async () => {
+      const userId = await newUser('permanent');
+      const id = await insert(userId, 'Missing left meniscus', {
+        category: 'physical_constraint',
+        durability: 'permanent',
+        reviewAskedAt: daysFromNow(-30),
+      });
+
+      expect(await loadDueForReview({ userFacts }, { userId, now: NOW })).toEqual([]);
+      expect((await rowOf(id)).status).toBe('active');
+    });
+  });
 });

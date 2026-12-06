@@ -371,4 +371,35 @@ describe('AC-CR1-10a — live harness against the real server, scripted model (T
       ),
     ).rejects.toThrow('The world names exercises the catalog does not have: Zercher Kettle Twist');
   });
+
+  it('a world fact with reviewAskedAgo is stamped asked through markReviewAsked; an ask before its review date throws (D39 seed)', async () => {
+    const telegramId = generateTelegramId();
+    await deps.api.registerUser({ telegramId, firstName: 'Alex', languageCode: 'en' });
+    const userId = await liveDb.userIdByTelegram(telegramId);
+    createdUsers.push(userId);
+    const now = new Date();
+    const DAY = 24 * HOUR;
+    const knee = {
+      ref: 'knee',
+      category: 'physical_constraint' as const,
+      fact: 'Left knee pain, wears a brace for squats',
+      durability: 'long_term' as const,
+      reviewInDays: 14,
+      ago: '30d' as const,
+    };
+
+    await liveDb.seedWorld(userId, { telegram: WORLD.telegram, facts: [{ ...knee, reviewAskedAgo: '8d' }] }, now);
+
+    const [row] = await db.select().from(userFacts).where(eq(userFacts.userId, userId));
+    expect(row).toMatchObject({ status: 'active', reviewAskedAt: new Date(now.getTime() - 8 * DAY) });
+    expect(row!.reviewAfter).toEqual(new Date(now.getTime() - 16 * DAY));
+
+    await expect(
+      liveDb.seedWorld(
+        userId,
+        { telegram: WORLD.telegram, facts: [{ ...knee, fact: 'Right wrist pain', reviewAskedAgo: '20d' }] },
+        now,
+      ),
+    ).rejects.toThrow(/reviewAskedAgo needs a long-term fact whose review date/);
+  });
 });

@@ -2016,6 +2016,36 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
   residual, CLI `api_retry`/`model_fallback` logged. Guardian red first (15 unit + 1 integration), hashes identical.
   Durable: ADR-0014 INV-LLM-008, LOGGING_GUIDE, inventory FI-AUD-03.
 
+### Round 6 (close-out review 2026-12-06 of `1c8e6a04`, R1–R4) — blocking
+
+Earlier closures re-checked by all four zones: none false.
+
+- RV-44 (R1, rule 3) `ab12dbb5` (note dating), `8266e41b` (due-fact rendering, BR-CONV-026) and `9c63d572`
+  (abandoned attempts, INV-LLM-008) change what durable rules mean with no owner record. Closed by D38/D39 below.
+- RV-45 (R2, DRY/YAGNI) `agent-sdk.runtime.ts:645` writes every tool result twice (`toolCalls` and `events`);
+  `CoachTurnResult.toolCalls`, `replyText`, `sessionId`, `durationMs`, `durationApiMs` and `CoachJobResult.totalUsage`,
+  `costUsd`, `durationMs` are read only by tests.
+- RV-46 (R3, AC-CR1-8a, FI-AUD-01) a tool use carried by an abandoned attempt whose tool_result arrives has no
+  `tool_call` transcript row (`coach-turn.service.ts:262`) and no record in the abandoned call's `llm_calls` row: the
+  arguments of an executed write are recorded nowhere.
+- RV-47 (R4, rule 7) stale durable docs: CICD.md:281/288 (exact request in `llm_calls`, old sizing); LOGGING_GUIDE:384
+  (`prompt_blobs` rationale, recorder); ARCHITECTURE:287 (bot clears cached id), :53 (`ToolReturn`), :89
+  (`opening-context` used by print-transcript); TESTING.md:579/606 (E2E body with `userId`).
+- R4 advisories taken on this branch (no debt left): DB_SETUP `llm_calls` abandoned row; ARCHITECTURE § Conversation
+  runtime fact-expiry and audit bullets; stale "summariser + verifier pipeline" / recorder / course-check comments
+  (`user-facts.ports.ts`, `schema.ts`, `user-facts.repository.ts`, `fact-lifecycle.ts`, `prune-llm-calls.ts`);
+  user.spec:9 parenthetical; STATE.md:96; README.md:8 link. R2 advisories taken: one logger port type; `replyAsks`
+  via `questionsIn`; unused `blocks/index.ts` re-exports. R1 advisory taken: `CoachContextData` owned by the renderer
+  input (no two-way module dependency).
+- D38 (owner, 2026-12-06, asked in session): approved — an episode note is dated and ordered by its session's last
+  turn; an attempt the CLI abandons and retries is its own `llm_calls` row (`output_tokens` null) and never fails
+  the turn, the run row's tokens are the SDK result totals.
+- D39 (owner direction 2026-12-06, rule chosen by the orchestrator under the goal order): long-term facts combine a
+  review date and an expiry — a fact past its review date is raised once (as BR-CONV-026); if it is not confirmed
+  within 7 days after it was raised, it is archived as expired, never asked again; a confirmation sets a new review
+  date; permanent facts never expire. Replaces the open question of BUG-067 (a missed or ignored review no longer
+  keeps a stale fact current).
+
 ### Advisory (to BACKLOG via the backlog skill)
 
 R1: agent-sdk.runtime.ts carries the MCP naming convention; CoachTurnService owns recorder duties and lives in infra;

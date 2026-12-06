@@ -227,6 +227,17 @@ async function seedWorld(userId: string, world: WorldSpec, now: Date): Promise<S
     if (outcome.outcome !== 'created') {
       throw new Error(`Seeding fact "${f.fact}" was not created (${outcome.outcome})`);
     }
+    if (f.reviewAskedAgo !== undefined) {
+      const askedAt = new Date(now.getTime() - durationMs(f.reviewAskedAgo));
+      const { reviewAfter } = outcome.fact;
+      if (durability !== 'long_term' || reviewAfter == null || askedAt.getTime() < reviewAfter.getTime()) {
+        throw new Error(
+          `Seeding fact "${f.fact}": reviewAskedAgo needs a long-term fact whose review date ` +
+            `(${reviewAfter?.toISOString() ?? 'none'}) is not after the ask (${askedAt.toISOString()})`,
+        );
+      }
+      await factsRepo.markReviewAsked(userId, [outcome.fact.id], askedAt);
+    }
     if (f.ref !== undefined) {
       refs.facts[f.ref] = { id: outcome.fact.id, fact: outcome.fact.fact };
     }

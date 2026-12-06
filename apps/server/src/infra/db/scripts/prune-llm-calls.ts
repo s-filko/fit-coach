@@ -11,10 +11,9 @@
  *    row. `run_id`, `call_index`, `model`, `latency_ms`, `error_class`,
  *    `error_message`, `created_at` AND `prompt_hashes` are untouched.
  *
- * 2. `prompt_blobs`: review finding (2026-09-22) — assemble-context.ts pushes
- *    up to six SystemMessages per call (the static rules text, but also
- *    per-profile/per-episode/per-workout blocks that change almost every
- *    call), and the recorder hashes every one of them into its own blob. A
+ * 2. `prompt_blobs`: every stored prompt text is a blob keyed by its hash (the
+ *    audit importer stores each system prompt once; the earlier runtime also
+ *    stored per-call context blocks that changed almost every call). A
  *    first version of this prune left `prompt_blobs` untouched entirely,
  *    reasoning it held "one row per distinct prompt version, not per call" —
  *    true only of the one static block, and false of the rest: leaving every

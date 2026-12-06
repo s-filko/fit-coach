@@ -303,3 +303,57 @@ describe('dueForReview (AC-CR1-6c, FI-FACT-07/08)', () => {
     expect(dueForReview([archived], NOW)).toEqual([]);
   });
 });
+
+/**
+ * D39 (owner direction 2026-12-06) with BR-CONV-026: a long-term fact past its review date is raised once (stamped
+ * `reviewAskedAt`); when it is not confirmed within the ask window (`ASK_ONCE_WINDOW_MS`, 7 days) after that ask, the
+ * expiry pass archives it as expired ('forget'), so it is never listed again. A confirmation (`rememberFact` outcome
+ * `updated`) re-resolves the lifecycle: the review date moves past the ask, and the fact stays active. Permanent facts
+ * never expire. The window is the same constant the ask_once rule uses, passed as data; at the edge the fact is still
+ * within it (strictly beyond expires), as for ask_once.
+ */
+describe('D39 — expiryAction archives a long-term fact whose review was asked and not confirmed (BR-CONV-026)', () => {
+  const asked = (askedAgoMs: number, over: Record<string, unknown> = {}) =>
+    ({
+      status: 'active',
+      durability: 'long_term',
+      reviewAfter: daysLater(-10),
+      reviewAskedAt: new Date(NOW.getTime() - askedAgoMs),
+      ...over,
+    }) as const;
+
+  it('asked 8 days ago and not confirmed since: archived as expired', () => {
+    expect(expiryAction(asked(8 * DAY_MS), NOW, ASK_ONCE_WINDOW_MS)).toBe('forget');
+  });
+
+  it('the window edge: exactly 7 days after the ask it is still waiting, one millisecond later it expires', () => {
+    expect(expiryAction(asked(ASK_ONCE_WINDOW_MS), NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+    expect(expiryAction(asked(ASK_ONCE_WINDOW_MS + 1), NOW, ASK_ONCE_WINDOW_MS)).toBe('forget');
+  });
+
+  it('asked 6 days ago: still inside the window, nothing to perform', () => {
+    expect(expiryAction(asked(6 * DAY_MS), NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+  });
+
+  it('confirmed after the ask (the review date moved past it): not expired', () => {
+    const confirmed = asked(8 * DAY_MS, { reviewAfter: daysLater(14) });
+    expect(expiryAction(confirmed, NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+  });
+
+  it('a review date long past but never asked: raised first, not expired', () => {
+    const neverAsked = asked(0, { reviewAfter: daysLater(-60), reviewAskedAt: null });
+    expect(expiryAction(neverAsked, NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+    expect(dueForReview([{ ...neverAsked, id: 'n' }], NOW).map(f => f.id)).toEqual(['n']);
+  });
+
+  it('a permanent or an archived fact never expires this way', () => {
+    expect(
+      expiryAction(asked(30 * DAY_MS, { durability: 'permanent', reviewAfter: null }), NOW, ASK_ONCE_WINDOW_MS),
+    ).toBeNull();
+    expect(expiryAction(asked(30 * DAY_MS, { status: 'archived' }), NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+  });
+
+  it('the expired fact is not due for review again', () => {
+    expect(dueForReview([{ ...asked(8 * DAY_MS), id: 'e' }], NOW)).toEqual([]);
+  });
+});

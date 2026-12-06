@@ -5,10 +5,10 @@
  * Pure (BR-LLM-007): the clock, the gap and the loaded data arrive as arguments.
  */
 import type { EpisodeNote } from '@domain/conversation/episode-note';
+import type { WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/types';
 import type { UserFact } from '@domain/user/ports';
 import type { User } from '@domain/user/services/user.service';
 
-import type { CoachContextData } from '@infra/agent/context/load-context';
 import {
   buildActivePlanSection,
   buildClientProfileText,
@@ -28,6 +28,16 @@ import {
   USER_FACTS_V2,
 } from '@infra/ai/prompts/blocks';
 import { SECTION_SEPARATOR } from '@infra/ai/prompts/compose';
+
+/** The data the coach opening context renders; `loadCoachContext` loads it. */
+export interface CoachContextData {
+  facts: UserFact[];
+  activePlan: WorkoutPlan | null;
+  /** The last real workouts (skipped, empty and unfinished ones excluded, BUG-031), newest first. */
+  recentWorkouts: WorkoutSessionWithDetails[];
+  /** The last episode notes, oldest first. */
+  notes: EpisodeNote[];
+}
 
 /** What every turn's context needs. */
 export interface TurnContextInput {

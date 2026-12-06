@@ -2,13 +2,14 @@
  * Context loaders of the agent runtime (claude-runtime-r1 T6b): what each mode's opening `<context>` is rendered from.
  * Onboarding has no loader: its context is the user alone.
  */
-import type { EpisodeNote, IEpisodeNoteSource } from '@domain/conversation/episode-note';
+import type { IEpisodeNoteSource } from '@domain/conversation/episode-note';
 import { isValidExerciseId } from '@domain/training/plan-exercise-id';
 import type { IExerciseRepository, IWorkoutPlanRepository, IWorkoutSessionRepository } from '@domain/training/ports';
-import type { Exercise, WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/types';
+import type { Exercise, WorkoutSessionWithDetails } from '@domain/training/types';
 import type { IUserFactsService, UserFact } from '@domain/user/ports';
 import { ASK_ONCE_WINDOW_MS, dueForReview, expiryAction } from '@domain/user/services/fact-lifecycle';
 
+import type { CoachContextData } from '@infra/ai/prompts/agent/context';
 import {
   collectLoadsUsed,
   computeWarmupHabit,
@@ -134,14 +135,8 @@ export async function loadWorkoutContext(
   };
 }
 
-export interface CoachContextData {
-  facts: UserFact[];
-  activePlan: WorkoutPlan | null;
-  /** The last real workouts (skipped, empty and unfinished ones excluded, BUG-031), newest first. */
-  recentWorkouts: WorkoutSessionWithDetails[];
-  /** The last episode notes, oldest first. */
-  notes: EpisodeNote[];
-}
+/** The coach opening context's data is defined by its renderer; this module loads it. */
+export type { CoachContextData };
 
 export interface CoachContextDeps {
   userFacts: IUserFactsService;

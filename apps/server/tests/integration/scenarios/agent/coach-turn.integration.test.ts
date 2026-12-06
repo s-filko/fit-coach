@@ -680,6 +680,55 @@ describe('AC-CR1-8a — a turn with an abandoned API attempt (INV-LLM-008, FI-AU
     expect(run.toolCalls).toEqual([expect.objectContaining({ name: 'log_sets', isError: false })]);
     expect(h.logs.warn.some(l => JSON.stringify(l).includes(attempt!.messageId))).toBe(true);
   });
+
+  /**
+   * RV-46 (INV-LLM-008, FI-AUD-01): a tool use an abandoned attempt delivered and the CLI executed (its tool_result
+   * arrives) is an executed write: the transcript gets its `tool_call` row right before its `tool_result` row, and the
+   * attempt's `llm_calls` row records the tool use (as an assistant row does), still without the attempt's text. A
+   * tool use of an abandoned attempt that never ran gets no transcript row.
+   */
+  it('a tool use of an abandoned attempt that ran is recorded: tool_call before its tool_result, and in the audit row', async () => {
+    const userId = await newUser(h, 'abandoned_tool');
+    await seedWorkout(userId, { key: 'upper_a', status: 'in_progress', startedAt: new Date(Date.now() - 10 * MIN) });
+    h.fake.enqueue([
+      { abandon: 'Logging the bench at 8 r', use: { tool: 'log_sets', input: BENCH_SET }, toolsRun: true },
+      { abandon: '', use: { tool: 'get_today', input: {} }, toolsRun: false },
+      { say: 'Set 1: 8 x 80 kg.' },
+    ]);
+
+    const result = await h.service.run({ userId, text: 'bench 80 for 8' });
+
+    expect(result.text).toBe('Set 1: 8 x 80 kg.');
+    const q = h.fake.last();
+    expect(q.toolCalls.map(c => [c.tool, c.isError])).toEqual([['log_sets', false]]);
+    expect(q.abandoned).toHaveLength(2);
+
+    const rows = await turnsOfRun(result.runId);
+    expect(rows.map(r => [r.kind, r.content])).toEqual([
+      ['human', 'bench 80 for 8'],
+      ['tool_call', 'log_sets'],
+      ['tool_result', q.toolCalls[0]!.text],
+      ['ai', 'Set 1: 8 x 80 kg.'],
+    ]);
+    const callPayload = rows[1]!.payload as { tool_call_id: string; args: unknown };
+    const resultPayload = rows[2]!.payload as { tool_call_id: string; status: string };
+    expect(callPayload.args).toEqual(BENCH_SET);
+    expect(resultPayload).toEqual({ tool_call_id: callPayload.tool_call_id, status: 'ok' });
+    expect(JSON.stringify(rows)).not.toContain('get_today');
+    expect(JSON.stringify(rows)).not.toContain('Logging the bench at 8 r');
+
+    const calls = await llmCallsOfRun(result.runId);
+    expect(calls.map(c => c.callIndex)).toEqual([1, 2, 3]);
+    expect(calls[0]).toMatchObject({ outputTokens: null });
+    expect(calls[0]!.response).toMatchObject({
+      messageId: q.abandoned[0]!.messageId,
+      toolUses: [{ id: callPayload.tool_call_id, name: 'mcp__coach__log_sets', input: BENCH_SET }],
+    });
+    expect(JSON.stringify(calls[0]!.response)).not.toContain('Logging the bench at 8 r');
+    expect((await runRow(result.runId))!.toolCalls).toEqual([
+      expect.objectContaining({ name: 'log_sets', isError: false }),
+    ]);
+  });
 });
 
 describe('AC-CR1-8a — failed turns (FI-API-03/04, FI-AUD-02)', () => {

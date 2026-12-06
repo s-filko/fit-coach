@@ -35,8 +35,8 @@ type CallInput =
  * SDK does not expose the raw HTTP request, so a row stores what this server added to the session: the user message
  * for the first call, the tool results since the previous call for every later one. The system prompt is stored once
  * in `prompt_blobs` and referenced by hash. An attempt the CLI abandoned is a row of its own (its input and cache
- * tokens, output unknown, its message id, no text); its retry resent the same input, so that input stays on the next
- * row too. A failed call is one more row, with the error and no response.
+ * tokens, output unknown, its message id and the tool uses it delivered, no text); its retry resent the same input, so
+ * that input stays on the next row too. A failed call is one more row, with the error and no response.
  */
 export async function importAgentCalls(input: ImportAgentCallsInput): Promise<void> {
   const { runId, userId, agentSessionId, resume, events, failure } = input;
@@ -73,7 +73,7 @@ export async function importAgentCalls(input: ImportAgentCallsInput): Promise<vo
       case 'abandoned_call':
         rows.push({
           ...row(event.model, event.abandonedAt.getTime() - event.startedAt.getTime()),
-          response: { messageId: event.messageId, abandoned: true, usage: event.usage },
+          response: { messageId: event.messageId, abandoned: true, toolUses: event.toolUses, usage: event.usage },
           inputTokens: event.usage.inputTokens,
           outputTokens: null,
           cacheReadTokens: event.usage.cacheReadInputTokens,

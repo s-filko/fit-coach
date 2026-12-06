@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 
 import { decideSession } from '@domain/conversation/agent-session-rules';
 import type { CoachMode } from '@domain/conversation/mode';
-import type { AgentSession, IAgentSessionRepository, SessionCloseJobs } from '@domain/conversation/ports';
+import type { AgentSession, IAgentSessionRepository, LogPort, SessionCloseJobs } from '@domain/conversation/ports';
 
 export interface AgentSessionServiceDeps {
   repo: IAgentSessionRepository;
   /** Whether the SDK still has the session file (`AgentSdkRuntime.hasSession`). */
   runtime: { hasSession(id: string): Promise<boolean> };
   closeJobs: SessionCloseJobs;
-  logger: { warn(obj: Record<string, unknown>, msg: string): void };
+  logger: Pick<LogPort, 'warn'>;
 }
 
 export interface SessionTurnInput {

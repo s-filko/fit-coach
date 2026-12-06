@@ -25,12 +25,12 @@ import {
   type CoachJobRunner,
   type CoachRateLimit,
   type CoachRuntime,
-  type CoachToolCall,
   type CoachTurn,
   type CoachTurnEvent,
   type CoachTurnResult,
   type CoachUsage,
   isCallEvent,
+  type LogPort,
 } from '@domain/conversation/ports';
 
 /** The SDK `query` function; tests inject a fake async generator instead. */
@@ -55,11 +55,7 @@ export interface AgentSdkRuntimeDeps {
   /** Environment the child process inherits (minus the Claude/Anthropic variables). */
   processEnv: NodeJS.ProcessEnv;
   now: () => Date;
-  logger: {
-    info: (obj: Record<string, unknown>, msg: string) => void;
-    warn: (obj: Record<string, unknown>, msg: string) => void;
-    error: (obj: Record<string, unknown>, msg: string) => void;
-  };
+  logger: Pick<LogPort, 'warn'>;
 }
 
 /** Turn limit, below the 420 s request timeout (FI-API-18). */
@@ -167,7 +163,7 @@ interface CallTrace {
   current: CallState | null;
   /** Ids of the calls delivered whole, each an assistant event already. */
   nonStreamedIds: Set<string>;
-  /** Every tool use any call carried, by id: a tool call is recorded when its tool result arrives. */
+  /** Every tool use any call carried, by id: a tool result names one of these. */
   toolUses: Map<string, { id: string; name: string; input: unknown }>;
 }
 
@@ -306,20 +302,11 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     try {
       return await this.guarded(async abortController => {
         const stream = this.deps.query({ prompt: turnPrompt(turn), options: this.buildOptions(turn, abortController) });
-        const { result, toolCalls, totalUsage, rateLimit } = await this.consume(
-          stream,
-          msg => this.checkInit(msg, turn),
-          events,
-        );
+        const { result, totalUsage, rateLimit } = await this.consume(stream, msg => this.checkInit(msg, turn), events);
         return {
-          sessionId: result.session_id,
-          replyText: result.result,
-          toolCalls,
           events,
           totalUsage,
           costUsd: result.total_cost_usd,
-          durationMs: result.duration_ms,
-          durationApiMs: result.duration_api_ms,
           numTurns: result.num_turns,
           rateLimit,
         };
@@ -342,7 +329,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     try {
       return await this.guarded(async abortController => {
         const stream = this.deps.query({ prompt: job.input, options: this.buildJobOptions(job, abortController) });
-        const { result, totalUsage } = await this.consume(stream, msg => this.checkJobInit(msg), events);
+        const { result } = await this.consume(stream, msg => this.checkJobInit(msg), events);
         if (result.structured_output === undefined) {
           throw new Error('Agent runtime: job result carries no structured output');
         }
@@ -353,9 +340,6 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
         return {
           output: parsed.data,
           events: events.filter(isCallEvent),
-          totalUsage,
-          costUsd: result.total_cost_usd,
-          durationMs: result.duration_ms,
         };
       }, events);
     } catch (err) {
@@ -407,12 +391,10 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     events: CoachTurnEvent[],
   ): Promise<{
     result: SDKResultSuccess;
-    toolCalls: CoachToolCall[];
     totalUsage: CoachUsage;
     rateLimit: CoachRateLimit | null;
   }> {
     let sawInit = false;
-    const toolCalls: CoachToolCall[] = [];
     const trace: CallTrace = { calls: new Map(), current: null, nonStreamedIds: new Set(), toolUses: new Map() };
     let assistantError: string | null = null;
     let rateLimit: CoachRateLimit | null = null;
@@ -437,7 +419,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           }
           break;
         case 'user':
-          this.collectToolResults(msg.message.content, trace, toolCalls, events);
+          this.collectToolResults(msg.message.content, trace, events);
           break;
         case 'rate_limit_event': {
           const i = msg.rate_limit_info;
@@ -459,7 +441,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           }
           const totalUsage = mapUsage(msg.usage, requireCacheCreation('result usage', msg.usage.cache_creation));
           this.checkUsage(events, totalUsage);
-          return { result: msg, toolCalls, totalUsage, rateLimit };
+          return { result: msg, totalUsage, rateLimit };
         }
         default:
           break;
@@ -525,6 +507,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       kind: 'abandoned_call',
       messageId: call.id,
       model: call.model,
+      toolUses: call.toolUses,
       usage: { ...usage, outputTokens: null },
       startedAt: call.startedAt,
       abandonedAt: this.deps.now(),
@@ -624,11 +607,10 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     };
   }
 
-  /** A tool call is recorded when its result arrives, whichever call (completed or abandoned) carried its tool use. */
+  /** A tool result names the tool use it answers, whichever call (completed or abandoned) carried it. */
   private collectToolResults(
     content: SDKUserMessage['message']['content'],
     trace: CallTrace,
-    toolCalls: CoachToolCall[],
     events: CoachTurnEvent[],
   ): void {
     if (!Array.isArray(content)) {
@@ -642,18 +624,12 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       if (!use) {
         throw new Error(`Agent runtime: tool_result for unknown tool_use id ${block.tool_use_id}`);
       }
-      const call: CoachToolCall = {
-        ...use,
-        result: toolResultText(block.content),
-        isError: block.is_error === true,
-      };
-      toolCalls.push(call);
       events.push({
         kind: 'tool_result',
-        toolUseId: call.id,
-        toolName: call.name,
-        result: call.result,
-        isError: call.isError,
+        toolUseId: use.id,
+        toolName: use.name,
+        result: toolResultText(block.content),
+        isError: block.is_error === true,
         receivedAt: this.deps.now(),
       });
     }

@@ -460,7 +460,7 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
 
     it('accepts the init tool list in any order', async () => {
       const { rt } = build([init({ tools: [...TOOLS].reverse() }), success()]);
-      await expect(rt.run(turn())).resolves.toMatchObject({ replyText: 'final reply' });
+      await expect(rt.run(turn())).resolves.toMatchObject({ events: [], numTurns: 2 });
     });
 
     it('throws on an error result with subtype and errors', async () => {
@@ -556,18 +556,9 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
           completedAt: arrival(32),
         },
       ];
+      // RV-45: the tool call (input in the assistant event, reply in the tool_result event) and the reply text are read
+      // from `events` only; the result carries no second copy and no fields production never reads.
       expect(r).toEqual({
-        sessionId: 'a62a1f98-2f78-4131-b420-cae7b4bd406d',
-        replyText: REPLY,
-        toolCalls: [
-          {
-            id: 'toolu_014bM2BkapJd2dx6Ltwkfkh9',
-            name: 'mcp__coach__log_sets',
-            input: SETS_INPUT,
-            result: TOOL_REPLY,
-            isError: false,
-          },
-        ],
         events: expectedEvents,
         totalUsage: {
           inputTokens: 4,
@@ -578,8 +569,6 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
           cacheCreation1hInputTokens: 570,
         },
         costUsd: 0.0039389,
-        durationMs: 2876,
-        durationApiMs: 3175,
         numTurns: 2,
         rateLimit: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 1796514600 },
       });
@@ -691,23 +680,9 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         cacheCreation1hInputTokens: 0,
       };
       expect(r).toEqual({
-        sessionId: SESSION_ID,
-        replyText: 'final reply',
-        toolCalls: [
-          {
-            id: 'tu1',
-            name: 'mcp__coach__log_sets',
-            input: { sets: [{ reps: 8 }] },
-            result: 'Set 1 logged',
-            isError: false,
-          },
-          { id: 'tu2', name: 'mcp__coach__get_today', input: {}, result: 'boom', isError: true },
-        ],
         events: expectedEvents,
         totalUsage: expectedTotal,
         costUsd: 0.0123,
-        durationMs: 1500,
-        durationApiMs: 1200,
         numTurns: 2,
         rateLimit: { status: 'allowed_warning', rateLimitType: 'five_hour', utilization: 0.9 },
       });
@@ -839,10 +814,18 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
     };
     const startOf = (messages: Msg[], id: string): number =>
       indexOf(messages, m => isEvent(m, 'message_start') && (m.event as { message: { id: string } }).message.id === id);
-    const abandonedEvent = (id: string, t: Tokens, startedAt: Date, abandonedAt: Date) => ({
+    /** RV-46: the event carries the tool uses the attempt delivered (never its text); a run decides which ones ran. */
+    const abandonedEvent = (
+      id: string,
+      t: Tokens,
+      startedAt: Date,
+      abandonedAt: Date,
+      toolUses: { id: string; name: string; input: unknown }[] = [],
+    ) => ({
       kind: 'abandoned_call',
       messageId: id,
       model: 'claude-sonnet',
+      toolUses,
       usage: {
         inputTokens: t.input,
         outputTokens: null,
@@ -875,7 +858,6 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         abandonedEvent('msg_a', A, arrival(aStart), arrival(aStop)),
         expect.objectContaining({ kind: 'assistant', messageId: 'msg_b', text: 'Full reply.', stopReason: 'end_turn' }),
       ]);
-      expect(r.replyText).toBe('Full reply.');
       expect(JSON.stringify(r.events)).not.toContain('Half a sent');
       expect(r.totalUsage).toMatchObject({ inputTokens: 6, outputTokens: 52, cacheReadInputTokens: 4000 });
       expect(warnsNaming(logs, 'msg_a').length).toBeGreaterThanOrEqual(1);
@@ -933,10 +915,12 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
 
       const r = await rt.run(turn());
 
-      expect(r.toolCalls).toEqual([
-        { id: 'tu_b', name: 'mcp__coach__log_sets', input: { sets: [] }, result: 'Set 1 logged', isError: false },
-      ]);
       expect(kinds(r.events)).toEqual(['abandoned_call', 'assistant', 'tool_result', 'assistant']);
+      // The attempt delivered tu_a (carried on its event); only tu_b ran: it alone has a tool_result.
+      expect(r.events[0]).toMatchObject({
+        toolUses: [{ id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] } }],
+      });
+      expect(r.events.flatMap(e => (e.kind === 'tool_result' ? [e.toolUseId] : []))).toEqual(['tu_b']);
     });
 
     it('a tool_use carried by an abandoned attempt whose tool_result arrives ran: it is recorded', async () => {
@@ -951,11 +935,24 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
 
       const r = await rt.run(turn());
 
-      expect(r.toolCalls).toEqual([
-        { id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] }, result: 'Set 1 logged', isError: false },
-      ]);
       expect(kinds(r.events)).toEqual(['abandoned_call', 'tool_result', 'assistant']);
-      expect(r.events[1]).toMatchObject({ kind: 'tool_result', toolUseId: 'tu_a', result: 'Set 1 logged' });
+      const aStart = startOf(messages, 'msg_a');
+      expect(r.events[0]).toEqual(
+        abandonedEvent(
+          'msg_a',
+          A,
+          arrival(aStart),
+          arrival(indexOf(messages, m => isEvent(m, 'message_stop'), aStart)),
+          [{ id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] } }],
+        ),
+      );
+      expect(r.events[1]).toMatchObject({
+        kind: 'tool_result',
+        toolUseId: 'tu_a',
+        toolName: 'mcp__coach__log_sets',
+        result: 'Set 1 logged',
+        isError: false,
+      });
     });
 
     it('a non-streamed call (no stream events) is an assistant event with the usage and stop reason it carries', async () => {
@@ -988,7 +985,7 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         },
         stopReason: 'tool_use',
       });
-      expect(r.toolCalls.map(c => c.id)).toEqual(['tu_n']);
+      expect(r.events.flatMap(e => (e.kind === 'tool_result' ? [e.toolUseId] : []))).toEqual(['tu_n']);
     });
 
     it('a non-streamed call with nothing abandoned: the output must add up exactly', async () => {
@@ -1090,7 +1087,9 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         success({ result: 'Full reply.', usage: usage(B) }),
       ]);
 
-      await expect(rt.run(turn())).resolves.toMatchObject({ replyText: 'Full reply.' });
+      await expect(rt.run(turn())).resolves.toMatchObject({
+        events: [expect.objectContaining({ kind: 'assistant', text: 'Full reply.' })],
+      });
       expect(warnsNaming(logs, 'api_retry')).toHaveLength(1);
       expect(warnsNaming(logs, 'model_fallback')).toHaveLength(1);
     });

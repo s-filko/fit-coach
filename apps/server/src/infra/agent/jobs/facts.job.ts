@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { FactOperationSchema } from '@domain/conversation/episode';
-import type { AgentSession, CoachJobRunner } from '@domain/conversation/ports';
+import type { AgentSession, CoachJobRunner, LogPort } from '@domain/conversation/ports';
 import type { IUserFactsService } from '@domain/user/ports';
 import { applyFactOperation } from '@domain/user/services/fact-operations';
 
@@ -19,7 +19,7 @@ export interface FactsJobDeps {
   userFacts: IUserFactsService;
   model: string;
   now: () => Date;
-  logger: { warn: (obj: Record<string, unknown>, msg: string) => void };
+  logger: Pick<LogPort, 'warn'>;
 }
 
 /**

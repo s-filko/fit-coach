@@ -333,7 +333,7 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
     expect(calls[0]!.options.model).toBe('claude-haiku-5-5');
   });
 
-  it('returns the parsed output with the call events, usage, cost and duration for the audit (INV-LLM-008)', async () => {
+  it('returns the parsed output and the call events for the audit, nothing else (INV-LLM-008, RV-45)', async () => {
     const answer = { topics: ['bench', 'rows'], openItems: ['knee'] };
     const { rt } = build([init(), ...structuredCall(answer), success({ structured_output: answer })]);
 
@@ -358,9 +358,8 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
         stopReason: 'tool_use',
       }),
     ]);
-    expect(result.totalUsage).toEqual(callUsage);
-    expect(result.costUsd).toBe(0.001);
-    expect(result.durationMs).toBe(900);
+    // RV-45: totals, cost and duration of a job are read by no production code; usage lives on the events.
+    expect(Object.keys(result).sort()).toEqual(['events', 'output']);
   });
 
   it('throws when the structured output does not match the schema', async () => {
@@ -484,7 +483,7 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
     expect(result.events[0]).toMatchObject({
       usage: { inputTokens: 10, outputTokens: null, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 },
     });
-    expect(result.totalUsage).toMatchObject({ inputTokens: 20, outputTokens: 25 });
+    expect(result.events[1]).toMatchObject({ usage: { inputTokens: 10, outputTokens: 20 } });
     expect(logs.warn.some(l => JSON.stringify(l).includes('msg_job_0'))).toBe(true);
   });
 });

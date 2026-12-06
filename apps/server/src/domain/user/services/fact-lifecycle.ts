@@ -153,7 +153,7 @@ export interface LifecycleFact {
   reviewAfter?: Date | null;
   /** Read by {@link expiryAction} — what a short fact's expiry does. */
   onExpiry?: FactOnExpiry | null;
-  /** Read by {@link dueForReview} — when a long-term fact's review was last raised with the user. */
+  /** Read by {@link dueForReview} and {@link expiryAction} — when a long-term fact's review was last raised. */
   reviewAskedAt?: Date | null;
 }
 
@@ -181,16 +181,28 @@ export function isReviewDue(fact: LifecycleFact, now: Date): boolean {
   );
 }
 
+/**
+ * A long-term fact's review was raised with the user at or after its review date (`reviewAskedAt` ≥ `reviewAfter`).
+ * A confirmation sets a new review date, which moves past the ask, so a confirmed fact is no longer "asked".
+ */
+function reviewAskedSinceDue(fact: LifecycleFact): fact is LifecycleFact & { reviewAskedAt: Date; reviewAfter: Date } {
+  return (
+    fact.reviewAskedAt != null && fact.reviewAfter != null && fact.reviewAskedAt.getTime() >= fact.reviewAfter.getTime()
+  );
+}
+
 /** The prompt/constraint-read contract: active AND not expired (AC-FL-1). */
 export function isActiveForPrompt(fact: LifecycleFact, now: Date): boolean {
   return fact.status === 'active' && !isExpired(fact, now);
 }
 
 /**
- * What PERFORMING a fact's expiry means (course-check plan, expiry task):
+ * What PERFORMING a fact's expiry means — the one definition of "expired" the expiry pass and its repository read use:
  * - 'ask'    — an expired `ask_once` fact: one check-in question, THEN archive;
- * - 'forget' — any other expired short fact (`forget`, or no flag): archive silently;
- * - null     — not expired (or not active/short): nothing to perform.
+ * - 'forget' — any other expired short fact (`forget`, or no flag): archive silently; and an active long-term fact
+ *              whose review was raised and not confirmed for longer than `askWindowMs` after the ask (D39, 2026-12-06:
+ *              a missed or ignored review does not keep a stale fact current);
+ * - null     — nothing to perform (not expired, still inside the window, permanent, or not active).
  *
  * Staleness bound (`askWindowMs`, configuration passed as data): a question
  * about a state that expired LONGER ago than the window is noise — asking about
@@ -208,6 +220,9 @@ export function expiryAction(
   now: Date,
   askWindowMs = Number.POSITIVE_INFINITY,
 ): 'ask' | 'forget' | null {
+  if (fact.status === 'active' && fact.durability === 'long_term') {
+    return reviewAskedSinceDue(fact) && now.getTime() - fact.reviewAskedAt.getTime() > askWindowMs ? 'forget' : null;
+  }
   if (!isExpired(fact, now)) {
     return null;
   }
@@ -234,11 +249,7 @@ export function dueForReview<T extends LifecycleFact>(facts: T[], now: Date): T[
     if (fact.durability === 'short') {
       return expiryAction(fact, now, ASK_ONCE_WINDOW_MS) === 'ask';
     }
-    const askedSinceReviewDate =
-      fact.reviewAskedAt != null &&
-      fact.reviewAfter != null &&
-      fact.reviewAskedAt.getTime() >= fact.reviewAfter.getTime();
-    return isReviewDue(fact, now) && !askedSinceReviewDate;
+    return isReviewDue(fact, now) && !reviewAskedSinceDue(fact);
   });
 }
 
@@ -257,7 +268,7 @@ export interface ClosureFact {
  *
  * - the user's word wins: `closed_by_user_at` (the moment they said it);
  * - an EXPIRED archive: the expiry date itself, NOT `archived_at` — archival
- *   happens whenever the course check next runs, possibly days later, and a
+ *   happens whenever the next turn's expiry pass runs, possibly days later, and a
  *   restatement made in between must not be discarded as "older than the
  *   closure";
  * - anything else (superseded…): `archived_at`.

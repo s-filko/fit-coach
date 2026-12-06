@@ -95,12 +95,15 @@ describe('AC-CR1-8a — scripted query (test helper) against the real runtime', 
     expect(record.toolCalls).toHaveLength(1);
     expect(record.toolCalls[0]).toMatchObject({ tool: 'log_sets', isError: false, rejectedBySchema: false });
     expect(record.toolCalls[0]!.text).toContain('# Today');
-    expect(result.toolCalls).toEqual([
-      expect.objectContaining({ name: 'mcp__coach__log_sets', result: record.toolCalls[0]!.text, isError: false }),
-    ]);
     expect(result.events.map(e => e.kind)).toEqual(['assistant', 'tool_result', 'assistant']);
     expect(result.events[0]).toMatchObject({ kind: 'assistant', text: 'Logging.', model: SCRIPTED_MODEL });
-    expect(result.replyText).toBe('Done.');
+    expect(result.events[1]).toMatchObject({
+      kind: 'tool_result',
+      toolName: 'mcp__coach__log_sets',
+      result: record.toolCalls[0]!.text,
+      isError: false,
+    });
+    expect(result.events[2]).toMatchObject({ kind: 'assistant', text: 'Done.' });
     expect(result.numTurns).toBe(2);
     expect(result.totalUsage.outputTokens).toBe(record.streamed!.usage.outputTokens);
     expect(result.rateLimit).toEqual(record.streamed!.rateLimit);
@@ -114,7 +117,7 @@ describe('AC-CR1-8a — scripted query (test helper) against the real runtime', 
     const result = await runtime.run(turn());
 
     expect(fake.last().toolCalls[0]).toMatchObject({ isError: true, rejectedBySchema: true });
-    expect(result.toolCalls[0]!.isError).toBe(true);
+    expect(result.events.find(e => e.kind === 'tool_result')).toMatchObject({ isError: true });
     expect((await training.service.getSessionDetails(workoutId))!.exercises).toEqual([]);
   });
 
@@ -127,7 +130,9 @@ describe('AC-CR1-8a — scripted query (test helper) against the real runtime', 
 
     await runtime.run(turn({ sessionId: id }));
     expect(await runtime.hasSession(id)).toBe(true);
-    await expect(runtime.run(turn({ sessionId: id, resume: true }))).resolves.toMatchObject({ replyText: 'two' });
+    await expect(runtime.run(turn({ sessionId: id, resume: true }))).resolves.toMatchObject({
+      events: [expect.objectContaining({ kind: 'assistant', text: 'two' })],
+    });
     expect(fake.last().options).toMatchObject({ resume: id });
 
     fake.forgetSession(id);

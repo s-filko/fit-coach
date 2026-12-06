@@ -76,8 +76,11 @@ export type ScriptedCall =
    * `message_start`, `abandon` streamed as a text block, `message_stop` — no `message_delta`. The next step is the
    * CLI's retry under a new message id. The attempt's input and cache tokens (as its `message_start` reported them)
    * and an output estimate of `ABANDONED_OUTPUT_ESTIMATE` join `result.usage`, as the CLI counts them.
+   * With `use`, the attempt also delivers those tool uses before it is cut; `toolsRun: true` runs them (real handlers,
+   * a `tool_result` each, RV-46: an executed write the abandoned attempt carried), `false` leaves them unexecuted.
    */
-  | { abandon: string };
+  | { abandon: string }
+  | { abandon: string; use: ScriptedToolUse | ScriptedToolUse[]; toolsRun: boolean };
 
 export interface ScriptedTurn {
   calls: ScriptedCall[];
@@ -335,77 +338,16 @@ export function createScriptedQuery(): ScriptedQuery {
           return;
         }
 
-        if ('abandon' in step) {
-          // The attempt repeats the request the retry will send, so it reports the same input as the next call.
-          const id = `msg_scripted_${(messageSeq += 1)}`;
-          const usage = callUsage(apiCalls);
-          const snapshot = wireUsage(usage, 1);
-          const block = { type: 'text', text: step.abandon };
-          yield {
-            type: 'stream_event',
-            event: {
-              type: 'message_start',
-              message: {
-                id,
-                type: 'message',
-                role: 'assistant',
-                model: SCRIPTED_MODEL,
-                content: [],
-                stop_reason: null,
-                usage: snapshot,
-              },
-            },
-            ...base,
-          };
-          yield {
-            type: 'stream_event',
-            event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-            ...base,
-          };
-          yield {
-            type: 'stream_event',
-            event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: step.abandon } },
-            ...base,
-          };
-          yield {
-            type: 'assistant',
-            message: {
-              id,
-              type: 'message',
-              role: 'assistant',
-              model: SCRIPTED_MODEL,
-              content: [block],
-              stop_reason: null,
-              usage: snapshot,
-            },
-            request_id: `req_scripted_${messageSeq}`,
-            ...base,
-          };
-          yield { type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...base };
-          yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
-          record.abandoned.push({
-            messageId: id,
-            usage: {
-              inputTokens: usage.inputTokens,
-              outputTokens: ABANDONED_OUTPUT_ESTIMATE,
-              cacheReadInputTokens: usage.cacheReadInputTokens,
-              cacheCreationInputTokens: usage.cacheCreationInputTokens,
-            },
-          });
-          totals.inputTokens += usage.inputTokens;
-          totals.outputTokens += ABANDONED_OUTPUT_ESTIMATE;
-          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
-          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
-          continue;
-        }
-
-        // One API call.
+        // One API call, or an attempt the CLI abandons: the attempt repeats the request the retry will send, so it
+        // reports the same input as the next call, and it ends on message_stop without a message_delta.
+        const abandoned = 'abandon' in step;
         const id = `msg_scripted_${(messageSeq += 1)}`;
         const requestId = `req_scripted_${messageSeq}`;
         const usage = callUsage(apiCalls);
         const declared = 'use' in step ? step.use : [];
         const uses = Array.isArray(declared) ? declared : [declared];
-        const text = step.say ?? '';
+        const text = 'abandon' in step ? step.abandon : (step.say ?? '');
+        const toolsRun = 'toolsRun' in step ? step.toolsRun : true;
         const resolved: { id: string; name: string; input: Record<string, unknown> }[] = [];
         for (const [i, use] of uses.entries()) {
           const name = `${MCP_TOOL_PREFIX}${use.tool}`;
@@ -468,30 +410,48 @@ export function createScriptedQuery(): ScriptedQuery {
           };
           yield { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base };
         }
-        yield {
-          type: 'stream_event',
-          event: {
-            type: 'message_delta',
-            delta: { stop_reason: resolved.length > 0 ? 'tool_use' : 'end_turn', stop_sequence: null },
-            usage: deltaUsage(usage),
-          },
-          ...base,
-        };
-        yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
-        apiCalls += 1;
-        totals.inputTokens += usage.inputTokens;
-        totals.outputTokens += usage.outputTokens;
-        totals.cacheReadInputTokens += usage.cacheReadInputTokens;
-        totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
-        if (apiCalls === 1) {
-          yield { type: 'rate_limit_event', rate_limit_info: rateLimit, ...base };
+        if (!abandoned) {
+          yield {
+            type: 'stream_event',
+            event: {
+              type: 'message_delta',
+              delta: { stop_reason: resolved.length > 0 ? 'tool_use' : 'end_turn', stop_sequence: null },
+              usage: deltaUsage(usage),
+            },
+            ...base,
+          };
         }
-        if (text !== '') {
-          lastSaid = text;
+        yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+        if (abandoned) {
+          record.abandoned.push({
+            messageId: id,
+            usage: {
+              inputTokens: usage.inputTokens,
+              outputTokens: ABANDONED_OUTPUT_ESTIMATE,
+              cacheReadInputTokens: usage.cacheReadInputTokens,
+              cacheCreationInputTokens: usage.cacheCreationInputTokens,
+            },
+          });
+          totals.inputTokens += usage.inputTokens;
+          totals.outputTokens += ABANDONED_OUTPUT_ESTIMATE;
+          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
+          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
+        } else {
+          apiCalls += 1;
+          totals.inputTokens += usage.inputTokens;
+          totals.outputTokens += usage.outputTokens;
+          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
+          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
+          if (apiCalls === 1) {
+            yield { type: 'rate_limit_event', rate_limit_info: rateLimit, ...base };
+          }
+          if (text !== '') {
+            lastSaid = text;
+          }
         }
 
         // The tools run: the real handlers, behind the schema check the MCP layer does.
-        for (const use of resolved) {
+        for (const use of toolsRun ? resolved : []) {
           const shortName = use.name.slice(MCP_TOOL_PREFIX.length);
           const call = await callTool(tools, shortName, use.input);
           record.toolCalls.push({ tool: shortName, input: use.input, ...call });

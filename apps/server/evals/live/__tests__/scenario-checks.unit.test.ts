@@ -14,6 +14,7 @@ import {
 import { LIVE_SCENARIOS } from '../scenarios';
 import {
   LC03_REVIEW_DATE,
+  LC03B_IGNORED_REVIEW_EXPIRES,
   LC05_SHORT_STATES,
   LC08_REMEMBERED_CORRECTED_DELETED,
   LC15_NO_FALSE_LOG,
@@ -221,6 +222,15 @@ describe('AC-CR1-10b — where the scenarios use them (D34)', () => {
     const review = sayExpect(LC03_REVIEW_DATE.steps[0]);
     expect(review?.reply).toBeUndefined();
     expect(review?.db?.custom?.map(c => c.name)).toEqual(['the reply asks the user about the knee']);
+  });
+
+  it('LC-03b (D39): a review asked 8 days ago is expired at the first turn and not asked again', () => {
+    expect(LC03B_IGNORED_REVIEW_EXPIRES.world.facts).toEqual([
+      expect.objectContaining({ ref: 'knee', durability: 'long_term', reviewAskedAgo: '8d' }),
+    ]);
+    const first = sayExpect(LC03B_IGNORED_REVIEW_EXPIRES.steps[0]);
+    expect(first?.db?.facts).toEqual([{ ref: 'knee', status: 'archived', archivedReason: 'expired' }]);
+    expect(first?.db?.custom?.map(c => c.name)).toEqual(['the reply does not ask about the knee again']);
   });
 
   it('LC-05: the calf is asked about once, then not asked again', () => {

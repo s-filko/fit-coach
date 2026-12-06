@@ -34,15 +34,6 @@ export interface CoachUsage {
   cacheCreation1hInputTokens: number;
 }
 
-export interface CoachToolCall {
-  id: string;
-  name: string;
-  input: unknown;
-  /** Result text of the tool call. */
-  result: string;
-  isError: boolean;
-}
-
 export interface CoachRateLimit {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   rateLimitType?: string;
@@ -77,12 +68,14 @@ export type CoachAbandonedUsage = Omit<CoachUsage, 'outputTokens'> & { outputTok
 /**
  * An API attempt the CLI abandoned after its `message_start` (a mid-stream failure it retries under a new message id):
  * it never got a `message_delta`. Its input and cache tokens are billed and counted in the turn's result usage; its
- * text and tool uses are not the turn's.
+ * text is not the turn's. A tool use it delivered ran when its tool result arrives (RV-46): it is the turn's then.
  */
 export interface CoachAbandonedCallEvent {
   kind: 'abandoned_call';
   messageId: string;
   model: string;
+  /** The tool uses the attempt delivered before it was cut. */
+  toolUses: { id: string; name: string; input: unknown }[];
   usage: CoachAbandonedUsage;
   /** Arrival of the attempt's `message_start`. */
   startedAt: Date;
@@ -105,16 +98,10 @@ export interface CoachToolResultEvent {
 export type CoachTurnEvent = CoachCallEvent | CoachToolResultEvent;
 
 export interface CoachTurnResult {
-  /** Agent session id reported by the runtime. */
-  sessionId: string;
-  replyText: string;
-  toolCalls: CoachToolCall[];
-  /** One event per API call and per tool result, in stream order. */
+  /** One event per API call and per tool result, in stream order: the reply text and the tool calls live here. */
   events: CoachTurnEvent[];
   totalUsage: CoachUsage;
   costUsd: number;
-  durationMs: number;
-  durationApiMs: number;
   numTurns: number;
   /** The last rate-limit event seen during the turn, null when none arrived. */
   rateLimit: CoachRateLimit | null;
@@ -169,9 +156,6 @@ export interface CoachJobResult<T> {
   output: T;
   /** One event per API call, abandoned attempts included, for the audit (INV-LLM-008). */
   events: CoachCallEvent[];
-  totalUsage: CoachUsage;
-  costUsd: number;
-  durationMs: number;
 }
 
 export interface CoachJobRunner {

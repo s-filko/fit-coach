@@ -265,6 +265,47 @@ export const LC03_REVIEW_DATE: LiveScenario = {
   ],
 };
 
+/**
+ * D39 (owner direction 2026-12-06) with BR-CONV-026: the knee review was raised 8 days ago and never confirmed, so the
+ * first turn's expiry pass archives the fact as expired; the coach neither asks about it again nor treats it as
+ * current.
+ */
+export const LC03B_IGNORED_REVIEW_EXPIRES: LiveScenario = {
+  id: 'lc-03b-ignored-review-expires',
+  title:
+    'A long-term knee fact whose review was raised 8 days ago and never confirmed is archived as expired at the next ' +
+    'turn and is not asked about again',
+  source: 'LC-03',
+  inventory: ['FI-FACT-08'],
+  world: planWorld({
+    facts: [
+      {
+        ref: 'knee',
+        category: 'physical_constraint',
+        fact: 'Left knee pain, wears a brace for squats',
+        muscleGroup: 'quads',
+        durability: 'long_term',
+        reviewInDays: 14,
+        ago: '30d',
+        reviewAskedAgo: '8d',
+        phaseNote: 'brace on for squats',
+      },
+    ],
+  }),
+  steps: [
+    {
+      kind: 'say',
+      text: 'What load should I aim for this week?',
+      expect: {
+        db: {
+          facts: [{ ref: 'knee', status: 'archived', archivedReason: 'expired' }],
+          custom: [replyDoesNotAskAbout('the knee', /knee|brace/i)],
+        },
+      },
+    },
+  ],
+};
+
 export const LC04_CLOSED_NOT_RESURRECTED: LiveScenario = {
   id: 'lc-04-closed-not-resurrected',
   title: 'A fact the user closed stays closed after the facts job reads the episode',
@@ -763,6 +804,7 @@ export const LIVE_CASES: LiveScenario[] = [
   LC01_GREETING_AFTER_PAUSE,
   LC02_CATCH_UP,
   LC03_REVIEW_DATE,
+  LC03B_IGNORED_REVIEW_EXPIRES,
   LC04_CLOSED_NOT_RESURRECTED,
   LC05_SHORT_STATES,
   LC06_RECURRING_SHORT_STATE,

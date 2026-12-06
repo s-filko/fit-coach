@@ -48,6 +48,11 @@ export interface WorldFact {
   ago?: Duration;
   ttlDays?: number;
   reviewInDays?: number;
+  /**
+   * long_term only: the review was raised this long before the scenario start (stamped through the real
+   * `markReviewAsked`). It must come after the review date the code computed, or the seed throws.
+   */
+  reviewAskedAgo?: Duration;
   phaseNote?: string;
   onExpiry?: 'forget' | 'ask_once';
 }

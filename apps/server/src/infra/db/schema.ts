@@ -252,11 +252,9 @@ export const llmCalls = pgTable(
   },
   table => {
     return {
-      // As-users-grow hardening: llm-call-recorder.ts's next-call_index lookup
-      // (`max(call_index) WHERE run_id = $1`) is on the synchronous path of every
-      // model call. Composite so the max is an index-only lookup, never a scan of
-      // this forever-growing table. No unique constraint on (run_id, call_index) —
-      // see the recorder's own comment: a violation would mean a lost audit row.
+      // Reads of one run's calls in order (`WHERE run_id = $1 ORDER BY call_index`): the audit importer writes a
+      // run's rows in one insert, the readers (print-transcript, evals) walk them by run. No unique constraint on
+      // (run_id, call_index): a violation would mean a lost audit row.
       runIdCallIndexIdx: index('idx_llm_calls_run_id_call_index').on(table.runId, table.callIndex),
       // As-users-grow hardening: prune-llm-calls.ts's blob-liveness NOT EXISTS
       // correlates over `unnest(prompt_hashes)` per prompt_blobs row — the product
@@ -264,9 +262,8 @@ export const llmCalls = pgTable(
       // containment; the predicate is rephrased to `@>` in blobsStatement so the
       // planner can actually pick it (see prune-llm-calls.ts's EXPLAIN-verified note).
       promptHashesGinIdx: index('idx_llm_calls_prompt_hashes_gin').using('gin', table.promptHashes),
-      // cache-accounting plan Task 1 (D1): the recorder's own previous-call lookup
-      // (same user + model, latest created_at) and AC-CA-5's per-user/day rollup both filter by
-      // user_id and order/window by created_at.
+      // The per-user window reads (cache-report, the evals' job calls) filter by user_id and order/window by
+      // created_at.
       userCreatedIdx: index('idx_llm_calls_user_created').on(table.userId, table.createdAt),
     };
   },
@@ -323,9 +320,8 @@ export const userFacts = pgTable(
       onDelete: 'set null',
     }),
     context: text('context'),
-    // fact-verification plan Task 5 (D17): the user's own words that support the
-    // fact — the verifier's userQuote, else the summariser's evidence hint. NULL
-    // on existing rows and whenever none was captured (manage_fact today).
+    // The user's own words that support the fact: the verbatim quote a facts-job operation carries (BR-CONV-023).
+    // NULL on older rows and whenever none was captured (manage_fact today).
     evidence: text('evidence'),
     // claude-runtime-r1 T6c (D14): when a long-term fact's review was last raised with the user.
     reviewAskedAt: timestamp('review_asked_at'),

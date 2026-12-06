@@ -21,32 +21,20 @@ import { USER_FACTS_V2 } from './user-facts.v2';
 export { EPISODE_SUMMARIES_V2, USER_FACTS_V2 };
 export type { EpisodeParagraphSource } from './episode-summaries.v2';
 export { TIME_GAP_V1 } from './time-gap.v1';
-export type { TimeGapContext } from './time-gap.v1';
 export { CURRENT_TIME_V1 } from './current-time.v1';
-export type { CurrentTimeContext } from './current-time.v1';
-export type { UserFactsContext } from './user-facts.v2';
-
-export type { ContextBlock, ContextBlockCtx, RenderedBlock } from './types';
 
 export { buildClientProfileText } from './client-profile.v1';
 export { buildActivePlanSection } from './session-planning-active-plan.v1';
 export { buildRecoverySection } from './session-planning-recovery-timeline.v1';
-export { formatExerciseSets, formatSet, formatSetData } from './set-format';
 export {
-  formatSetShort,
-  formatSetsLine,
   collectLoadsUsed,
   computeWarmupHabit,
-  relativeDay,
   TRAINING_HISTORY_V1,
   TRAINING_TODAY_V1,
-  trendLine,
   type ExerciseHistory,
-  type LoadUsed,
   type TrainingFactsData,
-  type WarmupHabit,
 } from './training-facts';
-export { registrationProgress, type RegistrationProgress } from './registration-progress';
+export { registrationProgress } from './registration-progress';
 export { renderRecentWorkouts } from './recent-workouts';
 export { renderTrainingProfile } from './training-profile';
 
