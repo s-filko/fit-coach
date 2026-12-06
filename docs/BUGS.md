@@ -2673,3 +2673,28 @@ directive did not move the rate (0 of 20 either way). Classified as model sampli
 
 Count `**` in every full live run. Act only when the rate becomes measurable. Converting Markdown to HTML in code
 before sending is a substitution and needs an owner decision (no-fallbacks rule).
+
+## BUG-067 — A long-term fact past its review date is not always raised, yet it is marked asked
+
+**Status:** Open
+**Severity:** Medium (a stale constraint such as "knee pain, brace for squats" keeps shaping advice and is not
+re-checked until its next review date)
+**Found during:** claude-runtime-r1 live harness runs 2026-12-06 (scenario `lc-03-review-date`, RV-42)
+**Component:** coach opening context (`infra/ai/prompts/agent/context.ts`), fact review marking
+(`infra/agent/coach-turn.service.ts` → `markReviewAsked`, BR-CONV-026)
+
+### Description
+
+After the 2026-12-06 fix (a due fact renders as "stated <date>, not confirmed since; it may no longer apply"), the
+coach asks about a due fact in about 5 of 8 measured turns (blind judge, lc-03 + g07), against 1 of 15 before. The
+final full live run on the fixed tree missed it once more (`lc-03-review-date` #0 answered the load question without
+asking about the knee). Three prose candidates were rejected by evidence before the state fix.
+
+BR-CONV-026 marks every listed fact asked when the turn completes, whether or not the reply raised it, so a miss is
+silent: the fact is not listed again and keeps applying as current.
+
+### Next step
+
+Decide (owner) whether "asked" should follow evidence that the coach raised the fact (for example a tool call that
+records the review question or its answer) instead of turn completion; that changes BR-CONV-026. Measure the raise
+rate in every full live run meanwhile.

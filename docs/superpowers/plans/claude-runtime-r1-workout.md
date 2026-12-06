@@ -1846,6 +1846,13 @@ message). The rule for live checks:
   case, coach-turn "four days ago" case, context unit case), hashes identical after the implementer. On the final
   tree: `tsc --noEmit` clean; lint 0 errors; `test:unit` 85 suites / 842; `test:integration` 62 / 572. Live on this
   tree, three runs of `lc-05-short-states` + `lc-03-review-date` (`live-r7-1..3`): LC-05 3/3; LC-03 1/3 — see RV-42.
+- **Close-out fix round 5 — commits `8266e41b`, `9c63d572` (2026-12-06).** Close RV-42, RV-43. Guardian red first for
+  both; hashes identical after each implementer pass. On the final tree: `tsc --noEmit` clean; lint 0 errors;
+  `test:unit` 873; `test:integration` 573; `test:scenarios` 330.
+  Full live run on `9c63d572` (`live-final2`, real model, all 31 scenarios): 30/31, 1 of 1450 checks failed, 124
+  turns, 0 runtime failures, $4.20, p50/p95 workout 6.2/12.6 s, cache-read share 94.3 % (turns), jobs 52 calls / 0
+  failed, advisory misses 5 (3 jargon, 2 load-proposal wording). The one failure: LC-03 #0 did not ask about the due
+  knee fact — the residual rate recorded as BUG-067.
 
 ## Review
 
@@ -1990,7 +1997,24 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
   Round-4 test hygiene by the guardian in the same commit: one `tests/helpers/recording-logger.ts`; durable ids
   replace D29 in test names.
 - RV-42 (live, LC-03) a long-term fact past its review date is not raised: 3/3 passes in the earlier full runs, then
-  4 failures in the last 5 runs. Under diagnosis by prompt-doctor (cause in the exact request first).
+  4 failures in the last 5 runs. prompt-doctor: no request change between the passing and failing runs (byte-equal
+  `<context>`, system prompt and tool texts); the `/knee/i` check passed on replies that applied the stale fact
+  ("keep the brace on"), so it never measured the goal. Cause in the request: the course-check directive that carried
+  the review intent was removed by this refactor, and the same fact rendered as unconditionally current in
+  `## User Facts` next to an unexplained `Due for review` line. Three prose candidates rejected by evidence (0/3;
+  3/3 with re-asking and leaks in LC-05; 2/5 with a leak). Closed `8266e41b`: the opening context renders a due fact
+  as "stated <date>, not confirmed since; it may no longer apply" (ids from the same `dueForReview`, `dueIds`
+  required); LC-03/LC-05 live checks assert a question about the subject. Baseline 1/15 asked vs candidate 5/8
+  (lc-03 + g07, blind judge), 0 leaks; guards lc-04, lc-05, g03, g04 unchanged. Durable: BR-CONV-026, S-0141,
+  CONVERSATION_CONTEXT_ARCHITECTURE. Residual rate and the silent mark-asked on a miss: BUG-067.
+- RV-43 (live under load, prompt-doctor runs) HTTP 500 `API call <id> has no message_delta` on a turn whose SDK
+  result was success. Cause (bundled CLI, SDK 0.3.337): a mid-stream failure (529, idle timeout, connection error)
+  abandons the attempt after its `message_start` and retries under a new id, or falls back to a non-streamed call;
+  `result.usage` includes the abandoned attempt. The runtime treated both as contract breaks. Closed `9c63d572`:
+  `abandoned_call` event and its own `llm_calls` row (`output_tokens` null), non-streamed calls accepted, tool calls
+  recorded on their tool_result, input/cache usage reconciled exactly and output with the CLI estimate as a logged
+  residual, CLI `api_retry`/`model_fallback` logged. Guardian red first (15 unit + 1 integration), hashes identical.
+  Durable: ADR-0014 INV-LLM-008, LOGGING_GUIDE, inventory FI-AUD-03.
 
 ### Advisory (to BACKLOG via the backlog skill)
 
