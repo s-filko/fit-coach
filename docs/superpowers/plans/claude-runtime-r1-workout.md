@@ -1,6 +1,6 @@
 # Claude Runtime — the whole coach runs on the Claude Agent SDK; LangGraph is deleted
 
-- Status: planned
+- Status: in progress
 - Parent: `docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md` (§ 5 target, § 8 R1, § 11 probes).
   Branch `plan/claude-cli-rewrite`, local only until the owner says otherwise (owner 2026-12-05).
 - Scope (owner 2026-12-06: a full refactor, nothing of the old runtime left): every coach turn — onboarding, chat,

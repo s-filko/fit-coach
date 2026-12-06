@@ -6,6 +6,8 @@
 > **Component paths are as of the bug's time.** The 2026-09-17 refactor (P3) renamed the
 > graph layout (subgraphs → PhaseSpecs, router/persist → prepare/route/commit, tools split
 > per file under `infra/ai/tools/`) — see `docs/ARCHITECTURE.md` for the current tree.
+> On 2026-12-06 the Claude Agent SDK runtime (plan `claude-runtime-r1-workout`) deleted the graph, its phases,
+> `infra/ai/tools/` and the LangChain model layer; the agent runtime lives in `infra/agent/`.
 
 ---
 
@@ -247,7 +249,8 @@ After deletion: `npx tsc --noEmit` must pass with zero errors. No runtime behavi
 
 ## BUG-005 — LLM cannot see exercise history: lookup by session template instead of muscles
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). History is now loaded per exercise id (`infra/agent/context/load-context.ts`), not by `session_key`; the training subgraph is deleted.
+**Status before closing:** Open
 **Severity:** Critical
 **Found during:** Manual test run 2026-03-12, DB check after unexpected LLM response
 **Component:** `apps/server/src/infra/ai/graph/subgraphs/training.subgraph.ts`, `apps/server/src/infra/db/repositories/workout-session.repository.ts`, `apps/server/src/infra/ai/graph/nodes/training.node.ts`, `apps/server/src/infra/ai/graph/subgraphs/session-planning.subgraph.ts`
@@ -335,6 +338,7 @@ No "previous session" block. `previousSession` parameter removed from prompt bui
 ## BUG-006 — LLM calls `finish_training` without user intent (fallback after removed error)
 
 **Status:** Open — regression found 2026-09-13 (was Fixed in Phase 1)  
+**Note (2026-12-06, claude-runtime-r1):** Model behaviour; `finish_workout` exists in workout mode, so it can recur. The TR-0010 detector was deleted with the old evals; re-check in the live harness (T10b).
 **Severity:** Critical  
 **Found during:** Manual test run 2026-03-12, real training session  
 **Component:** `apps/server/src/infra/ai/graph/nodes/training.node.ts`, `apps/server/src/infra/ai/graph/tools/training.tools.ts`
@@ -452,7 +456,8 @@ Note: `finish_training` stays always available as a tool (not restricted by dyna
 
 ## BUG-007 — Cannot retrospectively add exercises after session ends
 
-**Status:** Deferred
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The tool-less chat phase is deleted; coach mode adds sets to a finished workout (past-workout edit, live cases LC-02 / LC-10).
+**Status before closing:** Deferred
 **Severity:** High
 **Found during:** Manual test / user feedback
 **Component:** `apps/server/src/infra/ai/graph/subgraphs/chat.subgraph.ts`, `apps/server/src/infra/ai/graph/nodes/chat.node.ts`, `apps/server/src/domain/training/services/training.service.ts`
@@ -745,7 +750,8 @@ After fix: send message that triggers tool call with malformed args — graph co
 
 ## BUG-011 — Chat LLM does not transition to training phase on explicit request
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). Phases and `request_transition` are deleted; a workout starts through the coach-mode `start_workout` tool.
+**Status before closing:** Open
 **Severity:** High
 **Found during:** Manual test run 2026-03-14, Scenario 6/10 setup
 **Component:** `apps/server/src/infra/ai/graph/nodes/chat.node.ts`, `apps/server/src/infra/ai/graph/subgraphs/chat.subgraph.ts`
@@ -864,6 +870,7 @@ Fixed by P5 (`refactor-p5-concurrency-delivery`, AC-1353, Task 4): `apps/bot/wat
 ## BUG-013 — Training LLM intermittently leaks markdown (**bold**, headers) into Telegram HTML replies
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Model behaviour; the Telegram formatting rule is now the shared directive in `infra/ai/prompts/agent/directives.ts`. Re-check live (T10b).
 **Severity:** Medium
 **Found during:** First L1 eval measurement 2026-09-13, case TR-0009 (`apps/server/evals/datasets/training/no-false-confirmation.jsonl`)
 **Component:** `apps/server/src/infra/ai/graph/subgraphs/training.subgraph.ts` (training prompt), model output formatting
@@ -914,7 +921,8 @@ L1 case TR-0009 already exercises this behavior (`text.format: telegram_html`). 
 
 ## BUG-014 — Plan-creation LLM never calls `save_workout_plan` despite explicit user approval
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The plan-creation phase, its prompt and the PC-0007 eval case are deleted; saving on approval is the coach-mode `save_plan` tool, checked by live group g02-plan.
+**Status before closing:** Open
 **Severity:** High
 **Found during:** v0 baseline re-freeze 2026-09-15, case PC-0007 (`apps/server/evals/datasets/plan_creation/`)
 **Component:** `apps/server/src/infra/ai/graph/subgraphs/plan-creation.subgraph.ts` (plan-creation prompt)
@@ -935,7 +943,8 @@ Detector case PC-0007 (`tools.must:save_workout_plan`) already exists in the bas
 
 ## BUG-015 — Session-planning LLM skips `start_training_session` on explicit confirmation (flaky)
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The session-planning phase, `start_training_session` and the SP-0005 eval case are deleted; starting is the coach-mode `start_workout` tool, checked by live group g03-start.
+**Status before closing:** Open
 **Severity:** Medium
 **Found during:** v0 baseline re-freeze 2026-09-15, case SP-0005 (`apps/server/evals/datasets/session_planning/`)
 **Component:** `apps/server/src/infra/ai/graph/subgraphs/session-planning.subgraph.ts` (session-planning prompt)
@@ -1036,7 +1045,8 @@ Gateway unit tests (fenced JSON → one call, parsed; invalid fenced JSON → on
 
 ## BUG-018 — After a pause the bot does not answer the user's message: compaction drops the recent conversation and only the last AI message is delivered
 
-**Status:** Fixed in code (2026-09-20, plan `chat-continuity`: AC-CC-1..3) — closes after the dev deploy and the owner's own Telegram "привет" after a pause (AC-CC-5)
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). Compaction is deleted; the agent session keeps the conversation and is closed with an episode note (D15, D16).
+**Status before closing:** Fixed in code (2026-09-20, plan `chat-continuity`: AC-CC-1..3) — closes after the dev deploy and the owner's own Telegram "привет" after a pause (AC-CC-5)
 **Severity:** High
 **Found during:** owner's use of `@MyFitAiCoachDevBot`, 2026-09-19 16:27 UTC ("привет" answered with a plan dump)
 **Component:** `apps/server/src/infra/ai/graph/nodes/compact.ts` (`planCompaction`), `apps/server/src/infra/ai/graph/conversation-run.adapter.ts` (reply = `lastAiText`)
@@ -1057,7 +1067,8 @@ Unit tests per task and the mocked-model scenario (gap → "привет" → re
 
 ## BUG-019 — Replies take minutes: mandatory reasoning truncated by a 4096-token cap, then a blind full retry; the bot looks dead while waiting
 
-**Status:** Fixed in code (2026-09-20, plan `reply-latency-and-typing`: AC-RL-1..3) — closes after the dev deploy and the owner's own Telegram check (a plan-creation exchange: live typing, reply materially faster than 189 s)
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The LangChain model layer, its output-token cap and blind retry are deleted.
+**Status before closing:** Fixed in code (2026-09-20, plan `reply-latency-and-typing`: AC-RL-1..3) — closes after the dev deploy and the owner's own Telegram check (a plan-creation exchange: live typing, reply materially faster than 189 s)
 **Severity:** High (usability — the owner stopped waiting for an answer)
 **Found during:** owner's use of `@MyFitAiCoachDevBot`, 2026-09-20 04:57 UTC (plan_creation; the reply arrived after 3 min 9 s / ~4 min as perceived)
 **Component:** `apps/server/src/infra/ai/model.factory.ts` (`DEFAULT_MAX_TOKENS = 4096`), `apps/server/src/infra/ai/graph/nodes/agent.node.ts` (empty-response retry), `apps/bot` (one-shot typing action)
@@ -1164,7 +1175,8 @@ names the offending field); the `search_exercises` sentence only when the reject
 
 ## BUG-022 — Session planning confirms sets it never logged (BUG-009 class, different phase)
 
-**Status:** Fixed in code — `plan/transition-handoff` (roadmap U5); regression test `planning-set-logging.integration.test.ts` (AC-TH-1); live check on `dev` pending
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The session-planning phase is deleted; a reported set without a workout is covered by live case LC-15.
+**Status before closing:** Fixed in code — `plan/transition-handoff` (roadmap U5); regression test `planning-set-logging.integration.test.ts` (AC-TH-1); live check on `dev` pending
 **Severity:** Critical — false confirmation of saved training data
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** `apps/server/src/infra/ai/prompts/phases/session_planning/*`
@@ -1245,6 +1257,7 @@ Deterministic red: `planning-set-logging.repro.test.ts` (AC-CB-2). Fix owner: ro
 ## BUG-023 — Isometric holds are stored as repetitions: 45-second planks become "45 reps"
 
 **Status:** Partly fixed (plan `load-plan-fixes`, 2026-10-01, BR-TRAINING-040): a hold time (`durationSeconds`) on an isometric exercise is now stored as `isometric` with its duration, and the `log_set` description says hold time = `durationSeconds`, never reps. Still open by design (W-3): a reps-only call on an isometric exercise is stored as given, so the RED probe `log-set.tool.repro.test.ts` (AC-LSR-1) stays red. The owner's earlier plank sets need a data correction (plan `load-plan-fixes` (D) O-1, owner-gated)
+**Note (2026-12-06, claude-runtime-r1):** The `log-set.tool.repro.test.ts` probe was deleted with the graph tools; re-check the reps-only isometric case against `log_sets` (integration journey `isometric-hold`).
 **Severity:** High — training history is factually wrong; hold-time progression cannot be tracked
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** `apps/server/src/infra/ai/tools/log-set.tool.ts:38-58,135-142`, `apps/server/src/infra/ai/prompts/phases/training/v3.ts:70-73`
@@ -1288,6 +1301,7 @@ Scenario: plan a `2x45s` plank, report "две планки по 45" → the sto
 ## BUG-024 — The cardio warm-up never reaches the journal (second occurrence)
 
 **Status:** Open — live 2026-09-27 (`e29d6ceb`) a warm-up reported in the training phase was logged as `cardio_distance`, but the failing path (work reported at or before session start, in `session_planning`) was not exercised, and no deterministic regression test exists (only eval LS-0002)
+**Note (2026-12-06, claude-runtime-r1):** The session-planning phase is deleted; work reported before `start_workout` can still be lost. Re-check against the SDK runtime.
 **Severity:** High — reported work silently missing from history
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** training prompt (no rule for pre-session work), `apps/server/src/domain/training/services/training.service.ts:192-206`
@@ -1319,6 +1333,7 @@ Scenario: "разминка 2 км за 13:45" at session start → a `cardio_di
 ## BUG-025 — Auto-complete reports "completed" for an exercise it actually marked `skipped` (0 sets)
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Still valid: the auto-complete summary is now `infra/agent/ops/format-exercise-summary.ts` and still prints `completed` for an empty exercise.
 **Note (set-kind plan, 2026-09-28):** the finish path no longer produces the mismatched state —
 `completeSession`/auto-close mark a zero-set exercise `skipped`, not `completed` (BUG-042 fix, D7).
 The open part is the switch-time summary text (`ensureCurrentExercise` → `formatExerciseSummary`
@@ -1363,6 +1378,7 @@ Unit on `formatExerciseSummary`: 0 sets → the text says skipped and asks for n
 ## BUG-026 — When challenged, the coach invents a technical explanation instead of checking
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Model behaviour, can recur with any model. Re-check live (T10b).
 **Severity:** Medium — the failure mode that costs the most trust
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** `apps/server/src/infra/ai/prompts/phases/chat/v2.ts`
@@ -1394,7 +1410,8 @@ mechanism.
 
 ## BUG-027 — The correction flow deletes first and asks afterwards; the prompt rule behind it is a workaround for tool ordering
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The tool-priority ordering and the training prompt rules are deleted; a correction is one `edit_set` call (live case LC-14).
+**Status before closing:** Open
 **Severity:** High — an irreversible action runs unconfirmed, the reversible one is gated, and the user pays two extra round-trips mid-workout
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** `apps/server/src/infra/ai/graph/tool-policy.ts:62-69` (`TRAINING_TOOL_PRIORITY`), `apps/server/src/infra/ai/prompts/phases/training/v3.ts:77-78` (RULE 9/RULE 10), `apps/server/src/infra/ai/graph/phases/training.spec.ts:57`
@@ -1446,7 +1463,8 @@ first. Scenario: a correction message produces deletion and replacement in a sin
 
 ## BUG-028 — Internal prompt rules (and the wrong language) leak to the user
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The numbered training prompt rules are deleted; the language rule is the shared directive of `infra/ai/prompts/agent/directives.ts`.
+**Status before closing:** Open
 **Severity:** Medium — breaks the coach persona and the user's language requirement
 **Found during:** Live dev training session 2026-09-21 (owner review)
 **Component:** `apps/server/src/infra/ai/prompts/phases/training/v3.ts:77-78`
@@ -1712,6 +1730,7 @@ unchanged; the module lives in `prompts/blocks/current-time.v1.ts` and is stampe
 ## BUG-033 — The smoke's test catalog has no embeddings, so `search_exercises` finds nothing there; `log_set` name resolution is exact-match
 
 **Status:** Fixed for the smoke (commit 367ceda1); the exact-name half is Open
+**Note (2026-12-06, claude-runtime-r1):** The name half still applies: `TrainingService.resolveExerciseIdByName` (see BUG-054).
 **Severity:** Medium — test-environment defect that hid every search path from the live smoke; the name half is a real, smaller product defect
 **Found during:** live smoke 2026-09-25 06:59 UTC on `plan/transition-handoff` (`glm-5.3-flash`, local `fitcoach_test`),
 transcript `evals/reports/smoke-2026-09-25T06-59-24-287Z.md`
@@ -1838,6 +1857,7 @@ sequence.
 ## BUG-039 — A superset flips its two exercises between `completed` and `in_progress`: every alternating set auto-completes the other exercise
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Still valid: `ensureCurrentExercise` auto-completes on switch and `log-set.op.ts` returns the summary of `infra/agent/ops/format-exercise-summary.ts`.
 **Severity:** Medium — the data ends up right, but one batch fed the model five contradictory "Exercise … completed" summaries with partial counts; supersets are the owner's normal practice when short on time (active fact)
 **Found during:** owner's live dev session 2026-09-27, run `0a1b5697` (09:55 UTC), session `769d4a24` (`lower_a_20260927`)
 **Component:** `apps/server/src/domain/training/services/training.service.ts` (`ensureCurrentExercise`, auto-complete on switch), `apps/server/src/infra/ai/tools/format-exercise-summary.ts`, `log-set.tool.ts`
@@ -1882,7 +1902,8 @@ produce no "completed" summary for an exercise the batch keeps logging.
 
 ## BUG-040 — The summariser stores the coach's own invented claims as user facts; a fact scoped to lever machines was applied to the leg press
 
-**Status:** Partially fixed — the durable-memory half is closed by plan `fact-verification` (2026-09-28, replacing the 2026-09-27 string check of plan `fact-provenance` on the owner's decision): compaction fact operations `add`/`update`/`retract` are applied only when a model verifier marks them as stated or confirmed by the user, numbers matched by meaning (words or digits); verifier failure → skipped (ADR-0009 amendment 2026-09-27/28; tests AC-FV-1..4, red first; live probe 4/4 on the dev route incl. the "~70%" update and a non-numeric coach claim). Still open: `start_training_session.warnings` relevance to the planned exercises, gym vocabulary («табло»), and the coach's fabricated quote / scope misapplication in live replies (eval drafts LS-0011/0012)
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The summariser, the fact verifier and `start_training_session.warnings` are deleted; the facts job keeps a fact operation only when its quote is a substring of a user message of that session (D13). The coach inventing explanations in replies is BUG-026.
+**Status before closing:** Partially fixed — the durable-memory half is closed by plan `fact-verification` (2026-09-28, replacing the 2026-09-27 string check of plan `fact-provenance` on the owner's decision): compaction fact operations `add`/`update`/`retract` are applied only when a model verifier marks them as stated or confirmed by the user, numbers matched by meaning (words or digits); verifier failure → skipped (ADR-0009 amendment 2026-09-27/28; tests AC-FV-1..4, red first; live probe 4/4 on the dev route incl. the "~70%" update and a non-numeric coach claim). Still open: `start_training_session.warnings` relevance to the planned exercises, gym vocabulary («табло»), and the coach's fabricated quote / scope misapplication in live replies (eval drafts LS-0011/0012)
 **Severity:** High — wrong "knowledge" becomes durable memory with the user as its source, and will be quoted back in every later session
 **Found during:** owner's live dev session 2026-09-27, runs `e572e2a9` (09:21) → `40f627e4` (09:38); fact written 10:34:37 by the compaction in run `622a877a`
 **Component:** fact extraction in the episode summariser (`apps/server/src/infra/ai/graph/nodes/compact.ts` + its prompt), `session_planning` → `start_training_session.warnings`, `user_facts`
@@ -1933,6 +1954,7 @@ must produce no fact carrying it. Data: fact `2075cb9f` hand-corrected on dev 20
 ## BUG-041 — Non-strength sets are confirmed without their values, and free-text targets render as junk ("Target: ?×?", "2×2x45s")
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** The `Target: ?x?` / `Total: n/? sets` half still applies in `infra/agent/ops/format-exercise-summary.ts`.
 **Severity:** Medium — the model cannot check from the tool result what was saved (BUG-009 class); the overview shown to it every turn carries nonsense targets
 **Found during:** owner's live dev session 2026-09-27, runs `e29d6ceb` (09:14), `b04076ef` (09:16), `a8d3b20b` (10:34)
 **Component:** `apps/server/src/infra/ai/tools/log-set.tool.ts` (confirmation text), `format-exercise-summary.ts`, the training overview domain block, `start_training_session` target schema
@@ -2087,7 +2109,8 @@ decision.
 
 ## BUG-044 — The session starts when the plan is accepted, and the model started it on an answer to a different question
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The session-planning phase is deleted; saving a plan (`save_plan`) and starting a workout (`start_workout`) are separate tools (D17).
+**Status before closing:** Open
 **Severity:** High — trigger of BUG-043: the session was `in_progress` for 3 h before the user reached the gym
 **Found during:** owner's live dev session 2026-09-29, runs `db03d824` → `b83ef865` (07:27–07:28 UTC), `881b9aa8`
 (07:58 UTC)
@@ -2112,7 +2135,8 @@ step); decide together with BUG-043.
 
 ## BUG-045 — The coach reported a phantom duplicate of the set it had just logged and implied the user caused it
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The training overview block is deleted (the `# Today` snapshot replaces it); the retro timestamp half was fixed by BUG-043.
+**Status before closing:** Open
 **Severity:** Medium — false claim about the user's data, blame on the user («Возможно, ты рассказывал о ней раньше»)
 **Found during:** owner's live dev session 2026-09-29, runs `8048812b` (10:21 UTC), `5c1c347c`, `61020c69`
 **Component:** training overview domain block (`training-workout-overview.v1.ts`), `log_set` confirmation text
@@ -2136,6 +2160,7 @@ Eval draft for "never blame the user for a system record".
 ## BUG-046 — Summariser calls on the OpenRouter Haiku 4.5 route take 15–124 s and block the reply ("привет" answered after 201 s)
 
 **Status:** Open — cause not identified
+**Note (2026-12-06, claude-runtime-r1):** The summariser and the fact verifier are deleted, but the session-close jobs (episode note + facts) are awaited when a session closes (`infra/agent/agent-session.service.ts`), which on a rollover happens before the reply. Re-check latency on the SDK runtime.
 **Severity:** High — first reply of the day took 3 min 21 s; a mid-workout set confirmation took 37 s
 **Found during:** owner's live dev session 2026-09-29 (first day on the Sonnet 5.5 / Haiku 4.5 OpenRouter route)
 **Component:** `summarizer` profile (`LLM_PROFILE_SUMMARIZER_MODEL=anthropic/claude-haiku-4.5`), compaction and
@@ -2165,7 +2190,8 @@ consider moving compaction off the reply path.
 
 ## BUG-047 — Episode summaries are labelled with the compaction time, not the conversation time; a finished session's open items reappear as "today"
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). Compaction is deleted; an episode note is labelled with the closed agent session's mode and end time.
+**Status before closing:** Open
 **Severity:** Medium — the prompt tells the coach that a leg session from 2026-09-27 happened "today" with open items
 **Found during:** owner's live dev session 2026-09-29, summaries at 05:41:14, 05:47:08, 07:58:41 UTC
 **Component:** `prompts/blocks/episode-summaries.v2.ts` (label), compaction input selection
@@ -2187,6 +2213,7 @@ already completed.
 ## BUG-048 — An exercise missing from the catalog is logged silently under the nearest match (Smith bench press → Machine Chest Press)
 
 **Status:** Open (the catalog gap itself was closed by `7b82ffbc`, 2026-09-29)
+**Note (2026-12-06, claude-runtime-r1):** Still valid: name resolution has no similarity threshold (BUG-054); re-check the model side against the SDK runtime.
 **Severity:** Medium — wrong exercise in history; the next plan quoted numbers for a machine the user never used
 **Found during:** owner's live dev session 2026-09-29, runs `73398d94`, `4dade3df`, `fdd1c740`; origin 2026-09-25
 run `7853c472`
@@ -2211,6 +2238,7 @@ A not-in-catalog path (ask, or log with an explicit substitution note visible in
 ## BUG-049 — Coach conduct in the 2026-09-29 session: repeated retro nag, invented equipment increments, second-guessed RPE
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Item 1: `log-set.op.ts` still appends `(retro-logged)` to every retro confirmation. Items 2-4 are model behaviour; re-check live (T10b).
 **Severity:** Low — noise and wrong load advice, no data damage
 **Found during:** owner's live dev session 2026-09-29
 **Component:** training phase prompt, `log_set` confirmation text, load-advice context
@@ -2246,7 +2274,8 @@ equipment-profile idea (backlog).
 
 ## BUG-050 — The context budget under-counts real tokens ≈1.7–2×: the "8000-token" history is really ~15 k
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The token estimator and the context budgets are deleted.
+**Status before closing:** Open
 **Severity:** Medium — every budget (history 8000, domain 6000, system 5000) is enforced on an estimate about half
 the real size; cost and the compaction trigger follow the estimate, not the bill
 **Found during:** owner's live dev session 2026-09-29 (cost review), run `5f7d8c08` call 1
@@ -2267,7 +2296,8 @@ provider's usage of the previous call; count tool schemas in the budget; re-chec
 
 ## BUG-051 — One workout costs ≈ $3.6 on the Sonnet 5.5 route: nothing is cached, every tool run sends the full prompt twice, all 13 tools every call
 
-**Status:** Fixed in code, deployed to dev 2026-09-30 (plan `prompt-caching`, merge `826f3375`; `LLM_PROMPT_CACHE=anthropic` on dev) — dev smoke: calls 2–3 read 4 768/5 007 and 4 951/5 271 input tokens from cache. Closes after the owner's next workout: `npm run cache-report` cost vs $3.63 and every `unplanned:*` break explained (AC-PC-8)
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The OpenRouter route, the prompt-cache breakpoints and `cache-report`'s attribution are deleted; the SDK session handles caching.
+**Status before closing:** Fixed in code, deployed to dev 2026-09-30 (plan `prompt-caching`, merge `826f3375`; `LLM_PROMPT_CACHE=anthropic` on dev) — dev smoke: calls 2–3 read 4 768/5 007 and 4 951/5 271 input tokens from cache. Closes after the owner's next workout: `npm run cache-report` cost vs $3.63 and every `unplanned:*` break explained (AC-PC-8)
 **Severity:** High — $3.63 of $10 OpenRouter credits for one session (owner, 2026-09-29: 6.37 left); ≈1.7 more
 workouts before the dev credits run out
 **Found during:** owner's live dev session 2026-09-29, 64 calls 05:39–11:33 UTC
@@ -2311,6 +2341,7 @@ hit refreshes the 5 min TTL; 1 h TTL available (write 2×). Dev session 2026-09-
 ## BUG-052 — In plan_creation the coach says «Записал» for reported sets although the phase has no logging tool
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** The plan-creation phase is deleted; the same claim is checked by live case LC-15 (T10b).
 **Severity:** Medium — the user believes sets are in the journal; nothing was stored
 **Found during:** live GLM replay of the owner's 2026-09-27 workout, run 1 without a plan (2026-10-01,
 `data/replay-2026-10-01/replay-report.md` § 4, local `glm-5.3-flash`)
@@ -2339,7 +2370,8 @@ Not only plan_creation: most cases are in the training phase right after «сд�
 
 ## BUG-053 — A plain «привет» three days after a workout is answered as a continuation of that workout
 
-**Status:** Open — cause found 2026-10-08, fix needs an owner decision
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The `prepare` node is deleted; a workout left open is auto-closed and the greeting is answered in coach mode (live case LC-09).
+**Status before closing:** Open — cause found 2026-10-08, fix needs an owner decision
 **Severity:** High — the first message of a new day reads as nonsense; it is the entry point of every workout
 **Found during:** owner's own use of the dev bot, 2026-10-07 11:49 UTC (run `cf44f1fe-a77f-491c-a5f5-4a6f93ba2a97`,
 user `60af022f…`, `anthropic/claude-sonnet-5.5`; read from dev with `print-transcript --run … --payloads`)
@@ -2385,6 +2417,7 @@ before the 3.6 s coach call (the BUG-046 latency class again).
 ## BUG-054 — An off-plan exercise name auto-completes the current exercise below target, via an unthresholded catalog match
 
 **Status:** Open — cause found 2026-10-08; fix owner-gated (ADR-0011 behaviour + a missing BR)
+**Note (2026-12-06, claude-runtime-r1):** Still valid: `resolveExerciseIdByName` and `ensureCurrentExercise` are unchanged; the summary text lives in `infra/agent/ops/format-exercise-summary.ts`.
 **Severity:** Medium — an exercise is closed at 2 of 4 sets without the user's intent; the next set lands on a wrong exercise
 **Found during:** plan-and-tool-fixes live check on the stand, 2026-10-04 (run `e71fc6b3…`, user `d53bcdc4…`, `glm-5.3-flash`)
 **Component:** `domain/training/services/training.service.ts:536-562` (`resolveExerciseIdByName`), `:209-217`
@@ -2409,7 +2442,8 @@ note, line 208). The summary text says `Exercise '<name>' completed.` even for 0
 
 ## BUG-055 — Two log_set calls in one response are stored in reverse order when only the later one carries `order`
 
-**Status:** Open — cause found 2026-10-08; fix owner-gated (ADR-0011-tested behaviour)
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). `sortToolCallsByPriority` and the `order` field are deleted; `log_sets` takes the sets as one ordered list.
+**Status before closing:** Open — cause found 2026-10-08; fix owner-gated (ADR-0011-tested behaviour)
 **Severity:** Medium — set numbers no longer reflect what the user did (weighted set #2, bodyweight set #1)
 **Found during:** plan-and-tool-fixes live check on the stand, 2026-10-04 (run `41b295bc…`, `glm-5.3-flash`)
 **Component:** `infra/ai/graph/tool-policy.ts:66-80` (`sortToolCallsByPriority`, line 76 `order ?? 999`),
@@ -2431,6 +2465,7 @@ set numbering. Evidence and red test: `data/investigations/2026-10-08-stand-defe
 ## BUG-056 — The coach misreads the Gravitron counterweight: less assistance is progress, not "lighter"
 
 **Status:** Open — evidence from the coach-quality measurement 2026-10-08; fix needs an owner decision
+**Note (2026-12-06, claude-runtime-r1):** Checked by live case LC-22 (T10b); the weight-mode question is domain and stays.
 **Severity:** Medium — the coach can push the user backwards on the assisted pull-up path (counterweight up)
 **Found during:** plan `coach-quality-proof` live L3 on GLM (`glm-5.3-flash`), journey `n-load-gravitron`, prompts v13/v14/v15 × 3
 **Component:** catalog semantics of "Assisted Pull-ups (Gravitron)" (`weight_mode = required`, plan-and-tool-fixes T7)
@@ -2450,6 +2485,7 @@ the meaning does not come reliably from the exercise name.
 ## BUG-057 — With no history the coach names a working weight out of thin air instead of a light start + question
 
 **Status:** Open — evidence from the coach-quality measurement 2026-10-08
+**Note (2026-12-06, claude-runtime-r1):** Checked by live case LC-21 (T10b).
 **Severity:** Low–Medium — a first-time load suggestion is a guess presented as a plan
 **Found during:** plan `coach-quality-proof`, journey `n-load-ask` (no squat history), v13/v14/v15 × 3: 0/3 each
 **Component:** training prompt / context (`# History` says nothing for the exercise)
@@ -2464,6 +2500,7 @@ exact request, baseline vs candidate).
 ## BUG-058 — After a 3-week break the coach often proposes the old working weight instead of a lighter re-entry
 
 **Status:** Open — evidence from the coach-quality measurement 2026-10-08
+**Note (2026-12-06, claude-runtime-r1):** Checked by live case LC-19 (T10b).
 **Severity:** Low–Medium — injury/failure risk on the first workout back
 **Found during:** plan `coach-quality-proof`, journey `n-load-break` (21 days since the last squat at 100 kg): v13 1/3,
 v14 1/3 exact; v15 lighter in 3/3 by direction (92.5 / 85 / 90) but one v13/v14 sample kept 100. Also one v15 sample
@@ -2477,7 +2514,8 @@ measure with more samples before any wording change.
 
 ## BUG-059 — A tool call written as text reached the user: `<invoke name="complete_current_exercise">`
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The OpenRouter + LangChain tool-call path is deleted, and so is `complete_current_exercise` (D3). Reopen if raw tool markup reaches a user on the SDK runtime.
+**Status before closing:** Open
 **Severity:** High — the user sees raw markup instead of an answer, and the intended tool never runs
 **Found during:** owner's live dev workout 2026-10-09 (run `b409d8b1-a931-44fd-b2ef-8a25beb2d59c`, 12:53 UTC, user
 `60af022f…`, `anthropic/claude-sonnet-5.5`; read with `print-transcript --user … --since … --until …`)
@@ -2498,7 +2536,8 @@ response payload (`--payloads`) to see whether the provider returned it as conte
 
 ## BUG-060 — «привет» after a closed session is answered with the canned «Тренировка завершена. Готов к новой?»
 
-**Status:** Open
+**Status:** Closed 2026-12-06: mechanism removed by the Claude Agent SDK runtime (plan claude-runtime-r1). The `prepare` node and its canned `session_ended_return_to_chat` reply are deleted; every message gets a model reply.
+**Status before closing:** Open
 **Severity:** Medium — the first message of the day is not answered; the user had to repeat it («привет говорю»)
 **Found during:** owner's live dev session 2026-10-09 (run `19c631ac-71b1-465d-9d00-eed1d2bec932`, 10:20 UTC, no model call)
 **Component:** `infra/ai/graph/nodes/prepare.node.ts:82-99` (session-ended branch), `infra/ai/messages/ru.ts:20`
@@ -2520,6 +2559,7 @@ line. Align the ended branch with the stale branch.
 ## BUG-061 — Plate-loaded lever machines have no load basis: «per side» vs «total» is a guess
 
 **Status:** Open — needs an owner rule
+**Note (2026-12-06, claude-runtime-r1):** Domain question, unchanged by the runtime.
 **Severity:** Medium — history for the machine is not comparable; the coach's weight advice rests on a guess
 **Found during:** owner's live dev workout 2026-10-09 (runs `8e27faa6`, `c3ab3f26`, 11:35–11:38 UTC)
 **Component:** set model (load basis exists only for dumbbells, plan `set-kind`), training prompt / history block
@@ -2540,6 +2580,7 @@ history and tool replies; decide what to do with the existing ambiguous rows.
 ## BUG-062 — The coach says an off-plan exercise has no history, then quotes it one turn later
 
 **Status:** Open — likely cause, not confirmed on the payload
+**Note (2026-12-06, claude-runtime-r1):** The opening `<context>` (`infra/agent/context/load-context.ts`) still covers plan exercises and started ones only; `get_history` now lets the model fetch an off-plan exercise. Re-check live.
 **Severity:** Medium — wrong "nothing to compare with" and a wrong starting weight (32 kg vs a 45 kg history)
 **Found during:** owner's live dev workout 2026-10-09 (runs `a4b32395`, `38351c7b`, `9eb9652d` → `11787a89`, 12:41–12:44 UTC)
 **Component:** `infra/ai/prompts/blocks/training-facts.ts:540-590` (history entries = plan items + exercises with a row
@@ -2561,6 +2602,7 @@ context (or the coach looks it up) before the first set.
 ## BUG-063 — The coach gave an inverted fallback, argued about it, then handed the decision back to the user
 
 **Status:** Open — model behaviour; goes through `prompt-doctor`
+**Note (2026-12-06, claude-runtime-r1):** Model behaviour; the training prompt is now `infra/ai/prompts/agent/workout.ts`. Re-check live (T10b).
 **Severity:** Medium — the owner lost trust mid-set («ты тренер или тряпка?», «мне ничего не удобнее если ты не ведешь»)
 **Found during:** owner's live dev workout 2026-10-09 (runs `8aa963a1` … `bb3432fc`, 12:16–12:22 UTC)
 **Component:** training prompt / coach conduct
@@ -2581,6 +2623,7 @@ recommendation after pushback.
 ## BUG-064 — A drop set is stored as an ordinary working set and over-counts the exercise («Total: 4/3 sets»)
 
 **Status:** Open
+**Note (2026-12-06, claude-runtime-r1):** Domain question (set kinds), unchanged by the runtime; the summary is `infra/agent/ops/format-exercise-summary.ts`.
 **Severity:** Low
 **Found during:** owner's live dev workout 2026-10-09 (runs `4f4d4670`, `26361e11`, 13:02–13:06 UTC)
 **Component:** set kind (`set-kind` plan: warm-up / working only), exercise completion summary

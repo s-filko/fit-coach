@@ -212,7 +212,7 @@ immediately rewritten from phase-level to the concrete slug sequence.
 - **A task with zero checks is a planning failure**: redesign or split it, don't
   execute it.
 - Each check names how it is verified: an automated test, the prompt-eval fleet
-  (`RUN_LLM_EVALS=1 npm run evals`), a deterministic command (`grep`/SQL/curl), or
+  (the live harness, `npm run evals` from `apps/server`), a deterministic command (`grep`/SQL/curl), or
   manual observation on dev. The method vocabulary is worked out in practice and
   codified here after the first real plan.
 - Close-out is a final checklist pass: every check is closed **with its result**

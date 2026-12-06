@@ -196,14 +196,12 @@ export const conversationRuns = pgTable(
 );
 
 // INV-LLM-008: a distinct-content-hash-addressed system prompt, stored once and referenced from
-// llm_calls — assemble-context.ts pushes up to six SystemMessages per call (the static rules text,
-// but also the per-profile, per-episode and per-workout blocks, which change on nearly every call),
-// so most blobs are NOT the reusable static one. `content` is nullable since BR-LLM-011's blob-prune:
-// once no unpruned llm_calls row still references a hash (via prompt_hashes below), the CONTENT is
-// dropped — never the row (`hash`/`createdAt` survive, so which prompt versions ever existed is
-// still answerable, matching the "keep the metadata" rule this plan already applies to llm_calls
-// itself). A hash whose content was dropped and is later produced again (identical text → identical
-// sha256) gets its content restored by the recorder's upsert — see llm-call-recorder.ts.
+// llm_calls (the agent runtime's audit importer writes it per run, infra/agent/audit-importer.ts).
+// `content` is nullable since BR-LLM-011's blob-prune: once no unpruned llm_calls row still
+// references a hash, the CONTENT is dropped — never the row (`hash`/`createdAt` survive, so which
+// prompt versions ever existed is still answerable). A hash whose content was dropped and is later
+// produced again (identical text → identical sha256) gets its content restored by the upsert in
+// infra/db/prompt-blobs.ts.
 export const promptBlobs = pgTable('prompt_blobs', {
   hash: text('hash').primaryKey(),
   content: text('content'),

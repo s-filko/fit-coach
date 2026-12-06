@@ -19,8 +19,8 @@ This repository follows a strict docs‑first workflow. Start here to navigate d
   - ADR-0003: Config layer with Zod validation
   - ADR-0004: User profile and context storage model
   - ADR-0005: Conversation context with sliding window
-  - ADR-0007 … ADR-0012: see `docs/adr/`
-  - ADR-0013: LLM core target architecture (graph/state/memory/prompts/errors) — **start here for the LLM stack**
+  - ADR-0007 … ADR-0013: see `docs/adr/` (ADR-0013 describes the deleted LangGraph core; parts of it still apply)
+  - ADR-0014: Claude Agent SDK runtime (PROPOSED) — **start here for the coach runtime** (with `ARCHITECTURE.md` § Conversation runtime)
 - **LLM Core Refactor Plan**: `docs/LLM_CORE_REFACTOR_PLAN.md` - Phased path from current code to ADR-0013 (P0–P7, acceptance criteria, rollback)
 - **Prompt Eval Framework**: `docs/PROMPT_EVAL_FRAMEWORK.md` - Datasets, rubrics, LLM-as-judge, CI gates, promptVersion traceability
 - **Domain Specs**: `docs/domain/` - Domain rules and invariants
@@ -44,7 +44,7 @@ This repository follows a strict docs‑first workflow. Start here to navigate d
 
 - **Conversation Context**: `docs/CONVERSATION_CONTEXT_ARCHITECTURE.md` - Implementation details
 - **MVP Training Session**: `docs/MVP_TRAINING_SESSION_MANAGEMENT.md` - Original MVP plan
-- **Manual Test Plan**: `docs/MANUAL_TEST_PLAN.md` - Scenario source for eval datasets
+- **Manual Test Plan**: `docs/MANUAL_TEST_PLAN.md` - Manual end-to-end scenarios (the live harness `apps/server/evals/live/` automates most model checks)
 - **Testing Rules**: `docs/TESTING.md` (→ `apps/server/TESTING.md`)
 - **Contribution Guide for AI**: `docs/CONTRIBUTING_AI.md`
 - **Documentation Guide**: `docs/DOCUMENTATION_GUIDE.md`

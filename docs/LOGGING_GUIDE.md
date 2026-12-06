@@ -278,7 +278,7 @@ log.debug({ prompt: systemPrompt + userMessage });
 log.debug({ response: completion.content });
 
 // NEVER: API keys
-log.debug({ apiKey: config.LLM_API_KEY });
+log.debug({ token: config.CLAUDE_CODE_OAUTH_TOKEN });
 
 // INSTEAD: structural metadata
 log.debug({
@@ -300,21 +300,14 @@ Goal: given any `reqId`, reconstruct the full request journey with one LogQL que
 
 Result:
 ```
-INFO  reqId=req-42  processing chat message          userId=abc phase=plan_creation
-DEBUG reqId=req-42  phase resolution                  hasTrainingCtx=false
-DEBUG reqId=req-42  LLM invoke                        userId=abc totalMessages=12
-DEBUG reqId=req-42  LLM response                      responseLength=340
-INFO  reqId=req-42  Conversation run recorded         runId=... phase=chat model=z-ai/glm-5.3 tokensIn=450 tokensOut=180 latencyMs=1842
-INFO  reqId=req-42  phase transition                  from=plan_creation to=session_planning
+INFO  reqId=req-42  incoming request                  method=POST url=/api/bot/chat
+INFO  reqId=req-42  Coach turn finished               runId=... userId=abc mode=coach agentSessionId=... latencyMs=1842
 INFO  reqId=req-42  request completed                 statusCode=200 responseTime=2340ms
 ```
 
-The graph path's per-run `info` event is "Conversation run recorded" (persist node) —
-it carries runId, phase, model, promptVersions, tokensIn/Out, latencyMs, llmCalls.
-The legacy `llm.service.ts` path (and its "LLM call completed" event) was deleted in
-refactor P1 (2026-09); non-graph LLM calls now go through `infra/ai/llm.gateway.ts`,
-which emits an `LLM gateway call` `info` event (profile, runId/jobId, latencyMs, kind).
-LLM request/response content itself stays at `debug` (BUG-003 replay behaviour).
+The per-turn `info` event is "Coach turn finished" (`infra/agent/coach-turn.service.ts`) —
+it carries runId, userId, mode, agentSessionId and latencyMs. Tokens, cost and the model's
+calls are in the audit tables (`conversation_runs`, `llm_calls`), not in the log.
 
 ---
 
@@ -404,7 +397,7 @@ gone.
   `prompt_blobs` pass judges a row "live" by `request IS NOT NULL AND` still inside it,
   the identical predicate in dry run and apply, so a dry run's blob count matches what
   `--apply` actually nulls instead of under-reporting it. No in-app scheduler: install
-  it as a nightly cron job on the host, the same operating model as `db:prune-checkpoints`.
+  it as a nightly cron job on the host (`docs/CICD.md` § 7a).
 
 ---
 

@@ -1,9 +1,8 @@
-// Shared fact-constraint guard for save_workout_plan and start_training_session
-// (plan P6 Task 5, decision D-G — hoisted in the P6 close-out, review finding R2;
-// narrowed to permanent constraints by course-check plan Task 2, AC-FL-6).
+// Shared fact-constraint guard for the save_plan and start_workout tools, via
+// plan-exercises.op.ts (only PERMANENT constraints block, AC-FL-6).
 //
 // Wraps the pure domain check in `@domain/user/services/fact-conflicts` with the
-// I/O both tools duplicated: read the constraints, then either return the
+// I/O both tools need: read the constraints, then either return the
 // `userError` outcome (a PERMANENT constraint is hit) or an advisory the tool
 // appends to its success summary (every other conflict).
 

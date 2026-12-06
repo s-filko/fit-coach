@@ -335,8 +335,9 @@ These rules are for any AI assistant working in this repo:
   are written in conversation through `manage_fact`.
 - **Tools** are in-process MCP tools (`coach-mcp-server.ts`), fixed per mode; user and workout ids are closed over,
   never in a schema. Tool replies state facts only; every workout write answers with the `# Today` snapshot.
-  A `physical_constraint` fact with a `muscleGroup` is enforced when a plan is saved or a workout started
-  (`checkFactConflicts`, `domain/user/services/fact-conflicts.ts`).
+  A `physical_constraint` fact with a `muscleGroup` is checked when a plan is saved or a workout started
+  (`infra/agent/ops/fact-constraint-guard.ts` over `domain/user/services/fact-conflicts.ts`): a `permanent` one hit by
+  a primary muscle rejects the call, any other conflict is stated in the tool reply.
 - **Fact expiry** (D14): `forget` facts past their TTL are archived when the context is built; `ask_once` facts past
   TTL and long-term facts past their review date are listed in a `Due for review` line and marked asked once the turn
   completes.
