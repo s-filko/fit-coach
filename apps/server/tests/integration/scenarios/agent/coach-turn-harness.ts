@@ -68,7 +68,6 @@ export const TURN_SETTINGS = { model: 'sonnet', effort: 'low', maxTurns: 8 } as 
 export const SCRIPTED_NOTE: EpisodeNoteLists = {
   topics: ['scripted note'],
   decisions: [],
-  userState: [],
   trainingFeedback: [],
   openItems: [],
 };

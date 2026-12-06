@@ -27,7 +27,6 @@ describe('agent context loaders (AC-CR1-6b)', () => {
       note: {
         topics: ['shoulder soreness'],
         decisions: [],
-        userState: [],
         trainingFeedback: [],
         openItems: ['ask about the shoulder'],
       },

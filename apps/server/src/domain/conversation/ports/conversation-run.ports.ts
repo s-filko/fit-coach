@@ -7,7 +7,7 @@ export type ConversationRunOutcome = 'ok' | 'llm_unavailable' | 'limit_reached' 
 /**
  * One coach turn of the agent runtime (claude-runtime-r1 T8a), recorded in `conversation_runs`. Tokens are the turn's
  * totals over its API calls (null when no call completed); cost and turns come from the runtime's result (null for a
- * failed turn). `createdAt` is the run clock at the start of the turn (D29).
+ * failed turn). `createdAt` is the run clock at the start of the turn (INV-CONV-010).
  */
 export interface AgentRunRecord {
   runId: string;

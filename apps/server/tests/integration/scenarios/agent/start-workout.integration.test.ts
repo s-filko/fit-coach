@@ -16,10 +16,11 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { exercises, userFacts as userFactsTable, workoutSessions } from '@infra/db/schema';
 
+import { callTool, schemaText } from '../../../helpers/mcp-tools';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import { callTool, catalogWithWordSearch, schemaText, uuidsIn } from './tool-call';
+import { catalogWithWordSearch, uuidsIn } from './tool-call';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 const DAY_MS = 86_400_000;

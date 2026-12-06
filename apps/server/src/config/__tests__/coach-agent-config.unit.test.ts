@@ -33,15 +33,15 @@ describe('coach agent config (claude-runtime-r1 T2b, AC-CR1-2b)', () => {
     expect(env.COACH_AGENT_MAX_TURNS).toBe(12);
   });
 
-  it('the background job model defaults to haiku (claude-runtime-r1 T12a)', () => {
+  it('the model of the awaited session close jobs (BR-CONV-022) defaults to haiku (AC-CR1-12a)', () => {
     expect(EnvSchema.parse(BASE_ENV).COACH_AGENT_JOB_MODEL).toBe('haiku');
   });
 
-  it('accepts an overridden background job model', () => {
+  it('accepts an overridden close-job model', () => {
     expect(EnvSchema.parse({ ...BASE_ENV, COACH_AGENT_JOB_MODEL: 'sonnet' }).COACH_AGENT_JOB_MODEL).toBe('sonnet');
   });
 
-  it('rejects an empty background job model naming COACH_AGENT_JOB_MODEL', () => {
+  it('rejects an empty close-job model naming COACH_AGENT_JOB_MODEL', () => {
     expect(() => EnvSchema.parse({ ...BASE_ENV, COACH_AGENT_JOB_MODEL: '' })).toThrow(/COACH_AGENT_JOB_MODEL/);
   });
 

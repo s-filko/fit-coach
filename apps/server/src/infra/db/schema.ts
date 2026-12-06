@@ -101,7 +101,7 @@ export const agentSessions = pgTable(
     lastTurnAt: timestamp('last_turn_at').notNull(),
     closedAt: timestamp('closed_at'),
     closeReason: agentSessionCloseReasonEnum('close_reason'),
-    // The episode note (the five lists of EpisodeNoteLists); null until the note job ran and for `cleared` sessions.
+    // The episode note (the four lists of EpisodeNoteLists); null until the note job ran and for `cleared` sessions.
     note: jsonb('note'),
     jobsFinishedAt: timestamp('jobs_finished_at'),
     jobsError: text('jobs_error'),
@@ -246,7 +246,7 @@ export const llmCalls = pgTable(
     latencyMs: integer('latency_ms').notNull(),
     errorClass: text('error_class'),
     errorMessage: text('error_message'),
-    // claude-runtime-r1 D27: the background job a call belongs to ('note' | 'facts'); null for a coach turn.
+    // INV-LLM-008: the session close job a call belongs to ('note' | 'facts'); null for a coach turn.
     job: text('job'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },

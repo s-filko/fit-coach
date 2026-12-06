@@ -12,7 +12,7 @@
  * included); token columns from that usage (`cache_write_tokens` = `cacheCreationInputTokens`, `reasoning_tokens`
  * null: not reported); `latency_ms` = `completedAt - startedAt`; `prompt_hashes` = [sha256 hex of the system
  * prompt]; the prompt text is never in `request`. D27: optional `job: 'note' | 'facts'` stored in the new
- * `llm_calls.job` column (null for a coach turn), so background job calls are audited the same way. A failed call is
+ * `llm_calls.job` column (null for a coach turn), so session close job calls are audited the same way. A failed call is
  * audited too (orchestrator 2026-12-06): optional `failure: {model, errorClass, errorMessage, latencyMs}` appends one
  * row after the calls with `response` null, the error columns set and the input delta since the last call.
  */
@@ -305,7 +305,7 @@ describe('audit importer (AC-CR1-12a)', () => {
     expect(rows[0]!.request).toMatchObject({ resume: true, input: [{ type: 'text', text: 'hi' }] });
   });
 
-  it('marks the calls of a background job with its kind (D27)', async () => {
+  it('marks the calls of a session close job with its kind (D27)', async () => {
     const userId = await newUser('job_kind');
     const runId = randomUUID();
     const agentSessionId = randomUUID();

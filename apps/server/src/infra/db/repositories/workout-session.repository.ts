@@ -157,7 +157,7 @@ export class WorkoutSessionRepository implements IWorkoutSessionRepository {
   }
 
   async create(userId: string, session: CreateSessionDto, at: Date): Promise<WorkoutSession> {
-    // D29 (claude-runtime-r1): the caller's app clock — stale detection compares `last_activity_at` with the app's
+    // INV-TRAINING-007: the caller's app clock — stale detection compares `last_activity_at` with the app's
     // now, so a database default would mix two clocks. `updatedAt` is row bookkeeping.
     const [created] = await db
       .insert(workoutSessions)

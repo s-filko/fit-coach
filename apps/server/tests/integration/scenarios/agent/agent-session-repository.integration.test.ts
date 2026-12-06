@@ -33,7 +33,6 @@ const sqlState = async (p: Promise<unknown>): Promise<string | null> => {
 const note = (topic: string): EpisodeNoteLists => ({
   topics: [topic],
   decisions: [],
-  userState: [],
   trainingFeedback: [],
   openItems: [],
 });

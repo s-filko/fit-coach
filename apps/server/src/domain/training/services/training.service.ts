@@ -72,7 +72,7 @@ export class TrainingService implements ITrainingService {
     private sessionSetRepo: ISessionSetRepository,
     private userRepo: UserRepository,
     private embeddingService: IEmbeddingService | undefined,
-    /** The app clock (D29): every domain timestamp this service decides comes from it. */
+    /** The app clock (INV-TRAINING-007): every domain timestamp this service decides comes from it. */
     private readonly now: () => Date,
   ) {}
 
@@ -104,7 +104,7 @@ export class TrainingService implements ITrainingService {
       await this.assertNoActiveSession(userId);
     }
 
-    // 3. Create new session; D29: created and (unless planning) started at one reading of the clock.
+    // 3. Create new session; INV-TRAINING-007: created and (unless planning) started at one reading of the clock.
     const now = this.now();
     const session = await this.sessionRepo.create(userId, dto, now);
 
@@ -133,8 +133,8 @@ export class TrainingService implements ITrainingService {
     // this check gives the ordinary case its readable refusal.
     await this.assertNoActiveSession(session.userId, sessionId);
 
-    // D30: beginning is activity. One begin time from the app clock (D29) for both columns, or a workout prepared
-    // more than the timeout before it is begun would be auto-closed as stale on the next turn.
+    // D30: beginning is activity. One begin time from the app clock (INV-TRAINING-007) for both columns, or a workout
+    // prepared more than the timeout before it is begun would be auto-closed as stale on the next turn.
     const now = this.now();
     return this.sessionRepo.update(sessionId, {
       status: 'in_progress',

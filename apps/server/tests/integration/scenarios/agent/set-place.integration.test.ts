@@ -14,11 +14,12 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { workoutSessions } from '@infra/db/schema';
 
+import { callTool, serverTools } from '../../../helpers/mcp-tools';
 import { seedWorkout } from '../../../helpers/seed-training';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import { callTool, catalogWithWordSearch, serverTools } from './tool-call';
+import { catalogWithWordSearch } from './tool-call';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 

@@ -23,11 +23,12 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { workoutSessions } from '@infra/db/schema';
 
+import { callTool, schemaText } from '../../../helpers/mcp-tools';
 import { namedWorkoutSeeder, seedWorkout } from '../../../helpers/seed-training';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import { callTool, catalogWithWordSearch, schemaText } from './tool-call';
+import { catalogWithWordSearch } from './tool-call';
 
 /** Reply text with every uuid removed, so a number check cannot match inside an id. */
 const noIds = (text: string): string =>

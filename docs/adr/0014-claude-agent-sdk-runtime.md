@@ -42,8 +42,8 @@ shapes.
    one episode: it closes on a mode change, another workout, a 3 h gap in coach or onboarding mode, `/compact` or
    `/clear_context` (BR-CONV-020, BR-CONV-021). The database stays the source of truth; a lost session file is the one
    designed recovery (BR-CONV-025).
-5. **Jobs on a closed session**: an episode note (five lists; the last three ride in the coach `<context>`) and a facts
-   job whose operations must quote the user's words verbatim, checked in code (BR-CONV-022, BR-CONV-023). They are
+5. **Jobs on a closed session**: an episode note (four lists: topics, decisions, training feedback, open items; the
+   last three notes ride in the coach `<context>`) and a facts job whose operations must quote the user's words verbatim, checked in code (BR-CONV-022, BR-CONV-023). They are
    awaited inside the request that closes the session (the turn that rolls it over, `/compact`) before that request
    proceeds; a failed job is recorded on the session and never fails the user's turn.
 6. **Tools are in-process MCP tools** bound to the authenticated user and, in workout mode, the active workout (no

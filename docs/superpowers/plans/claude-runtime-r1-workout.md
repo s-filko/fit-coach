@@ -1821,6 +1821,19 @@ message). The rule for live checks:
   g08, lc-08, lc-14 (`post-review2`, rerun after the orchestrator's `pkill` killed the first run's server) — 7/7
   scenarios, 0 of 568 checks failed.
 
+- **Close-out fix round 2 — commit `e584e225` (2026-12-06).** Closes RV-22…RV-36 (closure per item in § Review).
+  Guardian red first for each defect (AgentRunError: 7 runtime unit + 5 integration cases; INV-TRAINING-007 clock: 8
+  unit + 2 repository + workout-tools cases; logSetOp / episode-note clock), test hashes checked after every
+  implementer pass (identical; only guardian-owned edits between passes). On the final tree: `tsc --noEmit` clean;
+  `npm run lint` 0 errors; `test:unit` 85 suites / 839; `test:integration` 62 / 569 (run twice — the wall-clock
+  dependent SPL-06 case that flaked before the clock injection passed both times); `test:scenarios` 35 / 326.
+  Full live run on this tree (`final`, real model, all 31 scenarios): 29/31, 2 of 1450 checks failed, 124 turns,
+  0 runtime failures, $4.42, p50/p95 coach 6.9/15.1 s, workout 6.3/14.1 s, cache-read share 94.2 % (turns), jargon and
+  Markdown hits 0. Failures: LC-03 #0 (the review-due knee fact was in `Due for review` but not raised — passed in the
+  three earlier full runs, model variance), LC-05 #2 (real defect: the episode note's `userState` list copied the
+  short fact "Slept badly last night" into the next session's opening context, so an expired `forget` fact came back —
+  RV-40).
+
 ## Review
 
 Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD dev)...HEAD`. Verdict: **blocked**
@@ -1911,25 +1924,48 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
 
 - RV-22 (R1, INV-CONV-008) the workout toolset is composed in two files (`workout-tools.ts:65` and
   `coach-mcp-server.ts:51-53`).
+  Closed `e584e225`: toolsets only in `coach-mcp-server.ts`; `tools/today-tools.ts`, `tools/finish-workout-tools.ts`.
 - RV-23 (R2, DRY) a second workout seeder: `tests/helpers/seed-training.ts:132` vs
   `tests/integration/scenarios/session-seed.ts:65`, plus inline inserts in `agent/set-place` and
   `agent/past-workout-edit` integration tests.
+  Closed `e584e225` + round-3 fix (sync-user-data moved onto `seedWorkout`).
 - RV-24 (R2, YAGNI / DRY) `training.service.ts:450` `applySetUpdate` has one call site; `updateSet` copies
   `deleteSet`'s session/exercise/set lookup (`:436`, `:518`).
+  Closed `e584e225`: `findSessionSet` shared; `applySetUpdate` gone.
 - RV-25 (R2, YAGNI) dead re-exports in `prompts/blocks/index.ts` (`USER_FACTS_HEADER`, `EPISODE_SUMMARIES_HEADER`,
   `TIME_GAP_PREFIX`, `episodeParagraph`, `EpisodeSummariesContext`, `RECENT_WORKOUTS_HEADER`) justified by the deleted
   cache-attribution code.
+  Closed `e584e225`.
 - RV-26 (R3, INV-LLM-008, AC-CR1-8a) `agent-sdk.runtime.ts:594` `failure()` drops the events completed before a
   non-timeout failure (max_turns, execution error, CLI exit, usage mismatch): sets written by tools stay, their
   tool turns and llm_calls rows are lost.
+  Closed `e584e225`: `AgentRunError` with events from every non-limit failure (`agent-sdk.runtime.ts`).
 - RV-27 (R3, rule 2) `2e43d7ef` had no § 3 entry — closed by the entry above.
+  Closed: § 3 round-1 entry.
 - RV-28 (R3, rule 4) describes without ids: session-begin.integration, coach-quality-judge.unit (:120, :255),
   episode-summaries.v2.unit (:19).
+  Closed `e584e225`.
 - RV-29 (R3, rule 2) the begin 409 change had no task — closed by T13e above.
+  Closed: T13e.
 - RV-30 (R4) CLAUDE.md:44 "ADR draft"; RV-31 (R4, BR-CONV-022) "background jobs" in CLAUDE.md:48,
   ARCHITECTURE.md:82, DB_SETUP.md:247; RV-32 (R4) STATE.md:85 "Proposed"; RV-33 (R4) LOGGING_GUIDE phase field and
   examples; RV-34 (R4) ARCHITECTURE.md:184 ITrainingService method count; RV-35 (R4) user.spec BR-USER-028 cites
   retired BR-TRAINING-001/004/005; RV-36 (R4, AC-CR1-13d) inventory rows still DROP-CANDIDATE / FI-OPS-05.
+  Closed `e584e225`: RV-30…RV-36 verified closed by the round-3 R4 reviewer.
+
+### Round 3 (re-review 2026-12-06 of `e584e225`) — blocking
+
+- RV-37 (R2, DRY) inline workout insert in `sync-user-data.integration.test.ts:86`; MCP-call emulation twice
+  (`tool-call.ts callTool`, `scripted-query.ts runTool`, `serverTools` ×3). Closed (round-3 commit): one
+  `tests/helpers/mcp-tools.ts`; the seeder move; the schema check it now applies exposed two invalid fact categories in
+  workout-tools tests, fixed.
+- RV-38 (R3, rule 2/4) no § 3 entry / closures for `e584e225`; D29 tests without ids. Closed: entry above, closure
+  lines, `INV-TRAINING-007` describe.
+- RV-39 (R4) training.spec port list stale; D29 had no durable home; BACKLOG entry about the verbatim-quote rule
+  stale. Closed (round-3 commit): port list = 13 methods; INV-TRAINING-007 and INV-CONV-010; code comments cite them
+  and INV-LLM-008 instead of D29/D27; entry removed.
+- RV-40 (final live run, LC-05) the episode note's `userState` duplicates user facts and outlives their lifecycle.
+  Fix: the note keeps four lists (topics, decisions, trainingFeedback, openItems); user state lives only in facts.
 
 ### Advisory (to BACKLOG via the backlog skill)
 

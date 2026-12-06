@@ -48,7 +48,7 @@ apps/server/src/
     conversation/
       mode.ts                  # COACH_MODES (onboarding, coach, workout) + deriveMode(state) — the mode of every turn
       agent-session-rules.ts   # decideSession: resume the open agent session or close it (mode change, other workout, 3 h gap)
-      episode-note.ts          # EpisodeNote (mode, closedAt, five lists) + IEpisodeNoteSource — the last 3 ride in the coach <context>
+      episode-note.ts          # EpisodeNote (mode, closedAt, four lists) + IEpisodeNoteSource — the last 3 ride in the coach <context>
       episode.ts               # EpisodeNoteLists, FactOperationSchema (the fact operation shape of the facts job and manage_fact)
       tool-outcome.ts          # ToolOutcome/ToolReturn — pure tool contract (ADR-0014, kept from ADR-0013 §6)
       errors.ts                # LlmUnavailableError/LimitReachedError/ThreadBusyError/UserNotFoundError/CoreError + HTTP_STATUS_BY_CODE — mapped by the bot routes
@@ -208,7 +208,8 @@ Standing exceptions (each names the task that closes it):
 - Container (`src/infra/di/container.ts`) supports both direct instance registration and factory-based lazy initialization.
 - **Factory pattern**: `container.registerFactory(token, (container) => new Service(...))` allows lazy instantiation and access to other dependencies via the container parameter.
 - **Lazy initialization**: Services registered with factories are instantiated only on first `container.get(token)` call, preventing circular dependencies and improving startup time.
-- **Service registration order** (`src/main/register-infra-services.ts`):
+- **Service registration order** (`src/main/register-infra-services.ts`): the app clock `now` is defined once at the
+  top and passed to TrainingService and to every agent component [INV-TRAINING-007][INV-CONV-010].
   1. User repository, user facts, user service
   2. Training repositories, embedding service, TrainingService
   3. Speech transcriber (registered even without a key — it reports disabled)
@@ -331,7 +332,7 @@ These rules are for any AI assistant working in this repo:
 - **Memory between turns is the SDK session**, resumed by the id stored in `agent_sessions`. At most one session is
   open per user; it closes by rule (`decideSession`): a mode change, another workout, a gap over 3 h in coach or
   onboarding mode, `/compact`, `/clear_context`, or a lost session file (the one designed recovery, logged at `warn`).
-- **Session close jobs** (BR-CONV-022): a closed session (except `cleared`) gets an episode note (five lists) and a
+- **Session close jobs** (BR-CONV-022): a closed session (except `cleared`) gets an episode note (four lists) and a
   facts job, awaited in the request that closed the session; each fact operation must quote the user's words, and an
   operation whose quote is not a verbatim span of one user message of that session is dropped (BR-CONV-023). The last three episode notes ride in the coach `<context>`. Facts the user asks to keep
   are written in conversation through `manage_fact`.

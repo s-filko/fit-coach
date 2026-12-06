@@ -1,5 +1,7 @@
 import { formatInUserTz } from '@shared/date-utils';
 
+import type { EpisodeNoteLists } from '@domain/conversation/episode';
+
 import { EPISODE_SUMMARIES_V2, episodeParagraph, type EpisodeParagraphSource } from '../episode-summaries.v2';
 
 const NOW = new Date('2026-09-19T10:00:00.000Z');
@@ -10,17 +12,16 @@ const BASE_SUMMARY: EpisodeParagraphSource = {
   summary: {
     topics: ['training plan discussed'],
     decisions: ['upper/lower split, 3 sessions per week'],
-    userState: ['mild shoulder discomfort reported'],
     trainingFeedback: [],
-    openItems: [],
+    openItems: ['ask about the shoulder'],
   },
 };
 
-describe('AC-CR1-6b — episodeParagraph — the five lists of an episode note', () => {
+describe('AC-CR1-6b — episodeParagraph — the four lists of an episode note', () => {
   it('renders the label, the relative date and the non-empty lists in a fixed order', () => {
     expect(episodeParagraph(BASE_SUMMARY, NOW, 'UTC')).toBe(
       'coach (yesterday): Topics: training plan discussed. Decisions: upper/lower split, 3 sessions per week. ' +
-        'User state: mild shoulder discomfort reported.',
+        'Open items: ask about the shoulder.',
     );
   });
 
@@ -30,14 +31,43 @@ describe('AC-CR1-6b — episodeParagraph — the five lists of an episode note',
       summary: {
         topics: ['a', 'b'],
         decisions: ['c'],
-        userState: ['d'],
         trainingFeedback: ['e'],
         openItems: ['f'],
       },
     };
     expect(episodeParagraph(full, NOW, 'UTC')).toBe(
-      'coach (yesterday): Topics: a; b. Decisions: c. User state: d. Training feedback: e. Open items: f.',
+      'coach (yesterday): Topics: a; b. Decisions: c. Training feedback: e. Open items: f.',
     );
+  });
+
+  // LC-05 (final live run): a note's user state outlived the expired short fact it copied ("slept badly"). User state
+  // lives in user_facts with its lifecycle only; a stored note written before the list was removed still carries it,
+  // and it is never rendered.
+  it('a legacy note carrying userState renders without it', () => {
+    const legacy: EpisodeParagraphSource = {
+      ...BASE_SUMMARY,
+      summary: {
+        ...BASE_SUMMARY.summary,
+        userState: ['Slept badly last night', 'Tight left calf'],
+      } as unknown as EpisodeNoteLists,
+    };
+
+    const paragraph = episodeParagraph(legacy, NOW, 'UTC');
+
+    expect(paragraph).toBe(episodeParagraph(BASE_SUMMARY, NOW, 'UTC'));
+    expect(paragraph).not.toMatch(/user state|slept badly|calf/i);
+  });
+
+  it('the block of a legacy note never names user state', () => {
+    const legacy = {
+      ...BASE_SUMMARY,
+      summary: { ...BASE_SUMMARY.summary, userState: ['Slept badly last night'] } as unknown as EpisodeNoteLists,
+    };
+    const text = EPISODE_SUMMARIES_V2.render({ summaries: [legacy], now: NOW, timezone: 'UTC' })
+      .map(s => s.text)
+      .join('\n');
+
+    expect(text).not.toMatch(/user state|slept badly/i);
   });
 });
 
@@ -55,7 +85,6 @@ describe('episodeParagraph — same-day entries carry a local time (AC-SI-5c, F7
     summary: {
       topics: ['upper body training'],
       decisions: [],
-      userState: [],
       trainingFeedback: [],
       openItems: [],
     },

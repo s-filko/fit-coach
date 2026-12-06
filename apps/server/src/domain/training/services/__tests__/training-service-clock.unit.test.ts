@@ -33,7 +33,7 @@ const build = () => {
   return mocks;
 };
 
-describe('AC-CR1-8a — TrainingService runs on its injected clock (D29)', () => {
+describe('INV-TRAINING-007, AC-CR1-8a — TrainingService runs on its injected clock (D29)', () => {
   it('startSession creates the row at the clock and starts it then', async () => {
     const { trainingService, mockSessionRepo } = build();
     mockSessionRepo.create.mockImplementation(

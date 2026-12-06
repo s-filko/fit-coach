@@ -22,9 +22,9 @@
  * throws — the test sees the gap instead of an invented answer. Every query is recorded (options, the prompt as
  * received, the tool calls with their real replies) so tests can assert what the service sent.
  */
-import { z } from 'zod';
-
 import { type AgentQueryFn, type AgentSessionInfoFn, MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
+
+import { callTool, serverTools } from './mcp-tools';
 
 type Msg = Record<string, unknown>;
 
@@ -135,15 +135,6 @@ const ZERO_USAGE: Msg = {
   cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
 };
 
-interface ToolDefinitionLike {
-  name: string;
-  inputSchema: Record<string, unknown>;
-  handler: (
-    args: unknown,
-    extra: unknown,
-  ) => Promise<{ content: { type: string; text?: string }[]; isError?: boolean }>;
-}
-
 /** Final usage of the n-th call of a turn (0-based): deterministic, distinct per call. */
 function callUsage(n: number): ScriptedUsage & { cache5m: number; cache1h: number } {
   return {
@@ -247,9 +238,9 @@ export function createScriptedQuery(): ScriptedQuery {
         sessions.add(newId);
       }
 
-      const server = (options.mcpServers as Record<string, { instance?: { tools?: ToolDefinitionLike[] } }> | undefined)
-        ?.coach;
-      const serverTools = server?.instance?.tools ?? [];
+      // A job runs without an MCP server; a turn's server is read through the shared MCP-layer helper.
+      const server = (options.mcpServers as Record<string, unknown> | undefined)?.coach;
+      const tools = server === undefined ? [] : serverTools(server);
       const allowed = (options.allowedTools as string[] | undefined) ?? [];
       const base = { session_id: sessionId, parent_tool_use_id: null };
 
@@ -258,7 +249,7 @@ export function createScriptedQuery(): ScriptedQuery {
         subtype: 'init',
         cwd: options.cwd,
         session_id: sessionId,
-        tools: serverTools.map(t => `${MCP_TOOL_PREFIX}${t.name}`),
+        tools: tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`),
         mcp_servers: server ? [{ name: 'coach', status: 'connected', source: 'sdk' }] : [],
         model: SCRIPTED_MODEL,
         permissionMode: options.permissionMode,
@@ -426,11 +417,7 @@ export function createScriptedQuery(): ScriptedQuery {
         // The tools run: the real handlers, behind the schema check the MCP layer does.
         for (const use of resolved) {
           const shortName = use.name.slice(MCP_TOOL_PREFIX.length);
-          const def = serverTools.find(t => t.name === shortName);
-          if (!def) {
-            throw new Error(`scripted query: the MCP server has no tool ${shortName}`);
-          }
-          const call = await runTool(def, use.input);
+          const call = await callTool(tools, shortName, use.input);
           record.toolCalls.push({ tool: shortName, input: use.input, ...call });
           yield {
             type: 'user',
@@ -498,27 +485,6 @@ export function createScriptedQuery(): ScriptedQuery {
       return q;
     },
   };
-}
-
-async function runTool(
-  def: ToolDefinitionLike,
-  input: Record<string, unknown>,
-): Promise<{ text: string; isError: boolean; rejectedBySchema: boolean }> {
-  const parsed = z.object(def.inputSchema as z.ZodRawShape).safeParse(input);
-  if (!parsed.success) {
-    return { text: `Input validation error: ${parsed.error.message}`, isError: true, rejectedBySchema: true };
-  }
-  try {
-    const result = await def.handler(parsed.data, {});
-    return {
-      text: result.content.map(c => c.text ?? '').join('\n'),
-      isError: result.isError === true,
-      rejectedBySchema: false,
-    };
-  } catch (err) {
-    // The MCP layer reports a thrown handler to the model as an error result.
-    return { text: (err as Error).message, isError: true, rejectedBySchema: false };
-  }
 }
 
 /** The text blocks of the one user message of a streaming prompt; throws when the prompt has another shape. */

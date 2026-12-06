@@ -20,7 +20,7 @@ export interface ImportAgentCallsInput {
   userMessage: string | readonly string[];
   /** The runtime's events: one assistant event per API call, tool results in between. */
   events: CoachTurnEvent[];
-  /** Set for a background job's calls (D27); null on the rows of a coach turn. */
+  /** Set for a session close job's calls (INV-LLM-008); null on the rows of a coach turn. */
   job?: AgentJobKind;
   /** The call that failed, audited as one more row after the calls that completed. */
   failure?: { model: string; errorClass: string; errorMessage: string; latencyMs: number };
@@ -31,7 +31,7 @@ type CallInput =
   | { type: 'tool_result'; toolUseId: string; toolName: string; content: string; isError: boolean };
 
 /**
- * Audit of the agent runtime's model calls (claude-runtime-r1 T12a, D24, D27): one `llm_calls` row per API call. The
+ * Audit of the agent runtime's model calls (claude-runtime-r1 T12a, INV-LLM-008): one `llm_calls` row per API call. The
  * SDK does not expose the raw HTTP request, so a row stores what this server added to the session: the user message
  * for the first call, the tool results since the previous call for every later one. The system prompt is stored once
  * in `prompt_blobs` and referenced by hash. A failed call is one more row, with the error and no response.

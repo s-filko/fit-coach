@@ -145,7 +145,7 @@ export interface CoachJob<T> {
 export interface CoachJobResult<T> {
   /** The structured answer, already parsed by the job's schema. */
   output: T;
-  /** One event per API call, for the audit (D27). */
+  /** One event per API call, for the audit (INV-LLM-008). */
   events: CoachAssistantEvent[];
   totalUsage: CoachUsage;
   costUsd: number;

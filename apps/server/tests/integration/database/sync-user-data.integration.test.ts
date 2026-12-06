@@ -31,6 +31,8 @@ import { db } from '@infra/db/drizzle';
 import * as schema from '@infra/db/schema';
 import { buildSyncPlan, executeSyncPlan } from '@infra/db/scripts/sync-user-data.core';
 
+import { seedWorkout, strengthSet } from '../../helpers/seed-training';
+
 const describeIfDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
 const BENCH_ID = 'c7b0899c-a0f9-47ca-a69d-4bcd531b0c95';
@@ -82,20 +84,15 @@ describeIfDb('AC-CR1-13c — db:sync copies turns, workouts and closed agent ses
     targetUserId = tgt!.id;
 
     const t0 = new Date('2026-11-01T10:00:00Z');
-    const [workout] = await db
-      .insert(schema.workoutSessions)
-      .values({ userId: sourceUserId, status: 'completed', startedAt: t0, completedAt: new Date(t0.getTime() + 3.6e6) })
-      .returning();
-    workoutId = workout!.id;
-    const [se] = await db
-      .insert(schema.sessionExercises)
-      .values({ sessionId: workoutId, exerciseId: BENCH_ID, orderIndex: 0, status: 'completed' })
-      .returning();
-    await db.insert(schema.sessionSets).values({
-      sessionExerciseId: se!.id,
-      setNumber: 1,
-      setData: { type: 'strength', reps: 8, weight: 60, weightUnit: 'kg' },
-    });
+    workoutId = (
+      await seedWorkout(sourceUserId, {
+        key: 'sync_source',
+        status: 'completed',
+        startedAt: t0,
+        minutes: 60,
+        exercises: [{ exerciseId: BENCH_ID, sets: [strengthSet(8, 60)] }],
+      })
+    ).id;
 
     await db.insert(schema.agentSessions).values([
       {

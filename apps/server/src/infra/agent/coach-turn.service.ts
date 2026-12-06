@@ -4,7 +4,7 @@
  * `<context>`, builds the mode's MCP server, runs the turn and persists it: the transcript rows in stream order, one
  * `llm_calls` row per API call, one `conversation_runs` row. A failed turn keeps what it streamed and fails typed.
  *
- * Clock (D29): every timestamp the turn writes that stale or rollover logic reads comes from `deps.now`.
+ * Clock (INV-CONV-010): every timestamp the turn writes that stale or rollover logic reads comes from `deps.now`.
  */
 import { randomUUID } from 'node:crypto';
 

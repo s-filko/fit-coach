@@ -312,8 +312,8 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   }
 
   /**
-   * One structured background call (claude-runtime-r1 T12a, D24, D27): no MCP server, no tools, no stored session.
-   * The answer is validated by the job's schema; every failure carries the calls made before it in `events`.
+   * One structured session-close-job call (claude-runtime-r1 T12a, INV-LLM-008): no MCP server, no tools, no stored
+   * session. The answer is validated by the job's schema; every failure carries the calls made before it in `events`.
    */
   async runJob<T>(job: CoachJob<T>): Promise<CoachJobResult<T>> {
     const events: CoachTurnEvent[] = [];

@@ -1,21 +1,12 @@
-import { z } from 'zod';
-
+import { EpisodeNoteListsSchema } from '@domain/conversation/episode';
 import type { AgentSession, CoachJobRunner, IAgentSessionRepository } from '@domain/conversation/ports';
 
 import { runAuditedJob } from '@infra/agent/jobs/run-audited-job';
 import { loadSessionTranscript, renderTranscript } from '@infra/agent/jobs/session-transcript';
 import { EPISODE_NOTE_PROMPT } from '@infra/ai/prompts/agent/episode-note';
 
-/** The five lists of `EpisodeNoteLists`, nothing else. */
-export const EpisodeNoteOutputSchema = z
-  .object({
-    topics: z.array(z.string()),
-    decisions: z.array(z.string()),
-    userState: z.array(z.string()),
-    trainingFeedback: z.array(z.string()),
-    openItems: z.array(z.string()),
-  })
-  .strict();
+/** The job answers with the note itself: the four lists of `EpisodeNoteLists`, nothing else. */
+export const EpisodeNoteOutputSchema = EpisodeNoteListsSchema;
 
 export interface EpisodeNoteJobDeps {
   jobs: CoachJobRunner;
@@ -27,7 +18,7 @@ export interface EpisodeNoteJobDeps {
 
 /**
  * The episode note of a closed session (claude-runtime-r1 T12b, FI-MEM-02): the session's conversation goes to the job
- * model, the five lists it returns are stored in `agent_sessions.note`. A session without user text has nothing to
+ * model, the four lists it returns are stored in `agent_sessions.note`. A session without user text has nothing to
  * note: no model call, the note stays null. A failed call rejects and stores nothing.
  */
 export async function runEpisodeNoteJob(session: AgentSession, deps: EpisodeNoteJobDeps): Promise<void> {

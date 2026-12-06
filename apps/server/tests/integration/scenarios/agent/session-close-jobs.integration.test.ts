@@ -45,7 +45,6 @@ const JOB_MODEL = 'job-model-under-test';
 const NOTE: EpisodeNoteLists = {
   topics: ['Home training with dumbbells'],
   decisions: [],
-  userState: [],
   trainingFeedback: [],
   openItems: [],
 };

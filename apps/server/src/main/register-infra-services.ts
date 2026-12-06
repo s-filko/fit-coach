@@ -13,7 +13,10 @@ export function getGlobalContainer(): Container {
  * This function should be called from the bootstrap process
  */
 export async function registerInfraServices(container: Container = getGlobalContainer()): Promise<Container> {
-  /** The app clock (D29): the one `now` the training domain and the agent runtime, tools and jobs share. */
+  /**
+   * The app clock (INV-TRAINING-007, INV-CONV-010): the one `now` the training domain and the agent runtime, tools and
+   * jobs share.
+   */
   const now = (): Date => new Date();
 
   // Lazy load all dependencies to avoid circular imports and config loading issues

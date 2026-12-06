@@ -3,7 +3,7 @@ import type { CoachMode } from './mode';
 
 /**
  * The note a closed agent session leaves behind (claude-runtime-r1 D16, FI-MEM-02): which mode it ran in, when it
- * closed, and the five lists. The last three ride in the coach `<context>`.
+ * closed, and the four lists. The last three ride in the coach `<context>`.
  */
 export interface EpisodeNote {
   mode: CoachMode;

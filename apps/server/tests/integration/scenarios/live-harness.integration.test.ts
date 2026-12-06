@@ -102,7 +102,7 @@ const WORLD: WorldSpec = {
     {
       ago: '1d',
       mode: 'coach',
-      note: { topics: ['upper day planned'], decisions: [], userState: [], trainingFeedback: [], openItems: [] },
+      note: { topics: ['upper day planned'], decisions: [], trainingFeedback: [], openItems: [] },
     },
   ],
   lastMessageAgo: '14h',

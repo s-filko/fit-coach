@@ -5,6 +5,7 @@
 import type { CoachContextData } from '@infra/agent/context/load-context';
 import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
 
+import type { EpisodeNoteLists } from '@domain/conversation/episode';
 import type { WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/types';
 import type { UserFact } from '@domain/user/ports';
 import type { User } from '@domain/user/services/user.service';
@@ -93,13 +94,14 @@ const COACH_DATA: CoachContextData = {
     {
       mode: 'coach',
       closedAt: new Date('2026-12-05T18:00:00.000Z'),
+      // A note stored before userState left the note (LC-05): the opening context never shows it.
       note: {
         topics: ['shoulder soreness'],
         decisions: [],
         userState: ['slept badly'],
         trainingFeedback: [],
         openItems: ['ask about the shoulder'],
-      },
+      } as unknown as EpisodeNoteLists,
     },
   ],
 };
@@ -175,7 +177,7 @@ describe('AC-CR1-6b — renderOpeningContext', () => {
       '=== RECOVERY TIMELINE (muscle groups) ===',
       '- chest:',
       '## Previous episodes',
-      'coach (yesterday): Topics: shoulder soreness. User state: slept badly. Open items: ask about the shoulder.',
+      'coach (yesterday): Topics: shoulder soreness. Open items: ask about the shoulder.',
       'The user returns after 5 h.',
       'NOW (',
     ];

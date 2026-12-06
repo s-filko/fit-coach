@@ -226,7 +226,7 @@ export interface RunDetail {
   context: string | null;
 }
 
-/** One background job model call (episode note, facts). */
+/** One model call of a session close job (episode note, facts; BR-CONV-022). */
 export interface JobCallView {
   job: string;
   model: string;

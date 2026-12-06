@@ -97,7 +97,12 @@ const IN_PROGRESS = SEEDS[SEEDS.length - 1];
 
 describe('recent history counts only real workouts (BUG-031)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: () => NOW });
+  const {
+    service: trainingService,
+    userRepo,
+    exerciseRepo,
+    sessionRepo,
+  } = buildRealTrainingService({ now: () => NOW });
   let userId: string;
   let realId: string;
   let realLaterCompletedId: string;

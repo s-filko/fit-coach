@@ -1,7 +1,7 @@
 /**
  * claude-runtime-r1 T12b (AC-CR1-12b): the episode note job over the real test database. It reads the closed session's
  * user and coach texts (`conversation_turns` of the runs whose `agent_session_id` is that session), asks the job model
- * for the five lists of the note and stores them in `agent_sessions.note`. FI: MEM-02, AUD-07.
+ * for the four lists of the note and stores them in `agent_sessions.note`. FI: MEM-02, AUD-07.
  *
  * Decided here (test agent 2026-12-06): a session with no user text makes no model call and leaves the note null; the
  * session-close jobs still count as finished (T12d). The note job itself never writes `jobs_finished_at` or
@@ -14,6 +14,8 @@
  * rejects with that error.
  */
 import { createHash } from 'node:crypto';
+
+import { z } from 'zod';
 
 import type { EpisodeNoteLists } from '@domain/conversation/episode';
 
@@ -44,7 +46,6 @@ const CLOCK_STEP_MS = 4321;
 const NOTE: EpisodeNoteLists = {
   topics: ['Shoulder warm-up before pressing'],
   decisions: ['Bench press stays at 60 kg next week'],
-  userState: ['Slept badly'],
   trainingFeedback: ['Last set of bench felt heavy'],
   openItems: ['Check the left shoulder on Friday'],
 };
@@ -248,14 +249,38 @@ describe('episode note job (AC-CR1-12b)', () => {
     expect(rows[1]!.latencyMs).toBe(CLOCK_STEP_MS);
   });
 
-  it('the note schema is exactly the five lists', () => {
+  /**
+   * LC-05 (final live run): the note's user state copied a short fact ("Slept badly last night") and kept it after the
+   * fact expired. User state belongs to user_facts and its lifecycle (the facts job); the note has four lists. The
+   * output is strict: an answer that still carries `userState` is rejected, not trimmed.
+   */
+  it('the note schema is exactly the four lists: no userState, strict', () => {
     expect(EpisodeNoteOutputSchema.parse(NOTE)).toEqual(NOTE);
     expect(() => EpisodeNoteOutputSchema.parse({ ...NOTE, facts: [] })).toThrow();
+    expect(() => EpisodeNoteOutputSchema.parse({ ...NOTE, userState: ['Slept badly last night'] })).toThrow();
     const { openItems: _dropped, ...missing } = NOTE;
     expect(() => EpisodeNoteOutputSchema.parse(missing)).toThrow();
+
+    const sent = z.toJSONSchema(EpisodeNoteOutputSchema, { target: 'draft-7' }) as {
+      properties: Record<string, unknown>;
+      required: string[];
+      additionalProperties: unknown;
+    };
+    const LISTS = ['decisions', 'openItems', 'topics', 'trainingFeedback'];
+    expect(Object.keys(sent.properties).sort()).toEqual(LISTS);
+    expect([...sent.required].sort()).toEqual(LISTS);
+    expect(sent.additionalProperties).toBe(false);
   });
 
   it('the note prompt is English (ASCII only)', () => {
     expect(EPISODE_NOTE_PROMPT).toMatch(/^[\n -~]+$/);
+  });
+
+  it('the note prompt asks for the four lists and never for user state', () => {
+    for (const field of ['topics', 'decisions', 'trainingFeedback', 'openItems']) {
+      expect(EPISODE_NOTE_PROMPT).toContain(`- ${field}:`);
+    }
+    expect(EPISODE_NOTE_PROMPT).toContain('four fields');
+    expect(EPISODE_NOTE_PROMPT).not.toMatch(/userState|user state|five/i);
   });
 });

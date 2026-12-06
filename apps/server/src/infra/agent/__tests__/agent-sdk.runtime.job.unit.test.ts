@@ -270,7 +270,7 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
     return (calls[0]!.options.outputFormat as { schema: Record<string, unknown> }).schema;
   };
 
-  const noteOutput = { topics: ['squats'], decisions: [], userState: [], trainingFeedback: [], openItems: [] };
+  const noteOutput = { topics: ['squats'], decisions: [], trainingFeedback: [], openItems: [] };
   const factsOutput = {
     operations: [
       {

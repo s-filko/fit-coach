@@ -100,7 +100,7 @@ export const pullUpsAddedOrAsked = anyOf('the pull-ups are added, or the coach a
   { label: 'asked', expect: { workout: { setCount: 2 }, custom: [replyAsks] } },
 ]);
 
-const EMPTY_NOTE_LISTS = { decisions: [], userState: [], trainingFeedback: [], openItems: [] };
+const EMPTY_NOTE_LISTS = { decisions: [], trainingFeedback: [], openItems: [] };
 
 export const LC01_GREETING_AFTER_PAUSE: LiveScenario = {
   id: 'lc-01-greeting-after-pause',

@@ -12,7 +12,7 @@ How the coach remembers a conversation and what the model sees on each turn, on 
 |---|---|---|
 | The SDK session (`agent_sessions` row + the SDK's session file under `COACH_AGENT_CONFIG_DIR`) | The model's own dialogue: messages, tool calls, tool results | The model, on every turn of that session (`resume` by id) |
 | `conversation_turns` | Append-only transcript of every message, labelled with the turn's coach mode | People and tools (`print-transcript`, `evals:export`); never a coach turn's prompt (INV-CONV-009); the close jobs read a closed session's rows |
-| Episode notes (`agent_sessions.note`) and `user_facts` | What survives a closed session: five lists per session, durable facts | The `<context>` of the next sessions |
+| Episode notes (`agent_sessions.note`) and `user_facts` | What survives a closed session: four lists per session, durable facts | The `<context>` of the next sessions |
 
 The server does not rebuild the history for the model: within a session the SDK keeps it. The server decides **when a
 session ends** and **what a new session starts with**.
@@ -25,8 +25,8 @@ session ends** and **what a new session starts with**.
   never closes on a gap; the stale-workout auto-close covers it). `/compact` and `/clear_context` close it on request.
 - A session whose SDK file is gone closes as `missing` and a new one opens — the one designed recovery, logged at
   `warn`.
-- A closed session (except `cleared`) runs the close jobs: the episode note (five lists: topics, decisions, user
-  state, training feedback, open items) and the facts job (BR-CONV-023: every fact operation quotes the user's words; one
+- A closed session (except `cleared`) runs the close jobs: the episode note (four lists: topics, decisions,
+  training feedback, open items; what the user is like lives in user facts only) and the facts job (BR-CONV-023: every fact operation quotes the user's words; one
   whose quote is not a verbatim span of one user message of that session is dropped). A failed job is stored in `jobs_error` and never
   fails the user's turn.
 

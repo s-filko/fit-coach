@@ -196,7 +196,6 @@ export async function jobCallRows(agentSessionId: string) {
 export const EMPTY_NOTE: EpisodeNoteLists = {
   topics: [],
   decisions: [],
-  userState: [],
   trainingFeedback: [],
   openItems: [],
 };

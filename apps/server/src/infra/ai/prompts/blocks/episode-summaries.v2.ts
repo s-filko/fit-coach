@@ -13,7 +13,7 @@ export interface EpisodeSummariesContext {
 
 /**
  * What one paragraph needs of an episode: a label (the phase the graph's episode ended in; the mode of the agent
- * session whose note this is), when it ended, and the five lists.
+ * session whose note this is), when it ended, and the four lists.
  */
 export interface EpisodeParagraphSource {
   phaseAtEnd: string;
@@ -22,7 +22,7 @@ export interface EpisodeParagraphSource {
   summary: EpisodeNoteLists;
 }
 
-/** D-C: deterministic rendering — P6 reads `userState` without re-parsing prose. */
+/** D-C: deterministic rendering of one list; an empty list renders nothing. */
 function renderList(label: string, items: string[]): string | null {
   if (items.length === 0) {
     return null;
@@ -51,13 +51,13 @@ function relativeDate(endedAt: string, now: Date, timezone: string | null): stri
 
 /**
  * D-C-style: one deterministic paragraph per episode — also what `SummaryPort.insert` stores as `rendered`.
- * This function names its five fields explicitly rather than iterating `s.summary` generically.
+ * It names its four fields explicitly rather than iterating `s.summary`, so a legacy stored note that still carries
+ * `userState` renders exactly like one without it (LC-05).
  */
 export function episodeParagraph(s: EpisodeParagraphSource, now: Date, timezone: string | null): string {
   const parts = [
     renderList('Topics', s.summary.topics),
     renderList('Decisions', s.summary.decisions),
-    renderList('User state', s.summary.userState),
     renderList('Training feedback', s.summary.trainingFeedback),
     renderList('Open items', s.summary.openItems),
   ].filter((p): p is string => p !== null);
@@ -66,7 +66,7 @@ export function episodeParagraph(s: EpisodeParagraphSource, now: Date, timezone:
 
 /**
  * `## Previous episodes` (D-C, ADR-0013 §3.4 block 2): one paragraph per
- * episode, oldest first — phase, relative date, then the five structured
+ * episode, oldest first — phase, relative date, then the four structured
  * lists. The header states these are context, NOT data: facts (weights,
  * reps, session state) never come from a summary, only from tools and the
  * current state (INV-LLM-003, owner rule).

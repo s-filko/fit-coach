@@ -5,18 +5,13 @@
  * differs from `allowedTools`, so the two must be built from one list. Tools are only built here, never called:
  * the deps are inert placeholders. FI: CHAT-10, FIN-05.
  */
-import { z } from 'zod';
-
 import { buildCoachMcpServer } from '@infra/agent/coach-mcp-server';
+
+import { schemaText, serverTools } from '../../../../tests/helpers/mcp-tools';
 
 type Mode = Parameters<typeof buildCoachMcpServer>[0];
 type Scope = Parameters<typeof buildCoachMcpServer>[1];
 type Deps = Parameters<typeof buildCoachMcpServer>[2];
-
-interface BuiltTool {
-  name: string;
-  inputSchema: z.ZodRawShape;
-}
 
 // Placeholders: building a tool must not touch its dependencies.
 const deps = {
@@ -68,13 +63,6 @@ const EXPECTED: Record<Mode, string[]> = {
 
 const SCOPE_OF: Record<Mode, Scope> = { onboarding: coachScope, coach: coachScope, workout: workoutScope };
 
-/** The tools the in-process server actually holds (the jest SDK stub keeps them on `instance.tools`). */
-function serverTools(server: unknown): BuiltTool[] {
-  return (server as { instance: { tools: BuiltTool[] } }).instance.tools;
-}
-
-const schemaText = (t: BuiltTool): string => JSON.stringify(z.toJSONSchema(z.object(t.inputSchema)));
-
 describe('buildCoachMcpServer (AC-CR1-11e)', () => {
   describe.each(Object.keys(EXPECTED) as Mode[])('%s mode', mode => {
     const { server, allowedTools } = buildCoachMcpServer(mode, SCOPE_OF[mode], deps);
@@ -101,8 +89,9 @@ describe('buildCoachMcpServer (AC-CR1-11e)', () => {
     });
 
     it('no tool schema takes a user or session id', () => {
-      for (const t of serverTools(server)) {
-        expect(schemaText(t)).not.toMatch(/"(userId|user_id|sessionId|session_id)"/);
+      const tools = serverTools(server);
+      for (const t of tools) {
+        expect(schemaText(tools, t.name)).not.toMatch(/"(userId|user_id|sessionId|session_id)"/);
       }
     });
   });
@@ -110,11 +99,11 @@ describe('buildCoachMcpServer (AC-CR1-11e)', () => {
   it('coach mode: the set writes take a workoutId; workout mode: no tool takes one', () => {
     const coach = serverTools(buildCoachMcpServer('coach', coachScope, deps).server);
     for (const name of ['log_sets', 'edit_set', 'delete_set']) {
-      expect(schemaText(coach.find(t => t.name === name)!)).toContain('"workoutId"');
+      expect(schemaText(coach, name)).toContain('"workoutId"');
     }
     const workout = serverTools(buildCoachMcpServer('workout', workoutScope, deps).server);
     for (const t of workout) {
-      expect(schemaText(t)).not.toContain('"workoutId"');
+      expect(schemaText(workout, t.name)).not.toContain('"workoutId"');
     }
   });
 

@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { FACT_CATEGORIES, FACT_DURABILITIES, FACT_ON_EXPIRY } from '@domain/user/ports';
 
 /**
- * Episode memory types. An episode note carries five lists (`EpisodeNoteLists`);
- * the rendering (`episodeParagraph`, `episode-summaries.v2.ts`) names those five
+ * Episode memory types. An episode note carries four lists (`EpisodeNoteLists`);
+ * the rendering (`episodeParagraph`, `episode-summaries.v2.ts`) names those four
  * fields explicitly.
  *
  * One fact operation in the v4 summariser's structured output (AC-FL-4): the
@@ -45,11 +45,18 @@ export const FactOperationSchema = z
 
 export type FactOperation = z.infer<typeof FactOperationSchema>;
 
-/** The five lists every episode note carries. */
-export interface EpisodeNoteLists {
-  topics: string[];
-  decisions: string[];
-  userState: string[];
-  trainingFeedback: string[];
-  openItems: string[];
-}
+/**
+ * The four lists every episode note carries, nothing else (strict): the one source of the note's shape, for the note
+ * job's output schema and the stored note alike. What the user is like (injuries, preferences, constraints) is not a
+ * note list: it lives in user facts and their lifecycle (LC-05).
+ */
+export const EpisodeNoteListsSchema = z
+  .object({
+    topics: z.array(z.string()),
+    decisions: z.array(z.string()),
+    trainingFeedback: z.array(z.string()),
+    openItems: z.array(z.string()),
+  })
+  .strict();
+
+export type EpisodeNoteLists = z.infer<typeof EpisodeNoteListsSchema>;

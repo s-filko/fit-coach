@@ -4,8 +4,6 @@
  */
 import { randomUUID } from 'crypto';
 
-import { z } from 'zod';
-
 import { RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 
 import { UserService } from '@domain/user/services/user.service';
@@ -17,16 +15,10 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { exercises } from '@infra/db/schema';
 
+import { callTool, schemaText, serverTools } from '../../helpers/mcp-tools';
 import { namedWorkoutSeeder } from '../../helpers/seed-training';
 import { buildRealTrainingService } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
-
-import { serverTools } from './agent/tool-call';
-
-interface ToolResult {
-  content: { type: string; text?: string }[];
-  isError?: boolean;
-}
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 
@@ -107,15 +99,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     const user = await userRepo.create(createTestUserData({ username: `workout_tools_${label}_${Date.now()}` }));
     const session = await service.startSession(user.id, {});
     const tools = serverTools(workoutServer(user.id, session.id).server);
-    const call = async (name: string, args: Record<string, unknown>) => {
-      const found = tools.find(t => t.name === name);
-      if (!found) {
-        throw new Error(`No tool ${name}`);
-      }
-      const handler = found.handler as (a: Record<string, unknown>, extra: unknown) => Promise<ToolResult>;
-      const result = await handler(args, {});
-      return { text: result.content.map(c => c.text ?? '').join('\n'), isError: result.isError === true };
-    };
+    const call = (name: string, args: Record<string, unknown>) => callTool(tools, name, args);
     return { userId: user.id, sessionId: session.id, call };
   };
 
@@ -146,12 +130,10 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     );
     // The server allows exactly these tools, each by its prefixed name.
     expect(allowedTools).toEqual(tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`));
-    const schemaText = (name: string): string =>
-      JSON.stringify(z.toJSONSchema(z.object(tools.find(t => t.name === name)!.inputSchema as z.ZodRawShape)));
     // The walk reaches nested item schemas: the log_sets array items are visible to it.
-    expect(schemaText('log_sets')).toContain('"exerciseId"');
+    expect(schemaText(tools, 'log_sets')).toContain('"exerciseId"');
     for (const t of tools) {
-      expect(schemaText(t.name)).not.toMatch(/"(userId|sessionId|user_id|session_id|workoutId)"/);
+      expect(schemaText(tools, t.name)).not.toMatch(/"(userId|sessionId|user_id|session_id|workoutId)"/);
     }
   });
 
@@ -360,13 +342,14 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect((await a.call('get_today', {})).text).not.toContain('100');
 
     // History, facts and finishing are scoped to the caller as well.
-    await b.call('manage_fact', {
+    const savedByB = await b.call('manage_fact', {
       operation: 'save',
-      category: 'preference',
+      category: 'exercise_preference',
       fact: 'Prefers low-bar squats',
       durability: 'long_term',
       reviewInDays: 60,
     });
+    expect(savedByB.isError).toBe(false);
     await b.call('finish_workout', {});
     expect((await a.call('get_history', { exerciseId: squatId })).text).toContain('no completed record');
     expect((await a.call('list_facts', {})).text).not.toContain('low-bar');
@@ -459,7 +442,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
     const saved = await w.call('manage_fact', {
       operation: 'save',
-      category: 'preference',
+      category: 'schedule_constraint',
       fact: 'Prefers training in the morning',
       durability: 'long_term',
       reviewInDays: 60,
@@ -488,7 +471,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
       const result = await w.call('manage_fact', { operation: 'retract', factQuery: 'kettlebell swings' });
 
-      expect(result).toEqual({ text: 'No active fact matches "kettlebell swings".', isError: true });
+      expect(result).toEqual({
+        text: 'No active fact matches "kettlebell swings".',
+        isError: true,
+        rejectedBySchema: false,
+      });
     });
 
     it('manage_fact: a query that matches several active facts lists them, nothing is changed', async () => {
@@ -523,7 +510,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
       for (const operation of ['retract', 'delete']) {
         const result = await w.call('manage_fact', { operation, factId });
 
-        expect(result).toEqual({ text: `No fact with id "${factId}" for this user.`, isError: true });
+        expect(result).toEqual({
+          text: `No fact with id "${factId}" for this user.`,
+          isError: true,
+          rejectedBySchema: false,
+        });
       }
     });
 
@@ -549,6 +540,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
           `Not saved: fact "${left!.id}" is still active; supersedesFactId names a closed fact only. ` +
           `A correction of an active fact is a save with factId "${left!.id}": it rewrites that fact in place.`,
         isError: true,
+        rejectedBySchema: false,
       });
       expect(refused.text).not.toMatch(INSTRUCTION);
       const afterRefusal = await new UserFactsRepository().listFacts(w.userId, true, NOW);
@@ -584,7 +576,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
         supersedesFactId: unknownId,
       });
 
-      expect(result).toEqual({ text: `Not saved: no fact with id "${unknownId}" for this user.`, isError: true });
+      expect(result).toEqual({
+        text: `Not saved: no fact with id "${unknownId}" for this user.`,
+        isError: true,
+        rejectedBySchema: false,
+      });
       expect(await new UserFactsRepository().listFacts(w.userId, true, NOW)).toEqual({ active: [], archived: [] });
     });
 
@@ -593,7 +589,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
       const result = await w.call('manage_fact', { operation: 'retract' });
 
-      expect(result).toEqual({ text: 'Neither factId nor factQuery was given.', isError: true });
+      expect(result).toEqual({
+        text: 'Neither factId nor factQuery was given.',
+        isError: true,
+        rejectedBySchema: false,
+      });
     });
 
     it("manage_fact: a permanent fact without the user's explicit statement is not saved — the rule, no advice", async () => {
@@ -611,6 +611,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
           'Not saved: "permanent" needs an explicit statement from the user (e.g. an amputation or an irreversible ' +
           'diagnosis) or repeated confirmations of the same fact.',
         isError: true,
+        rejectedBySchema: false,
       });
       expect((await new UserFactsRepository().listFacts(w.userId, false, NOW)).active).toEqual([]);
     });
@@ -620,7 +621,11 @@ describe('workout MCP tools (AC-CR1-5)', () => {
 
       const result = await w.call('get_history', { exerciseName: 'Zercher Squat' });
 
-      expect(result).toEqual({ text: 'Exercise "Zercher Squat" not found in the catalog.', isError: true });
+      expect(result).toEqual({
+        text: 'Exercise "Zercher Squat" not found in the catalog.',
+        isError: true,
+        rejectedBySchema: false,
+      });
     });
 
     it('log_sets: an exercise id that is in neither the catalog nor the workout; nothing is stored', async () => {

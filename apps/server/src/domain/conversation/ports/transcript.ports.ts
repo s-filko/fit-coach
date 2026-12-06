@@ -15,7 +15,7 @@ export type TranscriptMessage =
   | { kind: 'tool_call'; id: string; name: string; args: unknown }
   | { kind: 'tool_result'; toolCallId: string; text: string; status: 'ok' | 'error' };
 
-/** What labels a transcript row: the coach mode of the turn and the run clock of its rows (claude-runtime-r1 D29). */
+/** What labels a transcript row: the coach mode of the turn and the run clock of its rows (INV-CONV-010). */
 export type TranscriptLabel = { mode: CoachMode; at: Date };
 
 export type AppendRunMessagesInput = {

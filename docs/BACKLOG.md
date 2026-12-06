@@ -381,10 +381,6 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 - [ ] voice-transcription run-3 advisories: `getFileStream` pipes through `pump`, so any download failure surfaces as ERR_STREAM_PREMATURE_CLOSE and is retried, and a non-2xx file answer is base64-encoded as audio; `isNetworkError` matches codes inside messages and every EFATAL; retry tests use real timers and do not assert the give-up text; the error text after the threaded quote is sent unthreaded; `route-error.unit.test.ts` describe has no id. Source: voice-transcription review run 3 (2026-09-27).
 - [ ] Voice test hygiene: `handlers.voice.unit.test.ts:231` name claims the 3500 cut but asserts only expandable (unused `chatId`); the split fixture's reply alone exceeds 4096; AC ids only in header comments of `voice.route.unit.test.ts`/`voice.unit.test.ts`. Source: voice-transcription review A12/A13/A14 (2026-09-27).
 
-## fact-provenance close-out review advisories (2026-09-27)
-
-- [ ] The facts job's verbatim-quote rule (plan `claude-runtime-r1-workout` D13: an operation is kept only when its quote is a substring of a user message of the session) has no BR-*/INV-* id; candidate home `docs/domain/user.spec.md`. Source: fact-provenance review R4 (2026-09-27); restated for the SDK runtime 2026-12-06.
-
 ## fact-verification close-out review advisories (2026-09-28)
 
 - [ ] `manage_fact` (live path) stores no quote: the tool's context does not carry the current user message, so `user_facts.evidence` stays NULL for conversational facts (`infra/agent/ops/manage-fact.op.ts`). Needs the message threaded into the tool scope. Source: fact-verification Task 5 (2026-09-28); re-checked 2026-12-06.

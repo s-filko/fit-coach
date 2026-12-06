@@ -214,25 +214,27 @@ describe('Training Repositories – integration', () => {
       expect(completed?.durationMinutes).toBe(45);
     });
 
-    // D29: the service's clock, not the repository, decides the creation and activity moments; the repository stores
-    // the times it is given. `updatedAt` is row bookkeeping and stays the wall clock (not pinned here).
-    it('create stamps the given moment as creation and last activity', async () => {
-      const at = new Date('2030-01-01T10:00:00.000Z');
+    // The service's clock, not the repository, decides the creation and activity moments; the repository stores the
+    // times it is given. `updatedAt` is row bookkeeping and stays the wall clock (not pinned here).
+    describe('INV-TRAINING-007 — workout timestamps come from the injected app clock', () => {
+      it('create stamps the given moment as creation and last activity', async () => {
+        const at = new Date('2030-01-01T10:00:00.000Z');
 
-      const session = await sessionRepo.create(testUserId, { planId }, at);
+        const session = await sessionRepo.create(testUserId, { planId }, at);
 
-      const stored = (await sessionRepo.findById(session.id))!;
-      expect(stored.createdAt.getTime()).toBe(at.getTime());
-      expect(stored.lastActivityAt?.getTime()).toBe(at.getTime());
-    });
+        const stored = (await sessionRepo.findById(session.id))!;
+        expect(stored.createdAt.getTime()).toBe(at.getTime());
+        expect(stored.lastActivityAt?.getTime()).toBe(at.getTime());
+      });
 
-    it('updateActivity stamps the given moment as last activity', async () => {
-      const session = await sessionRepo.create(testUserId, { planId }, new Date('2030-01-01T10:00:00.000Z'));
-      const at = new Date('2030-01-01T11:30:00.000Z');
+      it('updateActivity stamps the given moment as last activity', async () => {
+        const session = await sessionRepo.create(testUserId, { planId }, new Date('2030-01-01T10:00:00.000Z'));
+        const at = new Date('2030-01-01T11:30:00.000Z');
 
-      await sessionRepo.updateActivity(session.id, at);
+        await sessionRepo.updateActivity(session.id, at);
 
-      expect((await sessionRepo.findById(session.id))!.lastActivityAt?.getTime()).toBe(at.getTime());
+        expect((await sessionRepo.findById(session.id))!.lastActivityAt?.getTime()).toBe(at.getTime());
+      });
     });
 
     it('should find recent sessions by user', async () => {

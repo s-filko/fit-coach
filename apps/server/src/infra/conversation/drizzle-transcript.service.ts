@@ -7,7 +7,7 @@ import type {
   TranscriptPort,
 } from '@domain/conversation/ports';
 
-/** The label columns of a turn row: the turn's mode and the run clock (D29). */
+/** The label columns of a turn row: the turn's mode and the run clock (INV-CONV-010). */
 type LabelColumns = { mode: CoachMode; createdAt: Date };
 
 function labelColumns(label: TranscriptLabel): LabelColumns {

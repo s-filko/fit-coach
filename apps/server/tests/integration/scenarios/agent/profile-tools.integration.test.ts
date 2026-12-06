@@ -14,9 +14,8 @@ import { completeRegistrationOp, saveProfileOp } from '@infra/agent/ops/profile.
 import { buildProfileTools } from '@infra/agent/tools/profile-tools';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 
+import { callTool, schemaText } from '../../../helpers/mcp-tools';
 import { createTestUserData } from '../../../shared/test-factories';
-
-import { callTool, schemaText } from './tool-call';
 
 describe('profile tools (AC-CR1-11a)', () => {
   const userRepo = new DrizzleUserRepository();

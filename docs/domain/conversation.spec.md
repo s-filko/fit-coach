@@ -8,7 +8,7 @@ Domain: Conversation
 Terms
 - CoachMode: `onboarding` | `coach` | `workout` — derived from the user's state on every turn (`deriveMode`); picks the system prompt, `<context>` and toolset.
 - AgentSession: one SDK session (`agent_sessions`, id = SDK session id); the model's memory between turns, resumed by id.
-- EpisodeNote: the five lists a closed session leaves (topics, decisions, userState, trainingFeedback, openItems).
+- EpisodeNote: the four lists a closed session leaves (topics, decisions, trainingFeedback, openItems). What the user is like (injuries, preferences, constraints) is not a note list: it lives in user facts and their lifecycle (userState removed 2026-12-06, LC-05).
 - Transcript: append-only `conversation_turns`, one row per message, labelled with the turn's mode and run clock.
 - Run: one coach turn — one `conversation_runs` row with mode, agent session, tokens, cost, outcome.
 
@@ -18,6 +18,7 @@ Invariants
 - INV-CONV-007: The domain knows nothing about the SDK; the runtime's MCP server is opaque to it (`CoachRuntime<TMcpServer>`).
 - INV-CONV-008: The toolset of a turn is fixed by its mode in one place (`infra/agent/coach-mcp-server.ts`), and no tool schema carries a user id. onboarding: `save_profile`, `complete_registration`, fact tools; coach: `save_profile`, fact tools, `search_exercises`, `save_plan`, `get_plan`, `start_workout`, set tools; workout: set tools, `get_today`, `search_exercises`, `finish_workout`, fact tools, `set_place`, `save_profile`. Set-writing tools act only on the active workout closed over in workout mode, or, in coach mode, on a `workoutId` resolved among the authenticated user's own `in_progress` or `completed` workouts — any other id is "not found" and changes nothing.
 - INV-CONV-009: A coach turn's dialogue history is its agent session alone; no coach turn prompt is built from `conversation_turns`. The close jobs read the closed session's transcript rows as their input [BR-CONV-022].
+- INV-CONV-010: A coach turn, its tools and the session close jobs read time only from the one app clock defined in the composition root (shared with INV-TRAINING-007): transcript and run rows, agent-session activity, stale and rollover decisions, job latency (defined 2026-12-06).
 
 Business Rules
 - BR-CONV-019: An unfinished registration → `onboarding`; otherwise a workout in progress → `workout`; otherwise `coach` [INV-CONV-006].

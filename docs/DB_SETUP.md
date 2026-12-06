@@ -143,7 +143,7 @@ CREATE TABLE agent_sessions (
   last_turn_at TIMESTAMP NOT NULL,
   closed_at TIMESTAMP,
   close_reason agent_session_close_reason,
-  note JSONB,                                -- the episode note (five lists); null until the note job ran, and for `cleared`
+  note JSONB,                                -- the episode note (four lists); null until the note job ran, and for `cleared`
   jobs_finished_at TIMESTAMP,
   jobs_error TEXT
 );
