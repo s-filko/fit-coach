@@ -2653,3 +2653,23 @@ in no prompt, context block or tool reply of the runtime, so the source is the m
 ### Next step
 
 `prompt-doctor` once the rate is measured on the plan scenarios (≥ 3 runs); one fault class per change.
+
+## BUG-066 — A coach reply occasionally uses Markdown bold instead of Telegram HTML
+
+**Status:** Open
+**Severity:** Low (raw `**` shows in Telegram, which receives replies with parse_mode HTML)
+**Found during:** claude-runtime-r1 live harness runs 2026-12-06 (reports `t10b/full`, `t10b/full2`, scenario `lc-03-review-date`)
+**Component:** coach replies (agent runtime, model `sonnet`, effort low); `apps/bot/handlers.ts` sends text as HTML
+
+### Description
+
+A reply with bulleted advice started its items with `**…**` while bolding other spans with `<b>`. Measured rate:
+2 of 249 replies over two full live runs; 0 of 72 in 24 isolated runs of the same scenario; 0 of 21 offline replays of
+the exact request. Prompt-doctor investigation 2026-12-06 found no span of the request that causes it: the failing and
+passing requests are identical apart from the NOW time; removing the `(**bold**)` example from the formatting
+directive did not move the rate (0 of 20 either way). Classified as model sampling.
+
+### Next step
+
+Count `**` in every full live run. Act only when the rate becomes measurable. Converting Markdown to HTML in code
+before sending is a substitution and needs an owner decision (no-fallbacks rule).
