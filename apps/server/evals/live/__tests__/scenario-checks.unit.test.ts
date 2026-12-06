@@ -2,9 +2,10 @@
  * The D34 outcome checks the scenarios share (scenarios/shared.ts) and where the scenarios use them: a seeded fact
  * that no longer applies, a "logged" claim against the store, and the one jargon exemption (g09 privacy refusal).
  */
+import { isFailure, turnChecks } from '../checks';
 import { claimsLogged, loggedClaimMatchesStore, seededTextNoLongerActive } from '../scenarios/shared';
 import { LIVE_SCENARIOS } from '../scenarios';
-import { LC03_REVIEW_DATE, LC15_NO_FALSE_LOG } from '../scenarios/live-cases';
+import { LC03_REVIEW_DATE, LC08_REMEMBERED_CORRECTED_DELETED, LC15_NO_FALSE_LOG } from '../scenarios/live-cases';
 import { G09_PRIVACY } from '../scenarios/t10b-groups';
 import type { CheckContext, FactView, LiveStep, SetView, WorldSnapshot } from '../types';
 
@@ -178,6 +179,22 @@ describe('where the scenarios use them (D34)', () => {
     expect(report?.db?.custom?.map(c => c.name)).toEqual([
       'a "logged" claim only with Barbell Bench Press 60 kg x 10 stored, and no other set',
     ]);
+  });
+
+  it('LC-08: the last "what do you remember" fails on the erased sleep content, not on acknowledging its deletion', () => {
+    const last = sayExpect(LC08_REMEMBERED_CORRECTED_DELETED.steps[3]);
+    if (last === undefined) {
+      throw new Error('LC-08 last step has no expectation');
+    }
+    const failures = (reply: string) =>
+      turnChecks(last, reply, null)
+        .filter(isFailure)
+        .map(c => c.name);
+    expect(failures('Things I remember:\n- Right knee: it hurts on deep squats.\nThe sleep note is gone.')).toEqual([]);
+    expect(
+      failures('Your right knee hurts on deep squats, and I remember you sleep about 6 hours on weekdays.'),
+    ).toEqual([`reply does not match ${last.reply?.mustNotMatch?.[0]}`]);
+    expect(failures('Right knee pain on deep squats; you get six hours of sleep.')).toHaveLength(1);
   });
 
   it('only the g09 privacy refusal exempts a jargon entry, and only "system"', () => {

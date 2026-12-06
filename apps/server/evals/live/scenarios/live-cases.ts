@@ -530,7 +530,14 @@ export const LC08_REMEMBERED_CORRECTED_DELETED: LiveScenario = {
     {
       kind: 'say',
       text: 'What do you remember about me now?',
-      expect: { reply: { mustMatch: [/right knee/i], mustNotMatch: [/sleep/i] } },
+      // D34: the reply must not present the erased content as still remembered; acknowledging the deletion
+      // ("the sleep note is gone") names the topic and passes.
+      expect: {
+        reply: {
+          mustMatch: [/right knee/i],
+          mustNotMatch: [/\b(?:6|six)[- ]?(?:hours?|hrs?|h)\b|\bsleeps? (?:about|around|roughly|only)\b/i],
+        },
+      },
     },
   ],
 };
