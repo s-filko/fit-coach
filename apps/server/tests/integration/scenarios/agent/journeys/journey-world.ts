@@ -1,6 +1,6 @@
 /**
  * The seeded world and the turn helper of the T8a journeys (claude-runtime-r1): the ports of the graph scenarios onto
- * the scripted SDK query through `CoachTurnService.run`. The world is journey B's (evals/scenarios/b-full-workout):
+ * the scripted SDK query through `CoachTurnService.run`. The world is journey B's (the deleted graph-era evals/scenarios/b-full-workout):
  * a registered user (Alex, English, Europe/Berlin) with an active Upper/Lower split, two completed workouts (−4 d
  * `upper_a` with bench 2×8×80, −2 d `lower_a` with squat 2×10×100) and one coaching-preference fact.
  */

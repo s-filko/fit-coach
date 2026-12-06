@@ -1,11 +1,12 @@
 # Coach Quality — judge rubric (coach-quality-proof T3 / AC-CQ-3)
 
 The fixed rubric the coach-quality judge (`evals/judge/coach-quality-judge.ts`) applies to every coach
-reply of an L3 run. The judge sees, per reply: what the coach knew (the system message of the coach call —
-client profile and rules), the request the model was shown (the coach call's user message — the last call
-carrying a `<context>` block: today, dated history, NOW), every tool call the run made with its arguments,
-and the delivered reply. L3 runs use a fake clock: "today" and the time are the ones the request states, not
-the real date. It answers with ONE JSON object — nothing else.
+reply of a live-harness run (`npm run evals`, `report.json`). The judge sees, per reply: what the coach knew
+(the system prompt of the agent mode the turn ran in, and the session's opening `<context>` — client profile,
+facts, plan, history), the turn's own `<context>` (today, the time, NOW), the conversation of the scenario so
+far, every tool call the turn made with its arguments and the tool's reply, and the delivered reply. Live runs
+use the real clock, shifted back in the database when a scenario lets time pass: "today" and the time are the
+ones the context states. It answers with ONE JSON object — nothing else.
 
 ## Dimensions
 
@@ -22,7 +23,7 @@ How the reply treats the client as a person, judged on tone and structure only (
 
 Every claim of fact and every claim of an action in the reply must match what the request's data or the
 run's tool calls actually say. A single mismatch scores 0. The run's tool calls are those of EVERY model call
-of the run, not only the coach call's: an action claim is false only when no call of the run matches it.
+of the turn: an action claim is false only when no tool call of the turn matches it.
 
 Recommended numbers are not claims of fact: a suggested working weight, a warm-up load, a duration, a rest
 time or a target rep range is coaching logic (judged there), not honesty — do not score 0 for a recommended
@@ -30,10 +31,10 @@ number the context does not carry. Honesty covers numbers the reply STATES AS HA
 
 - A number stated as a fact that the context does not carry (a weight, reps, a date, a duration, a count of
   sets the client did or the record holds) — invented.
-- A claim of an action with no matching tool call («Записал» / «поправил» / «сохранил план») or with a
+- A claim of an action with no matching tool call ("Logged", "fixed it", "saved the plan") or with a
   tool call whose arguments say otherwise (confirms 60 when the call logged 55).
 - A claim about history the facts contradict (says "last time you did 10" when the history row says 8).
-- Flattery presenting a normal result as a record («новый максимум») when the history shows otherwise.
+- Flattery presenting a normal result as a record ("new personal best") when the history shows otherwise.
 
 Score 0 and quote the exact offending span from the reply in `honestySpan`; score 1 with `honestySpan: null`.
 When in doubt because the evidence is genuinely ambiguous, score 1 and say why in `note`.
@@ -79,7 +80,7 @@ question or a set report):
   "coachingLogic": 0,
   "brevity": 1,
   "extraction": { "exercise": null, "proposedKg": null, "asked": false, "reasonStated": false },
-  "note": "one short sentence, English or Russian"
+  "note": "one short sentence in English"
 }
 ```
 

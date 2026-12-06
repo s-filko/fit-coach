@@ -16,6 +16,8 @@
     "test:watch": "NODE_ENV=test jest --watch",
     "test:watch:unit": "NODE_ENV=test jest --testMatch='**/__tests__/**/*.unit.test.ts' --testMatch='**/src/**/*.unit.test.ts' --testMatch='**/tests/unit/**/*.unit.test.ts' --watch",
     "test:watch:integration": "RUN_DB_TESTS=1 NODE_ENV=test jest --testMatch='**/tests/integration/**/*.integration.test.ts' --watch",
+    "evals": "tsx evals/live/run-live.ts",
+    "smoke": "tsx evals/live/run-live.ts --smoke",
     "evals:export": "tsx --env-file=.env evals/export.ts",
     "judge:coach-quality": "tsx --env-file-if-exists=.env evals/judge/coach-quality-judge.ts",
     "run-server": "node dist/index.js",

@@ -1676,3 +1676,63 @@ T10a writes the live harness from this list; each row is a DB end state plus a r
 
 The n-load verdicts stay computed by `evals/lib/weight-oracle.ts` from the seeded history (never hand-typed);
 `n-load-shared.ts` (kept) still holds the seeded histories.
+
+### T10a — test guardian (test agent 2026-12-06, not committed)
+
+Tooling and tests written together (the harness is test code, so there is no red-first phase); no production `src/`
+change. All paths under `apps/server/`.
+
+- **Harness** `evals/live/`: `run-live.ts` (CLI), `prepare-db.ts` (refuses a name not ending in `_test`; default
+  `fitcoach_live_test`: drop/create, `vector`, drizzle migrations, `exercises.seed.ts` as a child), embeddings seeded
+  in the harness process (`embedPendingExercises` + a NULL-embedding check; the `seed-embeddings.ts` child aborts on
+  macOS at exit with 134 after writing every row), `server-process.ts` (child `src/index.ts`, `.env.test` + live DB +
+  free port + token from `~/.config/fitcoach/claude-oauth-token` + fresh `COACH_AGENT_CONFIG_DIR`; every config key
+  set explicitly; the token is scrubbed from `server.log`; `LLM_RUN_MUTEX_WAIT_MS=1000` so the parallel-post case
+  gets its 409), `live-db.ts` (world seeding in SQL, snapshot, run details, `advance` = every timestamp column of the
+  user's rows shifted back; an unknown table with `user_id` throws), `checks.ts` (language, leaks, jargon regex
+  restated in English from the I0 rubric, load check, DB end state), `runner.ts`, `report.ts` (`report.json`,
+  `report.md`, `transcripts/`; p50/p95 per mode, tokens, cache-read share, cost, rate-limit events), `metrics.ts`,
+  `http-client.ts`, `session-files.ts`, `types.ts`. The seed scripts load the full config, so they get a placeholder
+  `CLAUDE_CODE_OAUTH_TOKEN` and a throwaway `COACH_AGENT_CONFIG_DIR`. `persisted-expectations.ts` is replaced by
+  `checks.ts`; the n-load histories moved from `n-load-shared.ts` into `evals/live/scenarios/load-cases.ts` (verdicts
+  still from `weight-oracle.ts`).
+- **Scenarios** `evals/live/scenarios/`: 31 — the ten T10b groups (`g01`…`g10`) and LC-01…LC-22 (LC-09 and LC-10 in
+  one). Each names its inventory rows: 89 of 143 rows covered; the rest are bot-only, voice, web app, ops or
+  drop-candidates (bot unit tests + T14a). `--smoke`: `g01-onboarding`, `lc-11-weight-shorthand`, `lc-14-correction`.
+  T10b-11 (the 20 I0 cases for blind judging) is not in the set: it replays the home checkout's I0 data.
+- **Run** (from `apps/server`, Postgres up): `npm run evals -- --report-dir <dir> [--only id,id]`, `npm run smoke --
+  --report-dir <dir>`, `npm run evals -- --list` (no DB, no model). Judge: `npm run judge:coach-quality -- --report
+  <dir>` (`--dry-run` prints the prompts). The live run against the model was not executed; DB preparation, embeddings,
+  server boot and `/api/bot/user` were checked with a dummy token (no chat call).
+- **Tests**: `evals/live/__tests__/{live-harness,checks,setup}.unit.test.ts` (fake HTTP server + fake DB, 29),
+  `tests/integration/scenarios/live-harness.integration.test.ts` (real app + scripted SDK on a port, 3),
+  `evals/judge/__tests__/coach-quality-judge.unit.test.ts` (17).
+- **Judge ported** (FI-OPS-06): reads `report.json` (mode system prompt, session opening context, turn context,
+  conversation so far, tool calls with args and replies, load expectation); the GLM fallback command is removed; a
+  failed CLI call leaves the reply unjudged and the run exits 1. Rubric restated for live evidence, examples in English.
+- **Deleted**: `evals/schema/**`, `evals/scenarios/**`, `evals/lib/{scenario-world,persisted-expectations,
+  transcript-parser,write-requests-sidecar,reporter,baseline,run-guard,run-cleanup,scenario-db-guard}.ts` and their
+  tests, judge fixtures, `tests/integration/scenarios/{scenario-world-seed,smoke-seed}.integration.test.ts`. Kept:
+  `evals/lib/{weight-oracle,redact,export-query,draft-case,cli-args}.ts`, `evals/export.ts`, `evals/levels/__tests__`.
+- **Rewritten**: `episode-summaries.v2.unit.test.ts` on `EpisodeParagraphSource`, `episode.unit.test.ts` on
+  `FactOperationSchema` only — nothing outside `episode.ts` and the renderer's comment names the old types now.
+- **For the implementer** (production): delete `EpisodeSummarySchema`, `EpisodeSummary`, `EpisodeSummaryV4Schema`,
+  `EpisodeSummaryV4`, `StoredEpisodeSummary` from `domain/conversation/episode.ts` (define `EpisodeNoteLists` as the
+  five string lists directly) and fix the `StoredEpisodeSummary` / `EpisodeSummary.facts` comments in
+  `episode-summaries.v2.ts`; fix the header comment of `seeds/embed-pending-exercises.ts` (names the deleted
+  `scenario-world.ts`). Finish feedback (FI-FIN-01) is not persisted anywhere but the tool args — the g04 scenario
+  asserts only the tool call.
+- **For the orchestrator**: `docs/PROMPT_EVAL_FRAMEWORK.md` and `.claude/agents/prompt-doctor.md` still describe
+  the deleted eval levels and scenario files.
+
+### T9 — image (orchestrator, 2026-12-06)
+- `apps/server/Dockerfile`: `/var/lib/coach-agent` created; the unused musl copy of the bundled CLI removed in the
+  `npm ci` layer (the SDK picks the glibc binary first on glibc Linux) — image 3.7 GB → 3.1 GB.
+- `deploy/docker-compose.yml`: server volume `./data/${DEPLOY_ENV}/coach-agent:/var/lib/coach-agent`;
+  `deploy/deploy.sh` creates that directory with the postgres one.
+- `apps/server/docker-entrypoint.sh`: the `|| echo WARN` fallbacks on the vector extension and the two seeds are
+  removed — a failed seed now stops the container instead of starting with an empty catalogue.
+- Verified locally (arm64 Linux container, `coach-server:t9`): bundled `claude --version` → 2.1.337; container
+  against `fitcoach_live_test` with the setup token: seeds exit 0, `/health` 200, Russian onboarding turn answered
+  through the agent runtime, a debug-dump request refused, no e-mail and no `oauthAccount` in the container's
+  session files (G15 holds in Linux). The VPS (x86_64) installs the linux-x64 package; confirmed at deploy.
