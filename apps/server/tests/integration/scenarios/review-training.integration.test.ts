@@ -23,7 +23,7 @@ import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session.repository';
 import { users, workoutSessions } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
 const BENCH = 'Barbell Bench Press';
@@ -37,7 +37,7 @@ describe('training persistence — exerciseName logging and one active session (
   const createdUserIds: string[] = [];
 
   beforeAll(async () => {
-    const wiring = buildRealTrainingService();
+    const wiring = buildRealTrainingService({ now: wallClock });
     ({ service, userRepo, sessionRepo } = wiring);
 
     const all = await wiring.exerciseRepo.findAll();
@@ -195,7 +195,7 @@ describe('training persistence — exerciseName logging and one active session (
       const blindRepo = Object.assign(Object.create(sessionRepo) as WorkoutSessionRepository, {
         findActiveByUserId: async () => null,
       });
-      const { service: blindService } = buildRealTrainingService({ sessionRepo: blindRepo });
+      const { service: blindService } = buildRealTrainingService({ now: wallClock, sessionRepo: blindRepo });
       await blindService.beginSession(a.id);
 
       const loser = await blindService.beginSession(b.id).catch((err: unknown) => err);

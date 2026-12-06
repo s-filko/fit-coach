@@ -16,7 +16,7 @@ const BASE_SUMMARY: EpisodeParagraphSource = {
   },
 };
 
-describe('episodeParagraph — the five lists of an episode note', () => {
+describe('AC-CR1-6b — episodeParagraph — the five lists of an episode note', () => {
   it('renders the label, the relative date and the non-empty lists in a fixed order', () => {
     expect(episodeParagraph(BASE_SUMMARY, NOW, 'UTC')).toBe(
       'coach (yesterday): Topics: training plan discussed. Decisions: upper/lower split, 3 sessions per week. ' +

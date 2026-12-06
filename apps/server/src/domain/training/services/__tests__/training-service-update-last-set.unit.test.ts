@@ -16,7 +16,7 @@ const setup = (setData: SessionSet['setData']) => {
   return { trainingService, mockSessionSetRepo, mockExerciseRepo };
 };
 
-describe('TrainingService.updateSet — weight on a reps-only set', () => {
+describe('AC-CR1-3 — TrainingService.updateSet — weight on a reps-only set', () => {
   it('converts functional_reps to a strength set when a weight is given', async () => {
     const { trainingService, mockSessionSetRepo } = setup({ type: 'functional_reps', reps: 12 });
 

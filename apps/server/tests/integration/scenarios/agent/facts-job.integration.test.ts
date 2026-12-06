@@ -42,7 +42,7 @@ const JOB_MODEL = 'job-model-under-test';
 type FactRow = typeof userFactsTable.$inferSelect;
 
 describe('facts job (AC-CR1-12c)', () => {
-  const { userRepo } = buildRealTrainingService();
+  const { userRepo } = buildRealTrainingService({ now: () => NOW });
   const userFacts = new UserFactsRepository();
 
   const newUser = async (label: string): Promise<string> =>

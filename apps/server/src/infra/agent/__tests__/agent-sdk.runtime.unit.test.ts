@@ -272,6 +272,8 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       processEnv?: NodeJS.ProcessEnv;
       configDir?: string;
       getSessionInfo?: AgentSessionInfoFn;
+      /** Thrown by the stream after the last scripted message, as the SDK does when the CLI process dies. */
+      failWith?: Error;
     } = {},
   ) {
     const calls: Call[] = [];
@@ -282,6 +284,9 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         for (const [i, m] of messages.entries()) {
           clock = arrival(i);
           yield m;
+        }
+        if (opts.failWith) {
+          throw opts.failWith;
         }
       })();
     }) as unknown as AgentQueryFn;
@@ -901,6 +906,98 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       expect(err).not.toBeInstanceOf(AgentLimitError);
       expect(err).not.toBeInstanceOf(AgentUnavailableError);
       expect((err as Error).message).toMatch(/non-empty/);
+    });
+
+    /**
+     * INV-LLM-008 (amended in ADR-0014), AC-CR1-8a "Failure: partial events persisted": EVERY failure of `run` carries
+     * the events completed before it, not only a limit, an outage or the timeout, so the turn service stores the
+     * completed calls and tool results. Expected contract (modelled on `AgentJobError`): `AgentRunError extends Error`
+     * in `@domain/conversation/ports` (coach-runtime.ports.ts), `name === 'AgentRunError'`, constructor
+     * `(message, events)`, `readonly events: CoachTurnEvent[]`. Message: an Error thrown inside (the CLI stream) →
+     * starts with `<its class>: <its message>`; a result-subtype failure → the result's error text. Asserted by `name`
+     * and shape so this file compiles before the class exists.
+     */
+    describe('any other failure is an AgentRunError with the completed events (INV-LLM-008, AC-CR1-8a)', () => {
+      const expectRunError = (err: unknown, message: RegExp, events: CoachTurnEvent[]): void => {
+        expect(err).toBeInstanceOf(Error);
+        expect(err).not.toBeInstanceOf(AgentLimitError);
+        expect(err).not.toBeInstanceOf(AgentUnavailableError);
+        expect((err as Error).name).toBe('AgentRunError');
+        expect((err as Error).message).toMatch(message);
+        expect((err as { events?: unknown }).events).toEqual(events);
+      };
+      /** The SDK's error result (no `result` text, `errors` instead). */
+      const errorResult = (subtype: string, errors: string[]): Msg =>
+        success({ subtype, is_error: true, result: undefined, errors, usage: usage({ input: 1000, output: 40 }) });
+
+      it.each([
+        ['error_max_turns', 'Reached maximum number of turns (8)'],
+        ['error_during_execution', 'MCP tool call failed'],
+      ] as const)('an %s result after a completed tool call', async (subtype, detail) => {
+        const { rt } = build([...before, errorResult(subtype, [detail])]);
+
+        const err = await failureOf(rt.run(turn()));
+
+        // A result-subtype failure: the message carries the result's error text.
+        expectRunError(err, new RegExp(detail.replace(/[()]/g, '\\$&')), partial);
+      });
+
+      it('an invalid request after a completed tool call', async () => {
+        const { rt } = build([
+          ...before,
+          ...apiError('invalid_request', 'messages: text content blocks must be non-empty'),
+        ]);
+
+        const err = await failureOf(rt.run(turn()));
+
+        expect((err as { events?: CoachTurnEvent[] }).events?.slice(0, 2)).toEqual(partial);
+        expectRunError(err, /non-empty/, (err as { events: CoachTurnEvent[] }).events);
+      });
+
+      it('the CLI process exiting mid-turn, after a completed tool call', async () => {
+        const { rt } = build(before, { failWith: new Error('Claude Code process exited with code 1') });
+
+        const err = await failureOf(rt.run(turn()));
+
+        // A cause thrown inside: the message starts with its class and message.
+        expectRunError(err, /^Error: Claude Code process exited with code 1/, partial);
+      });
+
+      it('a stream that ends without a result after a completed tool call', async () => {
+        const { rt } = build(before);
+
+        const err = await failureOf(rt.run(turn()));
+
+        expectRunError(err, /without a result/, partial);
+      });
+
+      it('a tool_result for an unknown tool_use id after a completed tool call', async () => {
+        const { rt } = build([...before, toolResult('zzz', 'x')]);
+
+        const err = await failureOf(rt.run(turn()));
+
+        expectRunError(err, /zzz/, partial);
+      });
+
+      it('a success result whose usage does not add up, with every call of the turn', async () => {
+        const { rt } = build([
+          ...before,
+          ...apiCall('msg_2', [text('Logged.')], { input: 2, output: 9 }),
+          success({ usage: usage({ input: 1002, output: 50 }) }),
+        ]);
+
+        const err = await failureOf(rt.run(turn()));
+
+        expect((err as Error).name).toBe('AgentRunError');
+        expect((err as Error).message).toMatch(/usage/i);
+        const events = (err as { events?: CoachTurnEvent[] }).events ?? [];
+        expect(events.slice(0, 2)).toEqual(partial);
+        expect(events.map(e => (e.kind === 'assistant' ? e.messageId : e.kind))).toEqual([
+          'msg_1',
+          'tool_result',
+          'msg_2',
+        ]);
+      });
     });
   });
 

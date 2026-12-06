@@ -12,14 +12,14 @@ const log = createLogger('training-tools');
 
 export async function finishWorkoutOp(
   deps: { trainingService: ITrainingService },
-  ctx: { userId: string; sessionId: string },
+  ctx: { userId: string; sessionId: string; now: Date },
   input: { feedback?: string },
 ): Promise<ToolOutcome> {
   const { trainingService } = deps;
-  const { userId, sessionId } = ctx;
+  const { userId, sessionId, now } = ctx;
   try {
     const currentSession = await trainingService.getSessionDetails(sessionId);
-    const stale = currentSession ? isStale(currentSession, new Date()) : false;
+    const stale = currentSession ? isStale(currentSession, now) : false;
     // BUG-043: completeSession clamps completedAt to startedAt.
     const completedAt = stale && currentSession ? lastActivityOf(currentSession) : undefined;
     const session = await trainingService.completeSession(sessionId, undefined, completedAt);
@@ -27,7 +27,7 @@ export async function finishWorkoutOp(
 
     log.info(
       {
-        audit: 'finish_training',
+        audit: 'finish_workout',
         userId,
         sessionId,
         durationMinutes: duration,
@@ -42,7 +42,7 @@ export async function finishWorkoutOp(
     return ok(`Session completed in ${duration} min.${feedbackNote}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
-    log.error({ err, sessionId }, 'finish_training failed');
+    log.error({ err, sessionId }, 'finish_workout failed');
     return llmError(message);
   }
 }

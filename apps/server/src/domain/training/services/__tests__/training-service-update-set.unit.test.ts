@@ -28,7 +28,7 @@ const setup = (weightMode: 'required' | 'none' = 'required') => {
   mockSessionSetRepo.update.mockImplementation(
     async (id, patch) => ({ ...sets.find(s => s.id === id)!, ...patch }) as SessionSet,
   );
-  return { trainingService, mockSessionSetRepo, mockExerciseRepo };
+  return { trainingService, mockSessionSetRepo, mockExerciseRepo, mockSessionRepo };
 };
 
 describe('AC-CR1-3 — TrainingService.updateSet', () => {
@@ -95,5 +95,55 @@ describe('AC-CR1-3 — TrainingService.updateSet', () => {
       trainingService.updateSet('session-1', '0b6c7c43-6a2e-4c1e-9d55-3f1a2b9e8c10', 1, { reps: 5 }),
     ).rejects.toThrow(/not found in session/);
     expect(mockSessionSetRepo.update).not.toHaveBeenCalled();
+  });
+});
+
+// updateSet and deleteSet share one session / exercise / set lookup: both refuse the same three ways, with the same
+// texts, and write nothing.
+describe('AC-CR1-3 — updateSet and deleteSet refuse alike (session, exercise, set)', () => {
+  const OTHER_EX = '0b6c7c43-6a2e-4c1e-9d55-3f1a2b9e8c10';
+  const methods = [
+    [
+      'updateSet',
+      (s: ReturnType<typeof setup>['trainingService'], ex: string, n: number) =>
+        s.updateSet('session-1', ex, n, { reps: 5 }),
+    ],
+    [
+      'deleteSet',
+      (s: ReturnType<typeof setup>['trainingService'], ex: string, n: number) => s.deleteSet('session-1', ex, n),
+    ],
+  ] as const;
+  const nothingWritten = (repo: ReturnType<typeof setup>['mockSessionSetRepo']): void => {
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.deleteById).not.toHaveBeenCalled();
+  };
+
+  it.each(methods)('%s: an unknown session is "Session not found"', async (_name, call) => {
+    const { trainingService, mockSessionSetRepo, mockSessionRepo } = setup();
+    mockSessionRepo.findByIdWithDetails.mockResolvedValue(null);
+
+    await expect(call(trainingService, EX_ID, 1)).rejects.toThrow(new Error('Session not found'));
+    nothingWritten(mockSessionSetRepo);
+  });
+
+  it.each(methods)('%s: an exercise not in the session names the exercise and the session', async (_name, call) => {
+    const { trainingService, mockSessionSetRepo } = setup();
+
+    await expect(call(trainingService, OTHER_EX, 1)).rejects.toThrow(
+      new Error(`Exercise ${OTHER_EX} not found in session session-1`),
+    );
+    nothingWritten(mockSessionSetRepo);
+  });
+
+  it.each(methods)('%s: an unknown set number is SetNotFoundError', async (_name, call) => {
+    const { trainingService, mockSessionSetRepo } = setup();
+
+    const err = await call(trainingService, EX_ID, 9).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(SetNotFoundError);
+    expect((err as Error).message).toBe(`Set 9 not found for exercise ${EX_ID} in session session-1`);
+    nothingWritten(mockSessionSetRepo);
   });
 });

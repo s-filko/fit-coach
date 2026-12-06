@@ -7,7 +7,9 @@
 > superseded by S-0127), S-0042 and AC-0112 (`registrationComplete: true` in the response), S-0043 and AC-0113 (last
 > 20 turns in the prompt — superseded by S-0128), AC-0006 and AC-0007 (error bodies with a `message` — superseded by
 > AC-1425, AC-1426), AC-0114 (phase transitions create system notes). S-0040..S-0044 and AC-0110..AC-0113 are also
-> defined, with other meanings, in FEAT-0007 (planned, in force) and FEAT-0009 (retired there).
+> defined, with other meanings, in FEAT-0007 (planned, in force) and FEAT-0009 (retired there). The transcript
+> scenario written here as S-0044 on 2026-12-06 is renumbered S-0145 (2026-12-06), because FEAT-0007 owns S-0044;
+> S-0044 is not used in this file.
 
 ## User Story
 
@@ -35,7 +37,7 @@ and what we talked about, so that registration, planning, training and coaching 
 - **S-0127**: Given a user whose registration is not complete / with a workout in progress / otherwise, When a message arrives, Then the turn runs in `onboarding` / `workout` / `coach` mode, with no mode stored anywhere [BR-CONV-019]
 - **S-0128**: Given an open agent session within its rules, When the next message arrives, Then the turn resumes that session (the model has the earlier messages and tool results); after a rollover the new session's opening `<context>` carries the mode's data and the last three episode notes (coach) [BR-CONV-020][INV-CONV-009]
 - **S-0129**: Given a turn of the same user is running, When a second message arrives, Then it waits up to `LLM_RUN_MUTEX_WAIT_MS` and otherwise gets 409 `THREAD_BUSY` with no run row
-- **S-0044**: Given any turn, When it is processed, Then the user's message (before the runtime runs) and every assistant text, tool call and tool result (after) are stored in `conversation_turns` in order [INV-CONV-006][INV-LLM-010]
+- **S-0145**: Given any turn, When it is processed, Then the user's message (before the runtime runs) and every assistant text, tool call and tool result (after) are stored in `conversation_turns` in order [INV-CONV-006][INV-LLM-010]
 
 ## Acceptance Criteria
 

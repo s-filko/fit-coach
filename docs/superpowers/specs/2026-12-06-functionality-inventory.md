@@ -9,7 +9,8 @@
 
 - **Fate**: `KEEP` — same user-visible behaviour through the new runtime/tools; `REPLACED-BY <mechanism>` — the
   behaviour survives through a named proposal mechanism; `DROP-CANDIDATE` — exists only for the old runtime or is
-  explicitly deleted by the proposal (§ 5.5 / § 5.7). Nothing user-visible is dropped by this document; undecided
+  explicitly deleted by the proposal (§ 5.5 / § 5.7); `DROP` — deleted on this branch (every former `DROP-CANDIDATE`
+  row is `DROP` as of 2026-12-06). Nothing user-visible is dropped by this document; undecided
   items are listed in "Open questions for the owner".
 - **Where today**: paths relative to `apps/server/src/` unless they start with `bot/` (`apps/bot/`), `webapp/`
   (`apps/webapp/src/`), `scripts/`, `evals/`, `tests/` (all under `apps/server/`) or `deploy/`.
@@ -30,7 +31,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-BOT-03 | User is created/upserted on first contact (Telegram id, username, names, language code); id + profile language cached per sender; a 404 clears the cache and the next message re-registers | bot/handlers.ts:327 | bot:review-handlers, api/user.routes | KEEP | D10/T11: the server resolves the user from the Telegram id instead of a trusted `userId`; the bot-side cache may disappear, behaviour (auto-registration, self-heal) must not |
 | FI-BOT-04 | `/start` → coach greeting (sends `hi` to the coach; in onboarding it starts registration) | bot/handlers.ts:429 | scn/greeting-and-edit | KEEP | |
 | FI-BOT-05 | Plain text → coach reply | bot/handlers.ts:455 | api/chat.routes | KEEP | |
-| FI-BOT-06 | Replies are sent as Telegram HTML; on an entity-parse error the same text is re-sent as plain text | bot/handlers.ts:14 | none | KEEP | coach prompt keeps the Telegram-HTML formatting directive (`prompts/directives/formatting.telegram.v1.ts`) |
+| FI-BOT-06 | Replies are sent as Telegram HTML; on an entity-parse error the same text is re-sent as plain text | bot/handlers.ts:14 | none | KEEP | coach prompt keeps the Telegram-HTML formatting directive (`infra/ai/prompts/agent/directives.ts`) |
 | FI-BOT-07 | An empty coach reply is suppressed (nothing sent) | bot/handlers.ts:436 | none | KEEP | |
 | FI-BOT-08 | Typing indicator pulses every 5.5 s while a reply is pending, ceiling 420 s | bot/typing-keepalive.ts | bot:typing-keepalive | KEEP | ceiling tied to server `requestTimeout` |
 | FI-BOT-09 | Error replies per server error code (LLM_UNAVAILABLE, THREAD_BUSY, USER_NOT_FOUND, CORE_ERROR, unknown) in the profile language (ru/en) | bot/error-text.ts:58 | bot:error-text | KEEP | subscription limit exhaustion must map to a plain message (proposal § 2.2), never a silent switch |
@@ -59,7 +60,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-API-10 | Web-app routes authenticated by Telegram `initData` (HMAC + expiry) | app/middlewares/init-data.ts:128 | init-data.unit, middleware/auth | KEEP | |
 | FI-API-11 | `GET /api/app/profile` | app/routes/app/profile.routes.ts:25 | middleware/auth | KEEP | |
 | FI-API-12 | `GET /api/app/plan` active plan or null | app/routes/app/plan.routes.ts:11 | db/workout-plan.repository | KEEP | |
-| FI-API-13 | `GET /api/app/session/active`, `POST /session/start` (planning status), `PATCH /session/:id/plan` (reorder/delete), `POST /session/:id/begin` | app/routes/app/session.routes.ts:88 | svc/training.service | KEEP | depends on the `planning` status the proposal removes — open question 5 |
+| FI-API-13 | `GET /api/app/session/active`, `POST /session/start` (planning status), `PATCH /session/:id/plan` (reorder/delete), `POST /session/:id/begin` | app/routes/app/session.routes.ts:88 | svc/training.service | KEEP | the `planning` status stays for the web-app flow (BR-TRAINING-054) |
 | FI-API-14 | `POST /session/:id/complete`, `/skip`, `GET /session/:id`, `POST /session/:id/exercise`, `POST /session/:id/set`, `GET /session/history` | app/routes/app/session.routes.ts:162 | svc/training.service | DROP (D25) | deleted 2026-12-06 (T13d): no web-app caller; workout writes are coach tools (BR-TRAINING-052) |
 | FI-API-15 | Retired `POST /api/app/plan` and `POST /session/:id/recommend` answer 410 RETIRED | app/routes/app/session.routes.ts:304 | api/app-retired-endpoints | DROP (D25) | deleted 2026-12-06 (T13d): no caller |
 | FI-API-16 | `GET /health`, `GET /debug`; `/docs` Swagger UI; static web app under `/public/` | app/plugins/health.plugin.ts:8 | api/server | KEEP (`/health`, `/docs`, `/public/`); `GET /debug` DROP | `GET /debug` redirected to a page calling the non-existent `/api/debug/llm`; removed on this branch. Deploy health check uses `/health` |
@@ -100,7 +101,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-CHAT-06 | Greeting rules (first contact, after pause, with an open session) and name usage | infra/ai/prompts/directives/greeting.v1.ts | directives.v1.unit, scn/greeting-and-edit | KEEP | coach prompt |
 | FI-CHAT-07 | Fixed system notices: stale session closed → "Your training session has been completed…"; session lost → "could not be resumed" | infra/ai/messages/en.ts | catalog.unit | REPLACED-BY the coach's reply, with the auto-close fact in `<context>` (D25) | stale close: the coach context lists the workout as closed automatically (BR-TRAINING-011); lost session: closed as `missing`, a new one opens (BR-CONV-025) |
 | FI-CHAT-08 | Empty model reply → "I couldn't come up with a reply" text | infra/ai/messages/en.ts | catalog.unit | KEEP | |
-| FI-CHAT-09 | Tool-error budget exhausted → "Couldn't save the data after several attempts" | infra/ai/messages/en.ts | tool-executor.unit | DROP-CANDIDATE | error budgets deleted (§ 5.5); tool errors return to the model (G11) |
+| FI-CHAT-09 | Tool-error budget exhausted → "Couldn't save the data after several attempts" | infra/ai/messages/en.ts | tool-executor.unit | DROP | error budgets deleted (§ 5.5); tool errors return to the model (G11) |
 | FI-CHAT-10 | Coach cannot reveal other users' data; tools scoped to the caller | infra/ai/graph/state.ts | none | KEEP | tool closure over user id (G7) |
 | FI-CHAT-11 | Coach does not reveal the operator account or environment | — (new risk) | none | KEEP | G14/G15: `setup-token` + empty config dir; add a guard eval |
 
@@ -153,7 +154,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | ID | Capability | Where today | Tests | Fate | Notes |
 |---|---|---|---|---|---|
 | FI-EDIT-01 | Correct the last set of an exercise (weight, reps, RPE, feedback, cardio fields; add missing duration) | infra/ai/tools/update-last-set.tool.ts:22 | update-last-set.tool.unit, training-service-update-last-set.unit | REPLACED-BY `edit_set` by exercise + set number | |
-| FI-EDIT-02 | Correct any set by number in the current workout | domain/training/services/training.service.ts:535 | training-service-update-set.unit, scn/set-edit | KEEP | T3 (uncommitted in the worktree) |
+| FI-EDIT-02 | Correct any set by number in the current workout | domain/training/services/training.service.ts:535 | training-service-update-set.unit, scn/set-edit | KEEP | T3, `edit_set` |
 | FI-EDIT-03 | Delete the last N (1–10) sets of an exercise | infra/ai/tools/delete-last-sets.tool.ts:20 | delete-last-sets.tool.unit | REPLACED-BY `delete_set` (repeated per set) | |
 | FI-EDIT-04 | Delete a set by number | domain/training/services/training.service.ts:623 | scn/set-edit | KEEP | `delete_set` |
 | FI-EDIT-05 | Last finished workout: view its sets, add / update / delete a set; it stays finished; an exercise not in it is added | infra/ai/tools/edit-last-workout.tool.ts:90 | edit-last-workout.tool.unit, svc/edit-last-workout, training-service-edit-finished.unit, scn/review-training | REPLACED-BY `log_sets` / `edit_set` / `delete_set` with a past `sessionId` + `get_history` | today only the last finished workout; available in chat, planning, training |
@@ -167,7 +168,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-FIN-01 | Finish on the user's confirmation, with optional feedback; duration computed; completion never before start | infra/ai/tools/finish-training.tool.ts:19 | finish-training.tool.unit, session-timing.unit | KEEP | `finish_workout` |
 | FI-FIN-02 | Finishing a stale session stamps completion at the last activity | infra/ai/tools/finish-training.tool.ts:19 | finish-training.tool.unit | KEEP | |
 | FI-FIN-03 | Planned exercises never touched are recorded as skipped; in-progress exercises with no sets end skipped | domain/training/services/training.service.ts:738 | scn/bug-042-skipped-plan-items, training-service-finish-reconcile.unit | KEEP | |
-| FI-FIN-04 | Stale auto-close: an in-progress session idle > 2 h is closed (reason `timeout`, completed at last activity, reconciled) on the user's next message / session read, and the user is told | domain/training/services/training.service.ts:712 | scn/stale-session-autoclose, stale-session-autoclose.unit | KEEP | coach turn service calls it first (T8); fix `findTimedOut` loading all users (§ 3 debt) |
+| FI-FIN-04 | Stale auto-close: an in-progress session idle > 2 h is closed (reason `timeout`, completed at last activity, reconciled) on the user's next message / session read, and the user is told | domain/training/services/training.service.ts:712 | scn/stale-session-autoclose, stale-session-autoclose.unit | KEEP | the coach turn reads `getActiveSession`, which auto-closes first (BR-TRAINING-011); `findTimedOut` is per user |
 | FI-FIN-05 | Change today's place after start ("I'm in another gym today") | infra/ai/tools/set-session-place.tool.ts:24 | set-session-place.tool.unit | KEEP (D18, D25) | `set_place` workout tool; `start_workout` also takes the place |
 | FI-FIN-06 | After finishing, the conversation returns to normal coaching | infra/ai/graph/handlers/session-lifecycle.handler.ts:15 | scn/b-full-workout | REPLACED-BY derived mode + coach session rollover after a workout | |
 
@@ -208,11 +209,11 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 |---|---|---|---|---|---|
 | FI-MEM-01 | Conversation continues across messages within an episode (last turns verbatim) | infra/ai/graph/nodes/compact.ts:130 | chat-continuity.repro.unit | REPLACED-BY agent session `resume` (D2) | |
 | FI-MEM-02 | After a 3 h gap the previous episode is summarised; the last 3 summaries ride in context, so the coach recalls earlier conversations | infra/ai/prompts/blocks/episode-summaries.v2.ts:47 | episode-memory.integration.unit, episode-summaries.v2.unit | REPLACED-BY session rollover + episode note job, chat-only sessions included (D16) | last 3 notes in the coach `<context>` (BR-CONV-020, BR-CONV-022) |
-| FI-MEM-03 | Budget-driven compaction of long threads | infra/ai/context/budget.ts | compact.node.unit, compaction-deferral.unit | DROP-CANDIDATE | deleted (§ 5.7); runtime auto-compaction is the in-session net |
-| FI-MEM-04 | Course check: once-per-change model call producing a directive (current course, constraints, questions, suspect facts) | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit, course-check.graph.unit | DROP-CANDIDATE | deleted (plan D9); its fact effects are FI-FACT-07/08 |
+| FI-MEM-03 | Budget-driven compaction of long threads | infra/ai/context/budget.ts | compact.node.unit, compaction-deferral.unit | DROP | deleted (§ 5.7); runtime auto-compaction is the in-session net |
+| FI-MEM-04 | Course check: once-per-change model call producing a directive (current course, constraints, questions, suspect facts) | infra/ai/course-check/course-check.step.ts:93 | course-check.step.unit, course-check.graph.unit | DROP | deleted (plan D9); its fact effects are FI-FACT-07/08 |
 | FI-MEM-05 | Prompt caching across turns | infra/ai/context/cache-breakpoints.ts | prompt-cache-prefix.unit | REPLACED-BY runtime prompt cache (G3, 1 h TTL on subscription) | |
-| FI-MEM-06 | LangGraph checkpoint state per user | infra/ai/graph/conversation.graph.ts | conversation.graph.unit | DROP-CANDIDATE | tables dropped by migration (T13) |
-| FI-MEM-07 | Legacy summary import for old threads | infra/conversation/drizzle-summary.service.ts:75 | drizzle-summary.service.unit | DROP-CANDIDATE | old runtime only |
+| FI-MEM-06 | LangGraph checkpoint state per user | infra/ai/graph/conversation.graph.ts | conversation.graph.unit | DROP | tables dropped by migration (T13) |
+| FI-MEM-07 | Legacy summary import for old threads | infra/conversation/drizzle-summary.service.ts:75 | drizzle-summary.service.unit | DROP | old runtime only |
 
 ## 15. Background and scheduled behaviour (FI-BG)
 
@@ -220,7 +221,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 |---|---|---|---|---|---|
 | FI-BG-01 | No timers in the server: stale close and fact expiry run on the user's next turn | infra/ai/graph/nodes/prepare.node.ts:44 | review-prepare.unit | KEEP | turn service runs stale close first |
 | FI-BG-02 | Nightly prune of `llm_calls` payloads (owner-installed cron) | infra/db/scripts/prune-llm-calls.ts:102 | prune-llm-calls.unit, db/prune-llm-calls | KEEP | |
-| FI-BG-03 | Nightly prune of checkpoints; orphan checkpoint cleanup | infra/db/scripts/prune-checkpoints.ts:151 | prune-checkpoints.unit, db/prune-checkpoints | DROP-CANDIDATE | checkpointer deleted |
+| FI-BG-03 | Nightly prune of checkpoints; orphan checkpoint cleanup | infra/db/scripts/prune-checkpoints.ts:151 | prune-checkpoints.unit, db/prune-checkpoints | DROP | checkpointer deleted |
 | FI-BG-04 | Pre-deploy DB backup, migrations before start, health check | deploy/deploy.sh | none | KEEP | add agent config volume (T9, owner-gated) |
 
 ## 16. Audit trail (FI-AUD)
@@ -231,7 +232,7 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 | FI-AUD-02 | `conversation_runs`: one row per turn (phase, model, tokens incl. cache, latency, tool calls, outcome / error cause) | infra/conversation/drizzle-conversation-run.service.ts:4 | scn/run-error-cause, svc/conversation-run-cache-rollup | KEEP | audit importer from the SDK stream (T8) |
 | FI-AUD-03 | `llm_calls`: request, response, usage, latency, error per model call | infra/ai/llm-call-recorder.ts | svc/llm-call-recorder, llm-call-recorder.unit | REPLACED-BY audit importer, one row per API call, jobs included (D27) | INV-LLM-008; job rows carry `llm_calls.job` |
 | FI-AUD-04 | `prompt_blobs`: system prompts stored once by hash | infra/db/prompt-blobs.ts:17 | db/conversation-transcript-summary | REPLACED-BY system prompt hash per call (T8) | |
-| FI-AUD-05 | Cache-break attribution columns and warn log "Prompt cache break" | infra/ai/llm-call-recorder.ts | cache-break-attribution.unit, svc/cache-break-guard | DROP-CANDIDATE | provider breakpoint code deleted |
+| FI-AUD-05 | Cache-break attribution columns and warn log "Prompt cache break" | infra/ai/llm-call-recorder.ts | cache-break-attribution.unit, svc/cache-break-guard | DROP | provider breakpoint code deleted |
 | FI-AUD-06 | Raw HTTP request/response of every model call kept 14 days | not implemented (plan `raw-llm-exchange`, planned) | none | DROP (D24) | the raw HTTP request is not exposed by the SDK; `llm_calls` stores response, request id, input delta, usage (INV-LLM-008) |
 | FI-AUD-07 | `conversation_summaries` rows | infra/conversation/drizzle-summary.service.ts:54 | drizzle-summary.service.unit | REPLACED-BY episode notes (FI-MEM-02) | |
 
@@ -239,15 +240,15 @@ is reached outside the bot code. Message types handled: text, `/start`, `/clear_
 
 | ID | Capability | Where today | Tests | Fate | Notes |
 |---|---|---|---|---|---|
-| FI-OPS-01 | `npm run cache-report -- <userId> <from> <to>`: hit rate, cost split | scripts/cache-report.ts | svc/cache-report | KEEP | reads `llm_calls`; break classes go with FI-AUD-05 |
+| FI-OPS-01 | `npm run cache-report -- <userId> <from> <to>`: hit rate, cost split | scripts/cache-report.ts | svc/cache-report | KEEP | tokens from `llm_calls`, cost from `conversation_runs.cost_usd`; break classes went with FI-AUD-05 |
 | FI-OPS-02 | `npm run print-transcript -- --run/--session` | scripts/print-transcript.ts | svc/print-transcript, transcript-formatter.unit | KEEP | |
 | FI-OPS-03 | `npm run print-training-request`: offline print of the training request | scripts/print-training-request.ts | training-request.size.unit | REPLACED-BY print of the agent turn message (T6) | |
 | FI-OPS-04 | `scripts/probe-fact-verifier.ts` live verifier probe | scripts/probe-fact-verifier.ts | none | DROP (D13) | verifier deleted; the facts job's quote check is code |
-| FI-OPS-05 | `npm run evals` L0/L1/L3 scenarios, baselines, world seeding, DB assertions; `npm run smoke` | evals/run.ts | evals/levels/__tests__ | KEEP | runner rewired to the agent runtime (§ 5.6) |
+| FI-OPS-05 | `npm run evals` L0/L1/L3 scenarios, baselines, world seeding, DB assertions; `npm run smoke` | evals/run.ts | evals/levels/__tests__ | REPLACED-BY the live harness `evals/live` (`npm run evals`, `npm run smoke`) | `evals/run.ts`, the L0/L1/L3 levels and baselines deleted; the live harness runs scenarios against `fitcoach_live_test` with the real model |
 | FI-OPS-06 | `npm run judge:coach-quality` | evals/judge/coach-quality-judge.ts | none | KEEP | |
 | FI-OPS-07 | `npm run evals:export` redacted runs → draft cases | evals/export.ts | none | KEEP | reads the new audit rows |
-| FI-OPS-08 | `npm run evals:ledger` (Z.AI quota) and `backfill:sidecars` | evals/ledger.ts | none | DROP-CANDIDATE | provider-specific / graph request sidecars |
-| FI-OPS-09 | `npm run db:sync` user data between envs; `stamp-baseline` | infra/db/scripts/sync-user-data.ts | none | KEEP | `db:sync` copies conversation history — adjust to the new tables |
+| FI-OPS-08 | `npm run evals:ledger` (Z.AI quota) and `backfill:sidecars` | evals/ledger.ts | none | DROP | deleted (provider-specific quota ledger and graph request sidecars) |
+| FI-OPS-09 | `npm run db:sync` user data between envs; `stamp-baseline` | infra/db/scripts/sync-user-data.ts | none | KEEP | `db:sync` copies conversation turns and `agent_sessions` |
 
 ## Open questions for the owner
 

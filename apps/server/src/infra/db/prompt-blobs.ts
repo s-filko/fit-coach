@@ -1,8 +1,7 @@
 /**
- * `prompt_blobs` hash → content resolution, shared by every reader of a stored request (DRY,
- * cache-accounting plan Task 1 follow-up, R2): `observability/transcript-reader.ts` (print-transcript)
- * and `ai/llm-call-recorder.ts` (the previous-call lookup for cache attribution) both need the same
- * "given these hashes, what did the blob contain, or did BR-LLM-011 already prune it" query.
+ * `prompt_blobs` storage: `agent/audit-importer.ts` stores the prompt texts of an audited call by hash, and
+ * `observability/transcript-reader.ts` (print-transcript) resolves the hashes back — "given these hashes, what did the
+ * blob contain, or did BR-LLM-011 already prune it".
  */
 import { createHash } from 'node:crypto';
 

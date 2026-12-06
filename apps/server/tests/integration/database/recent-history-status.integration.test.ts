@@ -15,11 +15,10 @@
  * nothing is relative to the clock.
  */
 import { loadCoachContext } from '@infra/agent/context/load-context';
-import { db } from '@infra/db/drizzle';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
-import { workoutSessions } from '@infra/db/schema';
 
 import { REAL_TIMER_APIS } from '../../helpers/real-timers';
+import { seedWorkout, strengthSet, type WorkoutSeedTiming } from '../../helpers/seed-training';
 import { buildRealTrainingService } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
@@ -28,14 +27,14 @@ const NOW = new Date('2026-09-24T09:30:00.000Z');
 
 interface SeedSession {
   key: string;
-  status: 'completed' | 'skipped' | 'planning' | 'in_progress';
-  createdAt: string;
-  startedAt?: string;
-  completedAt?: string;
+  /** Status, start and creation; a completed seed ends `SEEDED_WORKOUT_MINUTES` (1 h) after its start. */
+  timing: WorkoutSeedTiming;
   lastActivityAt: string;
   /** One logged set on the seeded stand-in exercise — only the real workout has it. */
   withSet?: boolean;
 }
+
+const at = (iso: string): Date => new Date(iso);
 
 /**
  * The six sessions of one user, oldest first. Both real workouts were imported into history
@@ -50,47 +49,46 @@ interface SeedSession {
 const SEEDS: SeedSession[] = [
   {
     key: 'hist_20260920_upper',
-    status: 'completed',
-    createdAt: '2026-09-22T10:00:00.000Z',
-    startedAt: '2026-09-20T04:00:00.000Z',
-    completedAt: '2026-09-20T05:00:00.000Z',
+    // completed 2026-09-20T05:00Z
+    timing: {
+      status: 'completed',
+      createdAt: at('2026-09-22T10:00:00.000Z'),
+      startedAt: at('2026-09-20T04:00:00.000Z'),
+    },
     lastActivityAt: '2026-09-20T05:00:00.000Z',
     withSet: true,
   },
   {
     key: 'hist_20260921_lower',
-    status: 'completed',
-    createdAt: '2026-09-18T10:00:00.000Z',
-    startedAt: '2026-09-21T05:00:00.000Z',
-    completedAt: '2026-09-21T06:00:00.000Z',
+    // completed 2026-09-21T06:00Z
+    timing: {
+      status: 'completed',
+      createdAt: at('2026-09-18T10:00:00.000Z'),
+      startedAt: at('2026-09-21T05:00:00.000Z'),
+    },
     lastActivityAt: '2026-09-21T06:00:00.000Z',
     withSet: true,
   },
   {
     key: 'empty_done_20260921',
-    status: 'completed',
-    createdAt: '2026-09-21T09:00:00.000Z',
-    startedAt: '2026-09-21T09:00:00.000Z',
-    completedAt: '2026-09-21T10:00:00.000Z',
+    // completed 2026-09-21T10:00Z
+    timing: { status: 'completed', startedAt: at('2026-09-21T09:00:00.000Z') },
     lastActivityAt: '2026-09-21T10:00:00.000Z',
   },
   {
     key: 'skipped_20260922',
-    status: 'skipped',
-    createdAt: '2026-09-22T08:00:00.000Z',
+    timing: { status: 'skipped', startedAt: null, createdAt: at('2026-09-22T08:00:00.000Z') },
     lastActivityAt: '2026-09-22T08:00:00.000Z',
   },
   {
     key: 'plan_20260923',
-    status: 'planning',
-    createdAt: '2026-09-23T08:00:00.000Z',
+    // A planning workout stores no start; `startedAt` is its creation moment.
+    timing: { status: 'planning', startedAt: at('2026-09-23T08:00:00.000Z') },
     lastActivityAt: '2026-09-23T08:00:00.000Z',
   },
   {
     key: 'live_20260923',
-    status: 'in_progress',
-    createdAt: '2026-09-23T12:00:00.000Z',
-    startedAt: '2026-09-23T12:00:00.000Z',
+    timing: { status: 'in_progress', startedAt: at('2026-09-23T12:00:00.000Z') },
     lastActivityAt: '2026-09-24T08:00:00.000Z',
   },
 ];
@@ -99,14 +97,7 @@ const IN_PROGRESS = SEEDS[SEEDS.length - 1];
 
 describe('recent history counts only real workouts (BUG-031)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const {
-    service: trainingService,
-    userRepo,
-    exerciseRepo,
-    sessionRepo,
-    sessionExerciseRepo,
-    sessionSetRepo,
-  } = buildRealTrainingService();
+  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: () => NOW });
   let userId: string;
   let realId: string;
   let realLaterCompletedId: string;
@@ -125,26 +116,14 @@ describe('recent history counts only real workouts (BUG-031)', () => {
 
     userId = (await userRepo.create(createTestUserData())).id;
     for (const seed of SEEDS) {
-      const [row] = await db
-        .insert(workoutSessions)
-        .values({
-          userId,
-          sessionKey: seed.key,
-          status: seed.status,
-          startedAt: seed.startedAt ? new Date(seed.startedAt) : null,
-          completedAt: seed.completedAt ? new Date(seed.completedAt) : null,
-          lastActivityAt: new Date(seed.lastActivityAt),
-          createdAt: new Date(seed.createdAt),
-          updatedAt: new Date(seed.createdAt),
-        })
-        .returning();
-      if (seed.withSet) {
-        const se = await sessionExerciseRepo.create(row.id, { exerciseId: squat.id, orderIndex: 0 });
-        await sessionSetRepo.create(se.id, {
-          setData: { type: 'strength', reps: 12, weight: 80, weightUnit: 'kg' },
-          createdAt: new Date(seed.completedAt!),
-        });
-      }
+      // A completed seed lasts SEEDED_WORKOUT_MINUTES, so its completion and last activity are start + 1 h; its
+      // set is stamped at its completion.
+      const row = await seedWorkout(userId, {
+        key: seed.key,
+        ...seed.timing,
+        lastActivityAt: new Date(seed.lastActivityAt),
+        exercises: seed.withSet ? [{ exerciseId: squat.id, sets: [strengthSet(12, 80)] }] : [],
+      });
       if (seed === REAL) {
         realId = row.id;
       }

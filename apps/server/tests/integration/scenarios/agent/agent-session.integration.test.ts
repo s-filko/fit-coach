@@ -17,7 +17,7 @@ import { db } from '@infra/db/drizzle';
 import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { agentSessions } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 const T0 = new Date('2026-12-06T08:00:00.000Z');
@@ -28,7 +28,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 type Row = typeof agentSessions.$inferSelect;
 
 describe('agent session service (AC-CR1-7b)', () => {
-  const { userRepo, service: training } = buildRealTrainingService();
+  const { userRepo, service: training } = buildRealTrainingService({ now: wallClock });
   const repo = new AgentSessionRepository();
 
   const rowOf = async (id: string): Promise<Row | undefined> =>

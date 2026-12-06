@@ -5,11 +5,11 @@
  */
 import { SetNotFoundError } from '@domain/training/errors';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
 describe('set edit by exercise id + set number (AC-CR1-3)', () => {
-  const { service, userRepo, exerciseRepo } = buildRealTrainingService();
+  const { service, userRepo, exerciseRepo } = buildRealTrainingService({ now: wallClock });
   let benchId: string;
 
   beforeAll(async () => {

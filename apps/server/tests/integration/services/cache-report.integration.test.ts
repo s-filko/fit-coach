@@ -66,7 +66,7 @@ async function run(owner: string, createdAt: Date, costUsd: string | null): Prom
   } as never);
 }
 
-describe('cache-report: tokens from llm_calls, cost from conversation_runs.cost_usd (T13c)', () => {
+describe('cache-report: tokens from llm_calls, cost from conversation_runs.cost_usd (AC-CR1-13c)', () => {
   beforeAll(async () => {
     const [u] = await db.insert(users).values({ firstName: 'Report' }).returning();
     const [o] = await db.insert(users).values({ firstName: 'Other' }).returning();

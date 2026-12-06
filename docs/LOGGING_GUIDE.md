@@ -24,7 +24,7 @@ Each level answers a different question. Everything below the current level is s
 Only for reproducing specific bugs. Enormous volume, never enable in production by default.
 
 ```typescript
-log.trace({ userId, phase, historyLength: history.length }, 'processMessage called');
+log.trace({ userId, mode, contextLength: context.length }, 'coach turn started');
 log.trace({ rawFields: Object.keys(parsed), validFields: validated.length }, 'LLM response fields validated');
 log.trace({ table: 'users', where: { id: userId } }, 'query params');
 ```
@@ -39,7 +39,7 @@ log.debug({ model, promptTokens: 450, temperature: 0.7, jsonMode: true }, 'LLM r
 log.debug({ completionTokens: 230, latencyMs: 1842, finishReason: 'stop' }, 'LLM response received');
 
 // Business logic: branching
-log.debug({ userId, phase, hasTrainingCtx: true }, 'phase resolution');
+log.debug({ userId, mode, resumed: true }, 'agent session resolved');
 
 // Retries
 log.debug({ attempt: 2, maxRetries: 3, backoffMs: 2000 }, 'retrying LLM call');
@@ -55,7 +55,7 @@ log.info({ method: 'POST', path: '/api/chat', userId }, 'request started');
 log.info({ statusCode: 200, durationMs: 2340 }, 'request completed');
 
 // Business events
-log.info({ userId, from: 'registration', to: 'plan_creation' }, 'phase transition');
+log.info({ userId, outcome }, 'Manual compaction finished');
 log.info({ userId, planId, exerciseCount: 5, totalSets: 15 }, 'training plan created');
 log.info({ userId }, 'user registration completed');
 
@@ -71,7 +71,7 @@ log.info({ port: 3001, env: 'production' }, 'server started');
 Each warn should be potentially actionable. System degraded gracefully, but the situation could become an error.
 
 ```typescript
-log.warn({ err, userId, phase }, 'failed to append conversation turn — response not affected');
+log.warn({ userId, sessionId }, 'Agent session file is missing; starting a new session');
 log.warn({ tokenCount: 14200, limit: 16000, model }, 'prompt approaching token limit');
 log.warn({ userId, field: 'age', value: -5 }, 'LLM returned invalid field value, using default');
 ```
@@ -83,7 +83,7 @@ Must contain enough context to begin debugging **without searching for other log
 ```typescript
 log.error({ err, model, promptTokens, attempt: 3 }, 'LLM call failed after retries');
 log.error({ err, query: 'getUserById', userId }, 'database query failed');
-log.error({ err, userId, from: phase, to: toPhase }, 'phase transition failed');
+log.error({ err, job: 'facts', sessionId, userId }, 'Session close job failed');
 ```
 
 ### fatal — process cannot continue
@@ -122,7 +122,7 @@ Each log entry should answer: "If I only had this one line — can I start debug
 |-------|--------|---------|
 | `reqId` | Fastify `request.id` | `"req-1"` |
 | `userId` | From request body / auth | `"user_abc123"` |
-| `phase` | Business logic | `"plan_creation"` |
+| `mode` | Coach turn (derived per turn, `deriveMode`) | `"workout"` (`onboarding` / `coach` / `workout`) |
 
 ### Event fields (per log call)
 
@@ -143,7 +143,7 @@ log.error({
   userId,                             // WHO was affected
   module: 'llm',                      // WHERE in code
   operation: 'chat.processMessage',   // WHAT operation
-  phase: 'plan_creation',             // WHAT state
+  mode: 'workout',                    // WHAT state (coach mode of the turn)
   durationMs: 5200,                   // HOW LONG before failure
 }, 'LLM call failed after retries');  // Human-readable summary
 ```
@@ -160,7 +160,7 @@ Every error log entry should answer five questions:
 | **WHAT** failed? | `err.message`, `err.code` | `"Connection refused"` |
 | **WHEN**? | `time` (auto) | Pino adds timestamp |
 | **WHERE** in code? | `module`, `operation`, `err.stack` | `module: "llm"` |
-| **WHY**? (input/state) | contextual fields | `model`, `attempt`, `phase` |
+| **WHY**? (input/state) | contextual fields | `model`, `attempt`, `mode` |
 
 ---
 
@@ -188,14 +188,13 @@ When catching errors at a layer boundary — add context that the lower layer di
 ```typescript
 // chat.routes.ts (HTTP boundary)
 try {
-  const result = await chatService.processMessage(userId, message, phase, history);
+  const result = await conversationRun.run({ userId, text: message });
 } catch (error) {
   req.log.error({
     err: error,
     userId,
-    phase,
+    mode,
     messageLength: message.length,
-    historyTurns: history.length,
     durationMs: Date.now() - startTime,
   }, 'chat processing failed');
 }
@@ -225,7 +224,7 @@ log.error({ err }, 'LLM call failed');
 log.error({ err }, 'chat processing failed because LLM call failed');
 
 // CORRECT: once at boundary with full context
-req.log.error({ err, userId, phase, durationMs }, 'chat processing failed');
+req.log.error({ err, userId, mode, durationMs }, 'chat processing failed');
 ```
 
 ---
@@ -244,7 +243,7 @@ log.debug({
   temperature,
   jsonMode: true,
   messageCount: messages.length,
-  systemPromptTemplate: 'plan_creation_v2',  // template name, NOT content
+  systemPromptTemplate: 'workout',  // the mode's system prompt name, NOT content
 }, 'LLM request prepared');
 
 // AFTER call (info on success)
@@ -282,7 +281,7 @@ log.debug({ token: config.CLAUDE_CODE_OAUTH_TOKEN });
 
 // INSTEAD: structural metadata
 log.debug({
-  systemPromptTemplate: 'registration_v3',
+  systemPromptTemplate: 'onboarding',
   systemPromptLength: systemPrompt.length,
   userMessageLength: userMessage.length,
   responseLength: completion.content.length,
@@ -416,7 +415,7 @@ npm run print-transcript -- --user <userId> --since <ISO> --until <ISO>
 npm run print-transcript -- --run <runId> --payloads   # + the exact request/response sent
 ```
 
-- **`--run`** prints one run: its `conversation_runs` summary (phase, model, tokens, outcome), then
+- **`--run`** prints one run: its `conversation_runs` summary (mode, model, tokens, outcome), then
   every `conversation_turns` row and `llm_calls` invocation, interleaved by when each actually
   happened (`created_at`, `seq` as the tiebreak — the order BUG-029 made recoverable) — not turns first and calls appended,
   since an API call is recorded before the turns it produced are committed (Task 4/BUG-022's own
@@ -528,7 +527,7 @@ log.info({ userId, exerciseCount: exercises.length }, 'training plan created');
 log.info(`User ${userId} created plan with ${exercises.length} exercises`);
 
 // CORRECT: only needed fields
-log.debug({ userId: user.id, planId: plan.id, phase: context.phase }, 'processing');
+log.debug({ userId: user.id, planId: plan.id, mode }, 'processing');
 
 // WRONG: entire object (noise, potential PII, perf)
 log.debug({ user, plan, context, history }, 'processing');
@@ -590,7 +589,7 @@ Critical rule for Loki performance: labels create streams. High cardinality = de
 | `service` (fitcoach-server, fitcoach-bot) | `reqId` (unique per request) |
 | `level` (info, warn, error, ...) | `userId` (grows with users) |
 | `module` (llm, chat, training, user) | `durationMs`, `statusCode`, `model` |
-| `environment` (dev, test, prod) | `phase`, `operation` |
+| `environment` (dev, test, prod) | `mode`, `operation` |
 
 Rule: add a label only if you'll **frequently** filter by it in stream selector `{...}`. Everything else goes in JSON, extracted via `| json`.
 
@@ -614,8 +613,8 @@ Rule: add a label only if you'll **frequently** filter by it in stream selector 
 # Error rate by module over 5 minutes
 sum by (module) (rate({service="fitcoach-server", level="error"}[5m]))
 
-# Phase transitions
-{service="fitcoach-server"} |= "phase transition" | json
+# Failed session close jobs
+{service="fitcoach-server"} |= "Session close job failed" | json
 
 # Export JSON for LLM analysis
 {service="fitcoach-server", level="error"} | json | line_format "{{.msg}} {{.err}}"

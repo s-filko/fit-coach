@@ -23,9 +23,10 @@ import { loadWorkoutContext } from '@infra/agent/context/load-context';
 import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
 import { renderOpeningContext } from '@infra/ai/prompts/agent/context';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { namedWorkoutSeeder, type NamedWorkoutSeed } from '../../helpers/seed-training';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
-import { createSessionSeeder, datePattern, type SeedSession } from './session-seed';
+import { datePattern } from './session-seed';
 
 /** Midday UTC keeps the calendar date identical in every plausible user timezone. */
 const NOW = new Date('2026-09-21T09:30:00.000Z');
@@ -36,7 +37,7 @@ const TODAY_KEY = 'lower_a';
  * them: Back Squat stands in for Leg Extension (done in every session) and Bench Press for Leg Curl
  * (done recently, absent from the old same-key session — the exercise the coach wrongly denied).
  */
-const OLD_SAME_KEY: SeedSession = {
+const OLD_SAME_KEY: NamedWorkoutSeed = {
   key: TODAY_KEY,
   date: '2026-02-20',
   exercises: [
@@ -44,7 +45,7 @@ const OLD_SAME_KEY: SeedSession = {
     { name: 'Pull-ups', sets: [{ reps: 10, weight: 0 }] },
   ],
 };
-const RECENT: SeedSession[] = [
+const RECENT: NamedWorkoutSeed[] = [
   {
     key: 'hist_20260909_lower',
     date: '2026-09-09',
@@ -73,14 +74,7 @@ const RECENT: SeedSession[] = [
 
 describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const {
-    service: trainingService,
-    userRepo,
-    exerciseRepo,
-    sessionRepo,
-    sessionExerciseRepo,
-    sessionSetRepo,
-  } = buildRealTrainingService();
+  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: wallClock });
   /** The user has no facts: only the history and the today blocks are under test. */
   const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;
@@ -101,7 +95,7 @@ describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
 
     userId = (await userRepo.create(createTestUserData({ username: `prev_sess_repro_${Date.now()}` }))).id;
     await userRepo.updateProfileData(userId, { timezone: 'Asia/Manila' });
-    const seedSession = createSessionSeeder({ userId, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    const seedSession = namedWorkoutSeeder(userId, exerciseIds);
     await seedSession('completed', OLD_SAME_KEY);
     for (const s of RECENT) {
       await seedSession('completed', s);

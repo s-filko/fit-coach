@@ -10,7 +10,7 @@ import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { userFacts as userFactsTable } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
@@ -18,7 +18,7 @@ const DAY_MS = 86_400_000;
 const daysFromNow = (days: number) => new Date(NOW.getTime() + days * DAY_MS);
 
 describe('due for review (AC-CR1-6c)', () => {
-  const { userRepo } = buildRealTrainingService();
+  const { userRepo } = buildRealTrainingService({ now: wallClock });
   const userFacts = new UserFactsRepository();
 
   const newUser = async (label: string) =>

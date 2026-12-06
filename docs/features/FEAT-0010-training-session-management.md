@@ -73,7 +73,7 @@ them, let me correct them, and finish the workout, so that I can train without m
 
 ## API Mapping
 
-- POST /api/bot/chat → coach / workout mode tools (`infra/agent/workout-tools.ts`, `infra/agent/tools/*`)
+- POST /api/bot/chat → coach / workout mode tools (`infra/agent/coach-mcp-server.ts`, `infra/agent/tools/*`)
 - /api/app/session/* → web-app preparation (API_SPEC § 4.2 – § 4.5)
 
 ## Domain Rules Reference

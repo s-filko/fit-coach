@@ -2,8 +2,6 @@
 
 import type {
   CreateSessionDto,
-  CreateSessionExerciseDto,
-  CreateSessionSetDto,
   SessionExercise,
   SessionRecommendation,
   SessionSet,
@@ -89,22 +87,11 @@ export interface ITrainingService {
   updateSessionPlan(sessionId: string, exercises: SessionRecommendation['exercises']): Promise<WorkoutSession>;
   startSession(userId: string, dto: CreateSessionDto): Promise<WorkoutSession>;
   beginSession(sessionId: string): Promise<WorkoutSession>;
-  addExerciseToSession(sessionId: string, dto: CreateSessionExerciseDto): Promise<SessionExercise>;
-  logSet(exerciseId: string, dto: CreateSessionSetDto): Promise<SessionSet>;
   completeSession(sessionId: string, durationMinutes?: number, completedAt?: Date): Promise<WorkoutSession>;
   // set-kind plan Task 2 (D6): set where today's session is happening, in the user's own words.
   setSessionPlace(sessionId: string, place: string): Promise<WorkoutSession>;
   getActiveSession(userId: string): Promise<WorkoutSessionWithDetails | null>;
   getSessionDetails(sessionId: string): Promise<WorkoutSessionWithDetails | null>;
-
-  /**
-   * INV-TRAINING-005 (BUG-053): closes the user's in_progress sessions idle past the timeout —
-   * at most one exists (INV-TRAINING-002) — through the timeout auto-close path: status
-   * 'completed', `auto_close_reason = 'timeout'`, `completed_at` = the last activity
-   * (INV-TRAINING-006), after the same finish reconciliation `completeSession` runs. Exposed for
-   * `prepare`, which calls it at the user's next message before the phase runs.
-   */
-  autoCloseTimedOutSessions(userId: string): Promise<void>;
 
   // Lazily ensure an in_progress exercise exists (creates from plan or ad-hoc if needed).
   // Auto-completes the current in_progress exercise when switching to a different exerciseId.
@@ -121,7 +108,7 @@ export interface ITrainingService {
   /**
    * Resolves an exercise name to its catalog id (exact ilike match, then semantic search) — the
    * same resolver `logSetWithContext`/`ensureCurrentExercise` use for a name-only `log_sets` item.
-   * `get_exercise_history` reuses it (training-history-lookup plan D2) rather than copying it.
+   * The `get_history` tool (exercise-history op) reuses it (training-history-lookup plan D2) rather than copying it.
    * Throws when nothing resolves.
    */
   resolveExerciseIdByName(exerciseName: string): Promise<string>;

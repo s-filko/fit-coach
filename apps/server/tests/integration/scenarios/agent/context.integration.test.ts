@@ -10,15 +10,14 @@ import { renderOpeningContext } from '@infra/ai/prompts/agent/context';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { namedWorkoutSeeder } from '../../../helpers/seed-training';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
-import { createSessionSeeder } from '../session-seed';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z'); // Sunday
 
 describe('agent context loaders (AC-CR1-6b)', () => {
-  const { service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo } =
-    buildRealTrainingService();
+  const { service, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: wallClock });
   const userFacts = new UserFactsRepository();
   const workoutPlanRepo = new WorkoutPlanRepository();
   const noteRows: EpisodeNote[] = [
@@ -53,7 +52,7 @@ describe('agent context loaders (AC-CR1-6b)', () => {
       createTestUserData({ username: `agent_ctx_${label}_${Date.now()}`, firstName: 'Alex', languageCode: 'ru' }),
     );
     await userRepo.updateProfileData(user.id, { timezone: 'UTC', age: 30, fitnessLevel: 'intermediate' });
-    const seed = createSessionSeeder({ userId: user.id, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    const seed = namedWorkoutSeeder(user.id, exerciseIds);
     return { userId: user.id, seed };
   };
 

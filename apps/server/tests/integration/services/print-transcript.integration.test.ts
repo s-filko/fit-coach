@@ -14,7 +14,7 @@ import { DrizzleConversationRunService } from '@infra/conversation/drizzle-conve
 import { DrizzleTranscriptService } from '@infra/conversation/drizzle-transcript.service';
 import { db } from '@infra/db/drizzle';
 import { storePromptBlob } from '@infra/db/prompt-blobs';
-import { conversationRuns, conversationTurns, llmCalls, promptBlobs, workoutSessions } from '@infra/db/schema';
+import { conversationRuns, conversationTurns, llmCalls, promptBlobs } from '@infra/db/schema';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 
 import { formatTranscripts } from '@infra/observability/transcript-formatter';
@@ -25,6 +25,7 @@ import {
   resolveSessionWindow,
 } from '@infra/observability/transcript-reader';
 
+import { seedWorkout } from '../../helpers/seed-training';
 import { createTestUserData } from '../../shared/test-factories';
 import { BASE_AGENT_RUN_RECORD } from './conversation-run-record.fixture';
 
@@ -309,17 +310,14 @@ describe('print-transcript', () => {
         .set({ createdAt: new Date('2026-09-21T12:30:00.000Z') })
         .where(eq(conversationRuns.runId, runId));
 
-      const [session] = await db
-        .insert(workoutSessions)
-        .values({
-          userId: user.id,
-          status: 'completed',
-          startedAt: new Date('2026-09-21T12:00:00.000Z'),
-          completedAt: new Date('2026-09-21T13:00:00.000Z'),
-        })
-        .returning();
+      const session = await seedWorkout(user.id, {
+        key: 'session_window',
+        status: 'completed',
+        startedAt: new Date('2026-09-21T12:00:00.000Z'),
+        minutes: 60,
+      });
 
-      const window = await resolveSessionWindow(session!.id);
+      const window = await resolveSessionWindow(session.id);
       expect(window).toEqual({
         userId: user.id,
         since: new Date('2026-09-21T12:00:00.000Z'),

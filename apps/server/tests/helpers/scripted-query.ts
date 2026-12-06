@@ -44,6 +44,9 @@ export type ScriptedApiError =
   | 'server_error'
   | 'invalid_request';
 
+/** The SDK's error result subtypes a turn can end with. */
+export type ScriptedErrorSubtype = 'error_max_turns' | 'error_during_execution';
+
 export interface RateLimitInfo {
   status: 'allowed' | 'allowed_warning' | 'rejected';
   rateLimitType?: string;
@@ -59,6 +62,11 @@ export type ScriptedCall =
   | { say?: string; use: ScriptedToolUse | ScriptedToolUse[] }
   /** The API call fails: the CLI's synthetic error message, then an error result. Ends the turn. */
   | { apiError: ScriptedApiError; rateLimit?: RateLimitInfo }
+  /**
+   * The CLI ends the turn with an error result (`error_max_turns`, `error_during_execution`): no synthetic message, the
+   * result carries `errors` and the usage of the calls made so far. Ends the turn.
+   */
+  | { errorResult: ScriptedErrorSubtype; errors: readonly string[] }
   /** The stream itself throws (the CLI process failed). Ends the turn. */
   | { crash: Error }
   /** Waits for `hold` to settle before the next step (concurrency tests). */
@@ -199,6 +207,17 @@ export interface ScriptedQuery {
   last(): QueryRecord;
 }
 
+/** `result.usage`: the totals of the turn's API calls, cache writes on the 1 h TTL. */
+function resultUsage(totals: ScriptedUsage): Msg {
+  return {
+    input_tokens: totals.inputTokens,
+    output_tokens: totals.outputTokens,
+    cache_read_input_tokens: totals.cacheReadInputTokens,
+    cache_creation_input_tokens: totals.cacheCreationInputTokens,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: totals.cacheCreationInputTokens },
+  };
+}
+
 export function createScriptedQuery(): ScriptedQuery {
   const turns: ScriptedTurn[] = [];
   const queries: QueryRecord[] = [];
@@ -263,6 +282,21 @@ export function createScriptedQuery(): ScriptedQuery {
         }
         if ('crash' in step) {
           throw step.crash;
+        }
+        if ('errorResult' in step) {
+          yield {
+            type: 'result',
+            subtype: step.errorResult,
+            is_error: true,
+            errors: step.errors,
+            num_turns: apiCalls,
+            duration_ms: 1500,
+            duration_api_ms: 1200,
+            total_cost_usd: turn.costUsd ?? DEFAULT_COST_USD,
+            usage: resultUsage(totals),
+            session_id: sessionId,
+          };
+          return;
         }
         if ('apiError' in step) {
           if (step.rateLimit) {
@@ -427,13 +461,7 @@ export function createScriptedQuery(): ScriptedQuery {
         duration_ms: 1500,
         duration_api_ms: 1200,
         total_cost_usd: costUsd,
-        usage: {
-          input_tokens: totals.inputTokens,
-          output_tokens: totals.outputTokens,
-          cache_read_input_tokens: totals.cacheReadInputTokens,
-          cache_creation_input_tokens: totals.cacheCreationInputTokens,
-          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: totals.cacheCreationInputTokens },
-        },
+        usage: resultUsage(totals),
         session_id: sessionId,
       };
     })();

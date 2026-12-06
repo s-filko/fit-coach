@@ -14,7 +14,7 @@ import { agentSessions, conversationRuns, conversationTurns, users, workoutSessi
 
 import { findInErrorCauseChain } from '@shared/pg-error-cause';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 const T0 = new Date('2026-12-06T10:00:00.000Z');
@@ -39,7 +39,7 @@ const note = (topic: string): EpisodeNoteLists => ({
 });
 
 describe('agent session repository (AC-CR1-7a)', () => {
-  const { userRepo, service } = buildRealTrainingService();
+  const { userRepo, service } = buildRealTrainingService({ now: wallClock });
   const repo = new AgentSessionRepository();
 
   const newUser = async (label: string) =>

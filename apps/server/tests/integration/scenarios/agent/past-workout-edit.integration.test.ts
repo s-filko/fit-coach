@@ -1,7 +1,7 @@
 /**
  * claude-runtime-r1 T11d (AC-CR1-11d): the set tools take a `WorkoutScope`.
  * - Workout mode (`{kind: 'active', userId, workoutId}`): the active workout is closed over; no schema carries a
- *   workout id (the T5 suite pins the rest of that behaviour through `buildWorkoutTools`).
+ *   workout id (the T5 suite pins the rest of that behaviour through the workout-mode `buildCoachMcpServer`).
  * - Coach mode (`{kind: 'byId', userId}`): `log_sets`, `edit_set` and `delete_set` take a required `workoutId`,
  *   resolved only among THIS user's `in_progress` or `completed` workouts; anything else is "not found" and changes
  *   nothing. A completed workout stays completed (its completion time, duration and activity clock untouched); a set
@@ -16,17 +16,16 @@ import { eq } from 'drizzle-orm';
 
 import { RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 
-import { buildSetTools, type WorkoutScope } from '@infra/agent/tools/set-tools';
-import { buildStartWorkoutTools } from '@infra/agent/tools/start-workout-tools';
-import type { WorkoutToolDeps } from '@infra/agent/workout-tools';
+import { buildSetTools, type SetToolDeps, type WorkoutScope } from '@infra/agent/tools/set-tools';
+import { buildStartWorkoutTools, type StartWorkoutToolDeps } from '@infra/agent/tools/start-workout-tools';
 import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { workoutSessions } from '@infra/db/schema';
 
+import { namedWorkoutSeeder, seedWorkout } from '../../../helpers/seed-training';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
-import { createSessionSeeder } from '../session-seed';
 
 import { callTool, catalogWithWordSearch, schemaText } from './tool-call';
 
@@ -41,10 +40,9 @@ const TWO_DAYS_AGO = '2026-12-04';
 const SET_TOOL_NAMES = ['delete_set', 'edit_set', 'get_history', 'log_sets'];
 
 describe('set tools with a WorkoutScope: editing a past workout from coach mode (AC-CR1-11d)', () => {
-  const { service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo } =
-    buildRealTrainingService();
+  const { service, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: () => NOW });
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(exerciseRepo);
-  const deps: WorkoutToolDeps = {
+  const deps: SetToolDeps & Omit<StartWorkoutToolDeps, 'workoutPlanRepository'> = {
     trainingService: service,
     exerciseRepository,
     workoutSessionRepo: sessionRepo,
@@ -72,7 +70,7 @@ describe('set tools with a WorkoutScope: editing a past workout from coach mode 
 
   const newUser = async (label: string) => {
     const user = await userRepo.create(createTestUserData({ username: `past_edit_${label}_${Date.now()}` }));
-    const seed = createSessionSeeder({ userId: user.id, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    const seed = namedWorkoutSeeder(user.id, exerciseIds);
     const coachTools = buildSetTools({ scope: { kind: 'byId', userId: user.id }, deps });
     return {
       userId: user.id,
@@ -363,21 +361,14 @@ describe('set tools with a WorkoutScope: editing a past workout from coach mode 
 
     it("the user's own planning and skipped workouts", async () => {
       const u = await newUser('not_editable');
-      const [planning] = await db
-        .insert(workoutSessions)
-        .values({ userId: u.userId, sessionKey: 'prepared_in_app', status: 'planning' })
-        .returning();
-      const [skipped] = await db
-        .insert(workoutSessions)
-        .values({
-          userId: u.userId,
-          sessionKey: 'skipped_day',
-          status: 'skipped',
-          startedAt: new Date(`${YESTERDAY}T12:00:00.000Z`),
-        })
-        .returning();
+      const planning = await seedWorkout(u.userId, { key: 'prepared_in_app', status: 'planning', startedAt: NOW });
+      const skipped = await seedWorkout(u.userId, {
+        key: 'skipped_day',
+        status: 'skipped',
+        startedAt: new Date(`${YESTERDAY}T12:00:00.000Z`),
+      });
 
-      for (const id of [planning!.id, skipped!.id]) {
+      for (const id of [planning.id, skipped.id]) {
         const before = await fingerprint(id);
         const result = await u.call('log_sets', {
           workoutId: id,
@@ -387,8 +378,8 @@ describe('set tools with a WorkoutScope: editing a past workout from coach mode 
         expect(result.text).toMatch(/not found/i);
         expect(await fingerprint(id)).toBe(before);
       }
-      expect((await workoutRow(planning!.id)).status).toBe('planning');
-      expect((await workoutRow(skipped!.id)).status).toBe('skipped');
+      expect((await workoutRow(planning.id)).status).toBe('planning');
+      expect((await workoutRow(skipped.id)).status).toBe('skipped');
     });
   });
 

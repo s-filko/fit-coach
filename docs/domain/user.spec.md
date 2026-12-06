@@ -50,7 +50,7 @@ Business Rules
 	• BR-USER-025: Onboarding questions are optional; user may answer or say 'skip'
 	• BR-USER-026: Transition to 'planning' occurs when onboarding is completed or explicitly skipped; optional data must not block handoff
 	• BR-USER-027: Plan approval sets profileStatus='active', records planApprovedAt, and surfaces next workout [BR-TRAINING-003]
-	• BR-USER-028: Replan requests from an active user reset profileStatus='planning', archive the previous plan, and create a new WorkoutPlan with approvedAt=null [BR-TRAINING-001][BR-TRAINING-004][BR-TRAINING-005]
+	• BR-USER-028: Replan requests from an active user reset profileStatus='planning', archive the previous plan, and create a new WorkoutPlan with approvedAt=null [BR-TRAINING-046] (pointer updated 2026-12-06: the rule cited the retired BR-TRAINING-001/004/005; today `save_plan` archives the user's other active plans, BR-TRAINING-046, and a workout start follows BR-TRAINING-054)
 	• BR-USER-029: Bot routes name the user by Telegram id; the server resolves it with `findByProvider('telegram', id)` and never trusts a user id from a request body (bodies are strict) — an unregistered Telegram id answers 404 `USER_NOT_FOUND`; no internal id leaves the server
 	• BR-USER-030: The profile language (`ru` | `en`) changes only on the user's explicit request, through `save_profile`'s `language` field; upsert's `languageCode` seeds it only on creation [BR-AI-003]
 	• BR-USER-031 (current implementation; planned: BR-USER-008, BR-USER-014): `save_profile` is available in every coach mode; profile fields the user states are stored when stated and are not asked again once stored

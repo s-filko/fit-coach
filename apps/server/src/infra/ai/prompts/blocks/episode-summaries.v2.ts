@@ -71,8 +71,7 @@ export function episodeParagraph(s: EpisodeParagraphSource, now: Date, timezone:
  * reps, session state) never come from a summary, only from tools and the
  * current state (INV-LLM-003, owner rule).
  */
-/** The block's stable header — cache-attribution.ts's label derivation matches on this, not a copy. */
-export const EPISODE_SUMMARIES_HEADER = '## Previous episodes';
+const EPISODE_SUMMARIES_HEADER = '## Previous episodes';
 
 export const EPISODE_SUMMARIES_V2: PromptModule<EpisodeSummariesContext> = {
   id: 'block.episode_summaries',

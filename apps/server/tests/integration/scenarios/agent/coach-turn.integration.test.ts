@@ -297,7 +297,7 @@ describe('AC-CR1-8a — stale workout auto-close before the mode is derived (FI-
   });
 });
 
-describe('agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', () => {
+describe('AC-CR1-8a — agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', () => {
   it('the first turn opens a session: the query creates it with the settings, the run row links it', async () => {
     const userId = await newUser(h, 'first');
     h.fake.enqueue([{ say: 'Hello Alex.' }]);
@@ -458,7 +458,7 @@ describe('agent session resolve / resume / rollover (D16, D23, FI-MEM-01/02)', (
   });
 });
 
-describe('opening vs turn context, two content blocks (D23, T8a)', () => {
+describe('AC-CR1-8a — opening vs turn context, two content blocks (D23, T8a)', () => {
   it('opening: the full context of the mode; later turns: no profile, no language line, still NOW; the client text is its own block', async () => {
     const userId = await newUser(h, 'ctx');
     await seedPlan(userId, 'Upper/Lower Split', [
@@ -526,7 +526,7 @@ describe('opening vs turn context, two content blocks (D23, T8a)', () => {
   });
 });
 
-describe('persistence of a turn (FI-API-04, FI-AUD-01/02)', () => {
+describe('AC-CR1-8a — persistence of a turn (FI-API-04, FI-AUD-01/02)', () => {
   it('stores the human turn, then the stream in order, one run row with the run facts, and llm_calls per API call', async () => {
     const userId = await newUser(h, 'persist');
     const workoutId = (
@@ -613,7 +613,7 @@ describe('persistence of a turn (FI-API-04, FI-AUD-01/02)', () => {
   });
 });
 
-describe('failed turns (FI-API-03/04, FI-AUD-02)', () => {
+describe('AC-CR1-8a — failed turns (FI-API-03/04, FI-AUD-02)', () => {
   const workoutUser = async (label: string) => {
     const userId = await newUser(h, label);
     const workoutId = (
@@ -679,7 +679,9 @@ describe('failed turns (FI-API-03/04, FI-AUD-02)', () => {
     expect((await turnsOfRun(run!.runId)).map(r => r.kind)).toEqual(['human']);
   });
 
-  it('anything else: CORE_ERROR (500), outcome core_error with the thrown class and message; the human turn is kept once', async () => {
+  // A failure inside the runtime that is neither a limit nor an outage reaches the service as `AgentRunError` (it
+  // carries the completed events, INV-LLM-008); its message keeps the cause's message.
+  it('anything else: CORE_ERROR (500), outcome core_error with the runtime error class and the cause; the human turn is kept once', async () => {
     const { userId } = await workoutUser('crash');
     h.fake.enqueue([{ crash: new TypeError('simulated core bug') }]);
 
@@ -687,11 +689,64 @@ describe('failed turns (FI-API-03/04, FI-AUD-02)', () => {
 
     expect(err.code).toBe('CORE_ERROR');
     const [run] = await runsOfUser(userId);
-    expect(run).toMatchObject({ outcome: 'core_error', errorClass: 'TypeError', errorMessage: 'simulated core bug' });
+    expect(run).toMatchObject({ outcome: 'core_error', errorClass: 'AgentRunError' });
+    // The message starts with the cause's class and message.
+    expect(run!.errorMessage).toMatch(/^TypeError: simulated core bug/);
     const humans = (await turnsOfUser(userId)).filter(r => r.kind === 'human');
     expect(humans.map(r => r.content)).toEqual(['added 10 kg and did 12']);
     expect(humans[0]!.runId).toBe(run!.runId);
   });
+
+  /**
+   * INV-LLM-008 (ADR-0014), AC-CR1-8a "Failure: partial events persisted": a failure that is neither a limit nor an
+   * outage still keeps what completed before it. Expected: the runtime throws `AgentRunError` (with `events`), the
+   * service maps it to CORE_ERROR / `core_error`.
+   */
+  it.each([
+    [
+      'an error_max_turns result',
+      { errorResult: 'error_max_turns', errors: ['Reached maximum number of turns (8)'] },
+      /maximum number of turns/,
+    ],
+    [
+      'the CLI process exiting',
+      { crash: new Error('Claude Code process exited with code 1') },
+      /^Error: Claude Code process exited with code 1/,
+    ],
+  ] as const)(
+    '%s after a tool wrote a set: CORE_ERROR; the set, the tool turns and the completed call are stored with the failure',
+    async (_label, failure, message) => {
+      const { userId, workoutId } = await workoutUser(`partial_${'errorResult' in failure ? 'max_turns' : 'exit'}`);
+      h.fake.enqueue([{ say: 'Logging.', use: { tool: 'log_sets', input: BENCH_SET } }, failure]);
+
+      const err = await failureOf(h.service.run({ userId, text: 'bench 80 for 8' }));
+
+      expect(err.code).toBe('CORE_ERROR');
+      // The tool ran before the failure: its write stays.
+      expect((await h.training.service.getSessionDetails(workoutId))!.exercises.flatMap(e => e.sets)).toHaveLength(1);
+      const [run] = await runsOfUser(userId);
+      expect(run).toMatchObject({
+        mode: 'workout',
+        outcome: 'core_error',
+        errorClass: 'AgentRunError',
+        model: SCRIPTED_MODEL,
+      });
+      expect(run!.errorMessage).toMatch(message);
+      expect(run!.toolCalls).toEqual([expect.objectContaining({ name: 'log_sets' })]);
+      const rows = await turnsOfRun(run!.runId);
+      expect(rows.map(r => [r.kind, r.content])).toEqual([
+        ['human', 'bench 80 for 8'],
+        ['ai', 'Logging.'],
+        ['tool_call', 'log_sets'],
+        ['tool_result', h.fake.last().toolCalls[0]!.text],
+      ]);
+      const calls = await llmCallsOfRun(run!.runId);
+      expect(calls[0]).toMatchObject({ callIndex: 1, errorClass: null, model: SCRIPTED_MODEL });
+      expect((calls[0]!.response as { requestId: string }).requestId).toMatch(/^req_scripted_/);
+      expect(calls[calls.length - 1]).toMatchObject({ response: null, errorClass: 'AgentRunError' });
+      expect(calls).toHaveLength(2);
+    },
+  );
 
   it('the turn after a failed one runs normally', async () => {
     const { userId } = await workoutUser('after_failure');
@@ -707,7 +762,7 @@ describe('failed turns (FI-API-03/04, FI-AUD-02)', () => {
   });
 });
 
-describe('/compact and /clear_context (D15, FI-BOT-14/15)', () => {
+describe('AC-CR1-8a — /compact and /clear_context (D15, FI-BOT-14/15)', () => {
   it('compact closes the open session as compact with the jobs → compacted; the next turn opens a new session', async () => {
     const userId = await newUser(h, 'compact');
     h.fake.enqueue([{ say: 'Hello.' }]);
@@ -760,7 +815,7 @@ describe('/compact and /clear_context (D15, FI-BOT-14/15)', () => {
   });
 });
 
-describe('per-user mutex (FI-API-05)', () => {
+describe('AC-CR1-8a — per-user mutex (FI-API-05)', () => {
   const waitForQueries = async (n: number) => {
     for (let i = 0; i < 200 && h.fake.queries.length < n; i += 1) {
       await new Promise(r => setTimeout(r, 10));

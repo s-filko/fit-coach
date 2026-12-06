@@ -23,7 +23,7 @@ import { db } from '@infra/db/drizzle';
 import { AgentSessionRepository } from '@infra/db/repositories/agent-session.repository';
 import { conversationRuns } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 import {
@@ -33,10 +33,13 @@ import {
   jobCallRows,
   seedClosedSession,
   sessionRow,
+  steppingClock,
 } from './agent-job-world';
 
 const T0 = new Date('2026-12-06T07:00:00.000Z');
 const JOB_MODEL = 'job-model-under-test';
+/** The run clock's step (D29): the latency a failed job call is recorded with. */
+const CLOCK_STEP_MS = 4321;
 
 const NOTE: EpisodeNoteLists = {
   topics: ['Shoulder warm-up before pressing'],
@@ -47,7 +50,7 @@ const NOTE: EpisodeNoteLists = {
 };
 
 describe('episode note job (AC-CR1-12b)', () => {
-  const { userRepo } = buildRealTrainingService();
+  const { userRepo } = buildRealTrainingService({ now: wallClock });
   const sessions = new AgentSessionRepository();
 
   const newUser = async (label: string): Promise<string> =>
@@ -70,7 +73,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     );
     const { runner, jobs } = fakeJobRunner(() => NOTE);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     expect(jobs).toHaveLength(1);
     const job = jobs[0]!;
@@ -104,7 +107,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     );
     const { runner, jobs } = fakeJobRunner(() => NOTE);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     const rows = await jobCallRows(session.id);
     expect(rows).toHaveLength(1);
@@ -142,7 +145,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     );
     const { runner, jobs } = fakeJobRunner(() => EMPTY_NOTE);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.input).toContain('User: Today I only did rows.');
@@ -161,7 +164,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     const note = { ...EMPTY_NOTE, openItems: ['Move training to Sunday'] };
     const { runner, jobs } = fakeJobRunner(() => note);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     expect(jobs).toHaveLength(1);
     expect(jobs[0]!.input).toContain('User: Can we move training to Sunday?');
@@ -173,7 +176,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     const { session } = await seedClosedSession(userId, [], { startedAt: T0 });
     const { runner, jobs } = fakeJobRunner(() => NOTE);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     expect(jobs).toEqual([]);
     expect((await sessionRow(session.id)).note).toBeNull();
@@ -189,7 +192,7 @@ describe('episode note job (AC-CR1-12b)', () => {
     );
     const { runner, jobs } = fakeJobRunner(() => NOTE);
 
-    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL });
+    await runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) });
 
     expect(jobs).toEqual([]);
     expect((await sessionRow(session.id)).note).toBeNull();
@@ -203,7 +206,9 @@ describe('episode note job (AC-CR1-12b)', () => {
     });
     const { runner } = fakeJobRunner(() => ({ ...NOTE, facts: [] }));
 
-    await expect(runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL })).rejects.toThrow(/schema/);
+    await expect(
+      runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) }),
+    ).rejects.toThrow(/schema/);
 
     expect((await sessionRow(session.id)).note).toBeNull();
     const rows = await jobCallRows(session.id);
@@ -211,6 +216,8 @@ describe('episode note job (AC-CR1-12b)', () => {
     expect(rows[0]).toMatchObject({ job: 'note', errorClass: null, response: { requestId: 'req_job_1' } });
     expect(rows[1]).toMatchObject({ job: 'note', runId: rows[0]!.runId, response: null, model: JOB_MODEL });
     expect(rows[1]!.errorMessage).toMatch(/schema/);
+    // D29: the failure row's latency is measured on the job's run clock, not the wall clock.
+    expect(rows[1]!.latencyMs).toBe(CLOCK_STEP_MS);
   });
 
   it('a failing model call rejects with its error and stores nothing', async () => {
@@ -222,9 +229,9 @@ describe('episode note job (AC-CR1-12b)', () => {
       throw new Error('job model overloaded');
     });
 
-    await expect(runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL })).rejects.toThrow(
-      'job model overloaded',
-    );
+    await expect(
+      runEpisodeNoteJob(session, { jobs: runner, sessions, model: JOB_MODEL, now: steppingClock(CLOCK_STEP_MS) }),
+    ).rejects.toThrow('job model overloaded');
 
     expect((await sessionRow(session.id)).note).toBeNull();
     const rows = await jobCallRows(session.id);
@@ -237,6 +244,8 @@ describe('episode note job (AC-CR1-12b)', () => {
       errorClass: 'AgentUnavailableError',
       errorMessage: expect.stringContaining('job model overloaded'),
     });
+    // D29: the failure row's latency is measured on the job's run clock, not the wall clock.
+    expect(rows[1]!.latencyMs).toBe(CLOCK_STEP_MS);
   });
 
   it('the note schema is exactly the five lists', () => {

@@ -16,10 +16,11 @@ export async function runAuditedJob<T>(
   session: AgentSession,
   kind: AgentJobKind,
   job: CoachJob<T>,
+  now: () => Date,
 ): Promise<T> {
   const audit = { runId: randomUUID(), userId: session.userId, agentSessionId: session.id, resume: false, job: kind };
   const base = { ...audit, systemPrompt: job.systemPrompt, userMessage: job.input };
-  const startedAt = Date.now();
+  const startedAt = now().getTime();
   let result;
   try {
     result = await runner.runJob(job);
@@ -27,7 +28,7 @@ export async function runAuditedJob<T>(
     await importAgentCalls({
       ...base,
       events: callsOfFailure(err),
-      failure: { model: job.model, ...classifyError(err), latencyMs: Date.now() - startedAt },
+      failure: { model: job.model, ...classifyError(err), latencyMs: now().getTime() - startedAt },
     });
     throw err;
   }

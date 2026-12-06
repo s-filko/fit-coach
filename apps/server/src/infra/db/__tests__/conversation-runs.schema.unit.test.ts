@@ -1,6 +1,6 @@
 import { conversationRuns, conversationTurns, llmCalls } from '@infra/db/schema';
 
-describe('conversation_runs / conversation_turns / llm_calls schema (ADR-0013 §8, claude-runtime-r1 T13b)', () => {
+describe('conversation_runs / conversation_turns / llm_calls schema (ADR-0013 §8, AC-CR1-13b)', () => {
   it('a run row carries the agent runtime’s facts', () => {
     expect(Object.keys(conversationRuns)).toEqual(
       expect.arrayContaining([

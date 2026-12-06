@@ -27,6 +27,15 @@ interface HandlerResult {
   isError?: boolean;
 }
 
+/** The tool definitions an in-process MCP server built by `buildCoachMcpServer` holds (what the CLI is offered). */
+export function serverTools(server: unknown): ToolDefinitionLike[] {
+  const tools = (server as { instance?: { tools?: unknown } }).instance?.tools;
+  if (!Array.isArray(tools)) {
+    throw new Error('test setup: the MCP server exposes no instance.tools');
+  }
+  return tools as ToolDefinitionLike[];
+}
+
 function findTool(tools: readonly ToolDefinitionLike[], name: string): ToolDefinitionLike {
   const found = tools.find(t => t.name === name);
   if (!found) {

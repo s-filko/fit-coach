@@ -166,6 +166,15 @@ export function fakeJobRunner(answer: (job: CoachJob<unknown>) => unknown | Prom
 }
 
 /** Usage of every API call the fake runner reports. */
+/**
+ * A run clock for a job (D29): every reading is `stepMs` later than the one before, starting at `start`. A job reads it
+ * once before its model call and once after, so a failure row's latency is exactly `stepMs`.
+ */
+export function steppingClock(stepMs: number, start = new Date('2026-12-06T12:00:00.000Z')): () => Date {
+  let t = start.getTime() - stepMs;
+  return () => new Date((t += stepMs));
+}
+
 export const JOB_CALL_USAGE: CoachUsage = {
   inputTokens: 1200,
   outputTokens: 80,

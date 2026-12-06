@@ -8,7 +8,7 @@ import { buildCoachTurnHarness, type CoachTurnHarness, newUser, runsOfUser, useC
 
 const T0 = new Date('2026-12-06T09:00:00.000Z');
 
-describe('a non-ok run carries its cause (INV-LLM-009)', () => {
+describe('AC-CR1-8a — a non-ok run carries its cause (INV-LLM-009)', () => {
   let h: CoachTurnHarness;
 
   beforeAll(() => {
@@ -33,15 +33,16 @@ describe('a non-ok run carries its cause (INV-LLM-009)', () => {
     expect(await latestRun(userId)).toMatchObject({ outcome: 'ok', errorClass: null, errorMessage: null });
   });
 
-  it('a bug: outcome core_error with the error class and message', async () => {
+  // A failure inside the runtime is `AgentRunError` carrying the completed events (INV-LLM-008);
+  // the cause's message stays.
+  it('a failure inside the runtime: outcome core_error with the runtime error class and the cause', async () => {
     const userId = await newUser(h, 'core');
     h.fake.enqueue([{ crash: new TypeError('simulated core bug') }]);
     await expect(h.service.run({ userId, text: 'did a set' })).rejects.toMatchObject({ code: 'CORE_ERROR' });
-    expect(await latestRun(userId)).toMatchObject({
-      outcome: 'core_error',
-      errorClass: 'TypeError',
-      errorMessage: 'simulated core bug',
-    });
+    const run = await latestRun(userId);
+    expect(run).toMatchObject({ outcome: 'core_error', errorClass: 'AgentRunError' });
+    // The message starts with the cause's class and message.
+    expect(run!.errorMessage).toMatch(/^TypeError: simulated core bug/);
   });
 
   it('an outage: outcome llm_unavailable with the runtime error class and its message', async () => {
@@ -66,6 +67,6 @@ describe('a non-ok run carries its cause (INV-LLM-009)', () => {
     const userId = await newUser(h, 'invalid');
     h.fake.enqueue([{ apiError: 'invalid_request' }]);
     await expect(h.service.run({ userId, text: 'hello' })).rejects.toMatchObject({ code: 'CORE_ERROR' });
-    expect((await latestRun(userId))?.outcome).toBe('core_error');
+    expect(await latestRun(userId)).toMatchObject({ outcome: 'core_error', errorClass: 'AgentRunError' });
   });
 });

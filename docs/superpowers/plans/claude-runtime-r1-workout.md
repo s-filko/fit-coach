@@ -419,6 +419,13 @@ whose text states that an active fact is corrected in place by `save` with `fact
   tests/integration/scenarios/workout-tools.integration.test.ts src/infra/agent/ops/__tests__/manage-fact.op.unit.test.ts`;
   live: LC-08 corrects the knee fact in place.
 
+### T13e — The begin route answers a refused begin with 409 (AC-CR1-13e; found by the close-out review, 2026-12-06)
+`POST /api/app/session/:id/begin` answered 500 when the session is not `planning` or another workout of the user is
+`in_progress`. Now: 409 `{ error: { message, code } }` with `SESSION_NOT_PLANNING` (typed `SessionNotPlanningError`)
+or `ACTIVE_SESSION_EXISTS` (`ActiveSessionExistsError`); `/session/start`'s unreachable message-matching 409 branch is
+deleted (a start always creates a `planning` session). API_SPEC § 4.3–4.4.
+- Verify: `RUN_DB_TESTS=1 npx jest tests/integration/api/session-begin.integration.test.ts`.
+
 ### T14a — Owner's behaviour test — on dev (owner 2026-12-06, D28): after T10b passes locally, the build goes
 straight to dev and the owner tests behaviour there (Telegram, incl. voice). No separate local owner run.
 - Dev env check 2026-12-06 (names only): `CLAUDE_CODE_OAUTH_TOKEN` and `COACH_AGENT_CONFIG_DIR` are missing and are
@@ -1795,6 +1802,25 @@ message). The rule for live checks:
     the old and the new runtime on the same cases.
   - The supersede fix is task T10c (AC-CR1-10c); its verification is the `53053346` entry above.
 
+- **D35 attribution and D36 (2026-12-06).** D35 (jargon/Markdown checks advisory) is an orchestrator decision under the
+  owner's standing goal order of 2026-12-06 ("decisions are yours"); it reclassified checks after `full3`, so its
+  verdict is restated by the final run, not by re-reading `full3`. **D36 (owner, 2026-12-06, asked and answered in
+  session):** the durable specs are brought into line with the code on this branch — ADR-0014 accepted;
+  ADR-0007/0010/0013 and `LLM_CORE_REFACTOR_PLAN.md` superseded; ADR-0001/0005/0009/0011 partly superseded; domain
+  specs (conversation, ai, user, training), FEAT-0001…0011 and API_SPEC rewritten to the actual behaviour, keeping
+  every ID and marking the ones no longer in force retired (none reused). Exception by the orchestrator: the
+  never-implemented extended user model (FEAT-0007, INV-USER-002–009 …) stays specified, with a BACKLOG entry.
+- **Close-out fix round 1 — commit `2e43d7ef` (2026-12-06).** Closes RV-01…RV-21 (closure per item in § Review).
+  Guardian wrote the red tests first (RV-13 FK violation, RV-01 composition-root, begin 409), hashes checked after each
+  implementer pass (only the guardian's own later edits differed). On the final tree (implementer run, plus the
+  pre-commit hook): `tsc --noEmit` clean; `npm run lint` 0 errors; `test:unit` 84 suites / 816; `test:integration`
+  62 / 565; `test:scenarios` 35 / 324. Migrations 0025–0028 applied to a restored copy of the dev database (pg_dump
+  of `fitcoach-dev-db`, 2026-12-06): 29 journal entries, 22 facts' `source_turn_id` nulled and kept, 3 360 turns
+  backfilled into 3 modes; the new server on that copy answered a real dev user's turn in 7.8 s with the correct last
+  workout and next plan day (copy dropped afterwards). Live after the commit: g01, g04 (`post-review`) and g06, g07,
+  g08, lc-08, lc-14 (`post-review2`, rerun after the orchestrator's `pkill` killed the first run's server) — 7/7
+  scenarios, 0 of 568 checks failed.
+
 ## Review
 
 Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD dev)...HEAD`. Verdict: **blocked**
@@ -1805,48 +1831,65 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
 - RV-01 (R1) `infra/agent/coach-turn.service.ts:87` — ADR-0003 Decision 2 / ARCHITECTURE § DI: CoachTurnService
   constructs `DrizzleTranscriptService` and `DrizzleConversationRunService` itself instead of receiving the ports;
   `CONVERSATION_RUN_SERVICE_TOKEN` is registered but unused, `TRANSCRIPT_PORT_TOKEN` declared but never registered.
+  Closed `2e43d7ef`: deps injected (`coach-turn.service.ts:66-67`), tokens registered (`register-infra-services.ts:94-95`).
 - RV-02 (R1) `docs/domain/conversation.spec.md`, `docs/domain/ai.spec.md` — SUPERPOWERS rule 3: durable rules
   retired/added in place (INV-CONV-001..007, BR-CONV-001..025, INV-AI-001..003, BR-AI-001..005) while ADR-0014 is
   PROPOSED; no owner escalation recorded.
+  Closed by D36 (owner) and the spec rewrite in `2e43d7ef`.
 - RV-03 (R2, DRY) evals harness copies: `evals/live/live-db.ts:147` seedWorkout vs
   `tests/integration/scenarios/agent/coach-turn-harness.ts:291`; `live-db.ts:115` planJson vs harness `seedPlan`;
   `live-db.ts:564` userIdByTelegram vs `UserRepository.findByProvider`; `live-db.ts:603` openAgentSessionId vs
   `AgentSessionRepository.findOpenByUserId`; `run-live.ts:57` defaultOf vs `server-process.ts:65` schemaDefault;
   CLI `flag` ×3 (`run-live.ts:45`, `scripts/print-agent-context.ts:29`, `evals/judge/coach-quality-judge.ts:549`);
   tool-call rendering `evals/live/report.ts:108` vs `coach-quality-judge.ts:328`.
+  Closed `2e43d7ef`: `tests/helpers/seed-training.ts`, `evals/lib/cli-args.ts`, `report.ts formatToolCall`; repositories in live-db.
 - RV-04 (R2, DRY) `scripts/print-agent-context.ts:70` copies `coach-turn.service.ts:238` openingContext (diverged:
   stub `findRecentNotes`).
+  Closed `2e43d7ef`: `infra/agent/context/opening-context.ts` shared by the turn and the script.
 - RV-05 (R2, DRY) `infra/agent/tools/set-tools.ts:188/216` set-line rendering vs `prompts/blocks/set-format.ts:36`
   and `ops/log-set.op.ts:97`; error mapping copied `set-tools.ts:197/223` and `log-set.op.ts:126`.
+  Closed `2e43d7ef`: `blocks/set-format.ts formatSet`, `ops/write-failure.ts setWriteFailure`.
 - RV-06 (R2, DRY) `domain/user/services/fact-operations.ts:158/186` rememberFromEpisode / supersedeFromEpisode are
   one function twice.
+  Closed `2e43d7ef`: `writeDowngradingPermanence`.
 - RV-07 (R2, DRY) `infra/agent/ops/list-facts.op.ts:27` grouped() vs `prompts/blocks/user-facts.v2.ts:49`.
+  Closed `2e43d7ef`: `groupedFactLines`.
 - RV-08 (R2, DRY) `prompts/blocks/registration-progress.ts:9` PROFILE_FIELDS vs
   `domain/user/services/registration.validation.ts:85` REQUIRED_FIELDS; missing-field test twice
   (`registration-progress.ts:28`, `ops/profile.op.ts:113`); `missingCount` never read (YAGNI).
+  Closed `2e43d7ef`: `REQUIRED_FIELDS` + `isProfileFieldMissing`; `missingCount` deleted.
 - RV-09 (R2, DRY) `infra/agent/workout-tools.ts:31` WORKOUT_TOOL_NAMES / WORKOUT_ALLOWED_TOOLS re-list tools and the
   MCP prefix; test-only readers.
+  Closed `2e43d7ef`: constants deleted, tests derive names from the built tools.
 - RV-10 (R2, DRY) "a cleared session runs no close jobs" coded twice (`agent-session.service.ts:72`,
   `jobs/session-close-jobs.ts:34`); `agent-session.service.ts:56` touch() is a pass-through (YAGNI).
+  Closed `2e43d7ef`: rule only in `AgentSessionService.closeAndRun`; `touch` pass-through deleted.
 - RV-11 (R2, YAGNI, AC-CR1-13a) dead domain methods: `training.service.ts` updateLastSet, deleteLastSets,
   completeCurrentExercise, getLastFinishedSession and their port declarations.
+  Closed `2e43d7ef`: four methods, their ports and `findLastCompletedByUserId` deleted.
 - RV-12 (R2, YAGNI, AC-CR1-13a) dead prompt code: unused blocks in `prompts/blocks/index.ts:41`
   (PLAN_CREATION_/SESSION_PLANNING_CLIENT_PROFILE_V1, SESSION_PLANNING_ACTIVE_PLAN_V1,
   SESSION_PLANNING_RECOVERY_TIMELINE_V1), budget leftovers (`fullDepth`, `depthOf`, `depths`), `prompts/types.ts`
   PromptContextBase / DirectiveContext / DirectiveModule / PhasePromptEntry and `prompts/compose.ts`
   renderDirectives / sectionText / promptVersionsOf.
+  Closed `2e43d7ef` except the re-export residue found in round 2 (RV-25).
 - RV-13 (R3, AC-CR1-13b) `drizzle/0028_runtime_cleanup.sql:14` deletes summary turns that
   `user_facts.source_turn_id` references (FK ON DELETE NO ACTION) — the migration aborts on dev (3 such facts there,
   checked 2026-12-06); the data-case test seeds no citing fact.
+  Closed `2e43d7ef`: `0028_runtime_cleanup.sql:16` nulls the link first; data-case test; dev-copy run (§ 3).
 - RV-14 (R3, AC-CR1-10b, rule 2) T10b has no § 3 entry and no passing run on record.
+  Closed: § 3 T10b entry.
 - RV-15 (R3, AC-CR1-10b) LC-03/LC-06/LC-15 checks changed in 53053346 without a plan record; the LC table still
   states the old outcomes.
+  Closed: LC table rows updated and dated; § 3 T10b entry.
 - RV-16 (R3, rule 2) the SupersedeTargetRefusal change and the teardown removal (53053346) have no task, AC or
   recorded verification; no `test:integration` / `test:scenarios` run recorded after T13d.
+  Closed: task T10c / AC-CR1-10c with its verification.
 - RV-17 (R3, rule 4) new test files without AC/BR ids in describe/it names (agent-sdk.runtime.unit,
   agent-session-rules.unit, training-service-update-set.unit, today-snapshot.unit, system-prompts.unit,
   context.unit, deleted-routes.integration, sync-user-data.integration, mode.unit, recent-workouts.unit,
   checks.unit, scripted-query, 8 of 13 agent journeys).
+  Closed `2e43d7ef` except the residue found in round 2 (RV-28).
 - RV-18 (R4, rule 7) durable docs that this branch left or made false: API_SPEC:130 ("background" jobs — they are
   awaited), API_SPEC:69 (`set_language` deleted), FEAT-0002 (GET /user/:id deleted; README:36 indexes it),
   FEAT-0001 (response is `{languageCode}`), user.spec.md (BR-USER-002/003/006a, Ports), training.spec.md
@@ -1855,10 +1898,38 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
   recorded), ADR-0013 INV-LLM-008 / INV-LLM-001 cited for behaviour they contradict
   (DB_SETUP, ARCHITECTURE, LOGGING_GUIDE, CONVERSATION_CONTEXT_ARCHITECTURE), ADR-0009 (summariser/verifier
   replaced by D13), ADR-0007/0010/0013 + LLM_CORE_REFACTOR_PLAN present the deleted core.
+  Closed `2e43d7ef` (D36) except the residue found in round 2 (RV-30…RV-35).
 - RV-19 (R4, rule 1) D14 (fact expiry / Due for review) and D24 exist only as plan decisions cited from durable docs.
+  Closed `2e43d7ef`: BR-CONV-026 (D14); INV-LLM-008 as amended in ADR-0014 (D24).
 - RV-20 (R4) inventory rows FI-API-02/14/15/17, FI-FIN-05, FI-CHAT-07 not updated to D25.
+  Closed `2e43d7ef` for the D25 rows; other stale rows in round 2 (RV-36).
 - RV-21 (R4) BR-EVAL-003 cited by `evals/lib/redact.ts:4`, `evals/lib/draft-case.ts:5`, `evals/export.ts:6`, defined
   nowhere after the PROMPT_EVAL_FRAMEWORK rewrite; export.ts points at deleted `evals/datasets/`.
+  Closed `2e43d7ef`: BR-EVAL-003 in PROMPT_EVAL_FRAMEWORK § 6.
+
+### Round 2 (re-review 2026-12-06 of `2e43d7ef`) — blocking
+
+- RV-22 (R1, INV-CONV-008) the workout toolset is composed in two files (`workout-tools.ts:65` and
+  `coach-mcp-server.ts:51-53`).
+- RV-23 (R2, DRY) a second workout seeder: `tests/helpers/seed-training.ts:132` vs
+  `tests/integration/scenarios/session-seed.ts:65`, plus inline inserts in `agent/set-place` and
+  `agent/past-workout-edit` integration tests.
+- RV-24 (R2, YAGNI / DRY) `training.service.ts:450` `applySetUpdate` has one call site; `updateSet` copies
+  `deleteSet`'s session/exercise/set lookup (`:436`, `:518`).
+- RV-25 (R2, YAGNI) dead re-exports in `prompts/blocks/index.ts` (`USER_FACTS_HEADER`, `EPISODE_SUMMARIES_HEADER`,
+  `TIME_GAP_PREFIX`, `episodeParagraph`, `EpisodeSummariesContext`, `RECENT_WORKOUTS_HEADER`) justified by the deleted
+  cache-attribution code.
+- RV-26 (R3, INV-LLM-008, AC-CR1-8a) `agent-sdk.runtime.ts:594` `failure()` drops the events completed before a
+  non-timeout failure (max_turns, execution error, CLI exit, usage mismatch): sets written by tools stay, their
+  tool turns and llm_calls rows are lost.
+- RV-27 (R3, rule 2) `2e43d7ef` had no § 3 entry — closed by the entry above.
+- RV-28 (R3, rule 4) describes without ids: session-begin.integration, coach-quality-judge.unit (:120, :255),
+  episode-summaries.v2.unit (:19).
+- RV-29 (R3, rule 2) the begin 409 change had no task — closed by T13e above.
+- RV-30 (R4) CLAUDE.md:44 "ADR draft"; RV-31 (R4, BR-CONV-022) "background jobs" in CLAUDE.md:48,
+  ARCHITECTURE.md:82, DB_SETUP.md:247; RV-32 (R4) STATE.md:85 "Proposed"; RV-33 (R4) LOGGING_GUIDE phase field and
+  examples; RV-34 (R4) ARCHITECTURE.md:184 ITrainingService method count; RV-35 (R4) user.spec BR-USER-028 cites
+  retired BR-TRAINING-001/004/005; RV-36 (R4, AC-CR1-13d) inventory rows still DROP-CANDIDATE / FI-OPS-05.
 
 ### Advisory (to BACKLOG via the backlog skill)
 

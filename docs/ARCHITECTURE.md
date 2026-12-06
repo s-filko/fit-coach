@@ -55,7 +55,7 @@ apps/server/src/
       ports/
         coach-runtime.ports.ts        # CoachRuntime — one coach turn on the agent runtime (the MCP server is opaque to the domain)
         agent-session.ports.ts        # Agent session repository + close reasons (BR-CONV-020, BR-CONV-021)
-        transcript.ports.ts           # TranscriptPort (appendRunMessages, appendSystemNote) + TranscriptMessage — labelled { mode, at }
+        transcript.ports.ts           # TranscriptPort (appendRunMessages, appendSystemNote, lastHumanTurnAt) + TranscriptMessage — labelled { mode, at }
         conversation-run.ports.ts     # IConversationRunService.recordAgentRun (run rows, §8) + ConversationRunPort (run, clearContext, compact; token CONVERSATION_RUN_PORT_TOKEN)
         index.ts                      # Re-exports (incl. errors.ts's exports)
     speech/
@@ -79,14 +79,14 @@ apps/server/src/
 
   infra/                        # Integrations + drivers
     agent/                      # The coach runtime on the Claude Agent SDK (claude-runtime-r1)
-      agent-sdk.runtime.ts      # CoachRuntime adapter: one SDK query() per turn (resume by session id), structured background jobs; fails loudly on a missing token, a non-connected MCP server or an SDK error result
+      agent-sdk.runtime.ts      # CoachRuntime adapter: one SDK query() per turn (resume by session id), the structured close-job calls; fails loudly on a missing token, a non-connected MCP server or an SDK error result
       coach-turn.service.ts     # ConversationRunPort impl: mode → agent session → <context> → MCP server → turn; persists transcript rows, llm_calls rows, the run row
       agent-session.service.ts  # Resolves the turn's agent session (resume / rollover), closes sessions for /compact and /clear_context
-      coach-mcp-server.ts       # The in-process MCP server of one turn: the toolset is fixed by the mode
-      workout-tools.ts          # Workout-mode toolset (log_sets, edit/delete set by exercise + set number, finish, place, history, facts)
-      tools/                    # Shared MCP tool builders (set, fact, plan, profile, search, start-workout, place) + tool-support (reply shape, # Today snapshot)
+      coach-mcp-server.ts       # The in-process MCP server of one turn: each mode's toolset is composed here and only here (INV-CONV-008)
+      tools/                    # MCP tool builders (set, fact, plan, profile, search, start-workout, place, today, finish-workout) + tool-support (reply shape, # Today snapshot)
       ops/                      # Business logic behind the tools, one op per action (log-set, save-plan, start-workout, manage-fact, …)
       context/load-context.ts   # What each mode's <context> is rendered from
+      context/opening-context.ts # The opening <context> of a new agent session (one builder for the coach turn and print-transcript)
       audit-importer.ts         # One llm_calls row per model API call of a turn; the system prompt stored once in prompt_blobs
       jobs/                     # Session close jobs (BR-CONV-022): episode note + facts extraction (BR-CONV-023), audited structured calls on COACH_AGENT_JOB_MODEL (INV-LLM-008)
     ai/
@@ -181,15 +181,16 @@ This section is the single source of this rule. ADR-0002 records why the monolit
 
 Standing exceptions (each names the task that closes it):
 
-- `training/ports/training-service.ports.ts` — `ITrainingService`, 20 methods (four legacy
+- `training/ports/training-service.ports.ts` — `ITrainingService`, 13 methods as of 2026-12-06 (four legacy
   LLM methods deleted in refactor P1; `skipSession` and `getTrainingHistory` deleted with their routes in
-  claude-runtime-r1 T13d). Rule 3 review done: two unused methods and a split
-  by consumer were identified; decomposition by role is tracked in `docs/BACKLOG.md` (rule 3).
+  claude-runtime-r1; `addExerciseToSession` deleted and `logSet`, `autoCloseTimedOutSessions` dropped from the
+  port in claude-runtime-r1). Rule 3 review: the methods split by consumer (agent tools/ops vs. Mini App routes). Decomposition by role is tracked in `docs/BACKLOG.md` (rule 3).
 
 ### Enforced by ESLint (import boundaries)
 - Domain (`src/domain/**`): cannot import `@app/*`, `**/app/**`, `@infra/*`, `**/infra/**`.
 - App (`src/app/**`): cannot import infra implementations: `@infra/db/**`, `@infra/ai/**` (DI container access allowed).
 - Infra (`src/infra/**`): cannot import `@app/*`, `**/app/**`.
+- Domain (`src/domain/**`, tests excluded): cannot import `@anthropic-ai/claude-agent-sdk` (INV-CONV-007); the agent runtime lives in `infra/agent`.
 - See `apps/server/eslint.config.js:1` for rules. Violations fail lint.
 
 ## Dependency Injection
@@ -211,7 +212,8 @@ Standing exceptions (each names the task that closes it):
   1. User repository, user facts, user service
   2. Training repositories, embedding service, TrainingService
   3. Speech transcriber (registered even without a key — it reports disabled)
-  4. Conversation run service (`conversation_runs` writer)
+  4. Conversation run service (`CONVERSATION_RUN_SERVICE_TOKEN`, the `conversation_runs` writer) and the transcript
+     (`TRANSCRIPT_PORT_TOKEN`, `DrizzleTranscriptService`)
   5. The agent runtime: `AgentSdkRuntime` (SDK `query` + `getSessionInfo`, `CLAUDE_CONFIG_DIR` set from
      `COACH_AGENT_CONFIG_DIR` first), agent session repository, session close jobs, `AgentSessionService`,
      `CoachTurnService` — registered as `CONVERSATION_RUN_PORT_TOKEN` behind `withRunMutex`

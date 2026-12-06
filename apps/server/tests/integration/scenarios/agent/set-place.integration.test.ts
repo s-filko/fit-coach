@@ -14,15 +14,16 @@ import { UserFactsRepository } from '@infra/db/repositories/user-facts.repositor
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { workoutSessions } from '@infra/db/schema';
 
+import { seedWorkout } from '../../../helpers/seed-training';
 import { buildRealTrainingService } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
-import { callTool, catalogWithWordSearch, type ToolDefinitionLike } from './tool-call';
+import { callTool, catalogWithWordSearch, serverTools } from './tool-call';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 
 describe('set_place in workout mode (AC-CR1-11e, FIN-05)', () => {
-  const { service, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService();
+  const { service, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: () => NOW });
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(exerciseRepo);
   const deps = {
     trainingService: service,
@@ -44,23 +45,19 @@ describe('set_place in workout mode (AC-CR1-11e, FIN-05)', () => {
   /** A user with a completed workout at home yesterday and an active workout now; tools built for the active one. */
   const world = async (label: string) => {
     const user = await userRepo.create(createTestUserData({ username: `set_place_${label}_${Date.now()}` }));
-    const [yesterday] = await db
-      .insert(workoutSessions)
-      .values({
-        userId: user.id,
-        sessionKey: 'home_day',
-        status: 'completed',
-        place: 'Home',
-        startedAt: new Date('2026-12-05T12:00:00.000Z'),
-        completedAt: new Date('2026-12-05T13:00:00.000Z'),
-      })
-      .returning();
+    const yesterday = await seedWorkout(user.id, {
+      key: 'home_day',
+      status: 'completed',
+      place: 'Home',
+      startedAt: new Date('2026-12-05T12:00:00.000Z'),
+      minutes: 60,
+    });
     const active = await service.startSession(user.id, {});
     const { server } = buildCoachMcpServer('workout', { kind: 'active', userId: user.id, workoutId: active.id }, deps);
-    const { tools } = (server as unknown as { instance: { tools: ToolDefinitionLike[] } }).instance;
+    const tools = serverTools(server);
     return {
       activeId: active.id,
-      yesterdayId: yesterday!.id,
+      yesterdayId: yesterday.id,
       setPlace: (args: Record<string, unknown>) => callTool(tools, 'set_place', args),
     };
   };

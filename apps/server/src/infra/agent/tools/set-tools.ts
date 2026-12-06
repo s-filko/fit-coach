@@ -155,7 +155,7 @@ export function buildSetTools({ scope, deps }: SetToolsParams) {
         for (const [i, item] of args.sets.entries()) {
           // Sequential on purpose: set numbers and retro timing depend on the previous item being stored.
 
-          const outcome = await logSetOp(deps, { userId, sessionId }, item);
+          const outcome = await logSetOp(deps, { userId, sessionId, now: deps.now() }, item);
           if (!outcome.ok) {
             const notTried = args.sets.length - i - 1;
             const head = `Stored ${stored.length} of ${args.sets.length} sets.`;

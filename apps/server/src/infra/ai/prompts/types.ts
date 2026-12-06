@@ -1,8 +1,8 @@
-/** ADR-0013 §5.2 */
+/** One titled part of a prompt module's output; `compose` joins sections with a blank line. */
 export interface Section {
   id: string;
   text: string;
-  /** L0 asserts every required section of the phase contract is present (PROMPT_EVAL_FRAMEWORK §4.1). */
+  /** Whether the module always emits this section; no production code reads it today. */
   required: boolean;
 }
 

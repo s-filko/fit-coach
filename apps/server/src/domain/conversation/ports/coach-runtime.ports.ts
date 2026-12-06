@@ -167,13 +167,30 @@ export class AgentJobError extends Error {
   }
 }
 
-/** What a failed runtime call streamed before it failed (empty when the error carries none). */
+/**
+ * A turn failed for any reason that is not a limit, an outage or the timeout (error result, broken stream, CLI exit);
+ * `events` is what completed before (INV-LLM-008).
+ */
+export class AgentRunError extends Error {
+  constructor(
+    message: string,
+    readonly events: CoachTurnEvent[],
+  ) {
+    super(message);
+    this.name = 'AgentRunError';
+  }
+}
+
+/**
+ * What a failed runtime call streamed before it failed: the `events` every runtime error carries (`AgentRunError`,
+ * `AgentJobError`, `AgentLimitError`, `AgentUnavailableError`); an error raised outside the runtime streamed nothing.
+ */
 export function eventsOfFailure(err: unknown): CoachTurnEvent[] {
   const events = (err as { events?: unknown } | null)?.events;
   return Array.isArray(events) ? (events as CoachTurnEvent[]) : [];
 }
 
-/** The model calls a failed runtime call made before it failed (empty when the error carries none). */
+/** The model calls a failed runtime call made before it failed. */
 export function callsOfFailure(err: unknown): CoachAssistantEvent[] {
   return eventsOfFailure(err).filter((e): e is CoachAssistantEvent => e.kind === 'assistant');
 }

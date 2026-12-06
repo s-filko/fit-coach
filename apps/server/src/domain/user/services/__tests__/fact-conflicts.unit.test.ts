@@ -162,7 +162,7 @@ describe('blockingConflicts — only permanent blocks (AC-FL-6)', () => {
  * Rule 3 of the claude-runtime-r1 plan (T13a): a tool reply states facts — what was refused and why, what the stored
  * truth is — and never tells the model what to do next. The texts are pinned whole so an instruction cannot creep back.
  */
-describe('factConflictMessage / factConflictAdvisory — plain facts, no advice (claude-runtime-r1 T13a)', () => {
+describe('factConflictMessage / factConflictAdvisory — plain facts, no advice (AC-CR1-13a)', () => {
   const fact = makeFact();
   const dl = makeExercise({ id: 'ex-dl', name: 'Deadlift' });
   const row = makeExercise({ id: 'ex-row', name: 'Barbell Row' });

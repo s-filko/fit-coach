@@ -11,7 +11,7 @@ import { createTestUserData } from '../../shared/test-factories';
  * claude-runtime-r1 T13a).
  * Runs under RUN_DB_TESTS=1 against the local compose DB (npm run test:integration).
  */
-describe('DrizzleTranscriptService – integration', () => {
+describe('AC-CR1-13a — DrizzleTranscriptService – integration', () => {
   let userId: string;
   const transcript = new DrizzleTranscriptService();
 

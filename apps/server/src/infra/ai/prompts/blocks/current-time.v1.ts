@@ -16,8 +16,6 @@ import { formatInUserTz } from '@shared/date-utils';
  * agent.node.ts renders it into its own SystemMessage immediately before
  * `current`'s HumanMessage (after the gap note), so the stable prefix ahead
  * of it stays cacheable; `promptVersionsForPhase` stamps it on every run.
- * `CURRENT_TIME_PREFIX` is what cache-attribution labels the message by
- * (D4), like the blocks' headers.
  */
 export const CURRENT_TIME_PREFIX = 'NOW (';
 

@@ -13,6 +13,9 @@ export function getGlobalContainer(): Container {
  * This function should be called from the bootstrap process
  */
 export async function registerInfraServices(container: Container = getGlobalContainer()): Promise<Container> {
+  /** The app clock (D29): the one `now` the training domain and the agent runtime, tools and jobs share. */
+  const now = (): Date => new Date();
+
   // Lazy load all dependencies to avoid circular imports and config loading issues
   const { DrizzleUserRepository } = await import('@infra/db/repositories/user.repository');
   const { UserService } = await import('@domain/user/services/user.service');
@@ -65,6 +68,7 @@ export async function registerInfraServices(container: Container = getGlobalCont
         c.get(SESSION_SET_REPOSITORY_TOKEN),
         c.get(USER_REPOSITORY_TOKEN),
         c.get(EMBEDDING_SERVICE_TOKEN),
+        now,
       ),
   );
 
@@ -106,7 +110,6 @@ export async function registerInfraServices(container: Container = getGlobalCont
   const { withRunMutex } = await import('@infra/conversation/with-run-mutex');
   const { createLogger } = await import('@shared/logger');
 
-  const now = (): Date => new Date();
   const agentLogger = createLogger('agent');
   const runtime = new AgentSdkRuntime({
     query,

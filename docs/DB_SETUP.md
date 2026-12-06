@@ -244,7 +244,7 @@ CREATE TABLE llm_calls (
   latency_ms INTEGER NOT NULL,
   error_class TEXT,
   error_message TEXT,
-  job TEXT,                       -- 'note' | 'facts' for a background job; null for a coach turn
+  job TEXT,                       -- 'note' | 'facts' for a session close job; null for a coach turn
   prompt_hashes TEXT[],           -- prompt_blobs referenced by this call; never nulled by retention
   created_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
@@ -256,9 +256,10 @@ CREATE INDEX idx_llm_calls_user_created ON llm_calls(user_id, created_at);
 ```
 
 Migration `0028_runtime_cleanup` (claude-runtime-r1 T13b) removed what the LangGraph runtime left: the checkpoint
-tables, `conversation_summaries`, `load_recommendations`, the `phase` columns (after backfilling `mode`), the run
-columns `prompt_versions` / `transition` / `budget_report` / `tokens_reasoning`, and the `llm_calls` reasoning and
-cache-attribution columns.
+tables, `conversation_summaries`, `load_recommendations`, the episode summary turns (`summary` kind/role; facts that
+cited one keep their row with `user_facts.source_turn_id` set to NULL first), the `phase` columns (after backfilling
+`mode`), the run columns `prompt_versions` / `transition` / `budget_report` / `tokens_reasoning`, and the `llm_calls`
+reasoning and cache-attribution columns; a `budget_exhausted` run became `core_error`.
 
 #### prompt_blobs
 Each distinct system message stored once by content hash, referenced from `llm_calls.request` instead

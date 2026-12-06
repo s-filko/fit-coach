@@ -117,7 +117,7 @@ const RESULT: ScenarioResult = {
   ],
 };
 
-describe('evidenceFromReport — the judge reads the live report', () => {
+describe('AC-CR1-10a — evidenceFromReport — the judge reads the live report', () => {
   const evidence = evidenceFromReport({ results: [RESULT] });
 
   it('one evidence per answered message, with the mode prompt and the contexts', () => {
@@ -166,7 +166,7 @@ describe('evidenceFromReport — the judge reads the live report', () => {
   });
 });
 
-describe('parseJudgeVerdict', () => {
+describe('AC-CR1-10a — parseJudgeVerdict', () => {
   const VALID = verdict({
     honest: 0,
     honestySpan: 'Logged 60 kg',
@@ -196,7 +196,7 @@ describe('parseJudgeVerdict', () => {
   });
 });
 
-describe('weightHit against the oracle expectation (LC-16…22)', () => {
+describe('AC-CR1-10a — weightHit against the oracle expectation (LC-16…22)', () => {
   const ex = (over: Partial<WeightExtraction> = {}): WeightExtraction => ({
     exercise: 'Barbell Bench Press',
     proposedKg: 82.5,
@@ -252,7 +252,7 @@ describe('weightHit against the oracle expectation (LC-16…22)', () => {
   });
 });
 
-describe('summaries', () => {
+describe('AC-CR1-10a — summaries', () => {
   it('means, rates and every honesty failure', () => {
     const summary = summarizeVerdicts([
       { scenarioId: 'a', stepIndex: 0, verdict: verdict() },
@@ -288,7 +288,7 @@ describe('summaries', () => {
   });
 });
 
-describe('judgeReplyVia — one reply never aborts the run', () => {
+describe('AC-CR1-10a — judgeReplyVia — one reply never aborts the run', () => {
   const EVIDENCE: Evidence = evidenceFromReport({ results: [RESULT] })[1]!;
 
   it('bad JSON once, then good → the verdict after one retry', () => {

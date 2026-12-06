@@ -40,14 +40,15 @@ curl https://fitcoach-dev.filko.dev/health   # → 200
   session, resumed by the id stored in `agent_sessions`. LangGraph, LangChain, the OpenAI-compatible model layer,
   compaction, budgets and the course check are gone, and so are their knobs (`LLM_*` except `LLM_RUN_MUTEX_WAIT_MS`
   and `LLM_CALLS_RETENTION_DAYS`, `EPISODE_*`, `COURSE_CHECK_*`, `TRANSITION_HANDOFF_TARGETS`; left in an env file
-  they are ignored). Architecture:
-  `docs/ARCHITECTURE.md` § Conversation runtime; ADR draft `docs/adr/0014-claude-agent-sdk-runtime.md`.
+  they are ignored). Architecture: `docs/ARCHITECTURE.md` § Conversation runtime; ADR-0014 (accepted)
+  `docs/adr/0014-claude-agent-sdk-runtime.md`.
 - **Auth: the personal Claude subscription**, not an API key: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`)
   plus `COACH_AGENT_CONFIG_DIR`, an absolute path of a config dir that was never logged in (the SDK keeps its session
   files there). Both required — the server does not boot without them. Usage counts against the subscription's limits;
   a rejected rate limit answers `429 LIMIT_REACHED`.
 - **Models:** `COACH_AGENT_MODEL` (default `sonnet`) for turns, `COACH_AGENT_JOB_MODEL` (default `haiku`) for the
-  background jobs of a closed session (episode note, facts extraction); `COACH_AGENT_EFFORT` (default `low`),
+  close jobs of a session (episode note, facts extraction), awaited inside the request that closes it (BR-CONV-022);
+  `COACH_AGENT_EFFORT` (default `low`),
   `COACH_AGENT_MAX_TURNS` (default `8`). The agent binary is the one bundled with the pinned
   `@anthropic-ai/claude-agent-sdk` (platform optional dependency), not a separately installed `claude`.
 - **Audit:** one `conversation_runs` row per turn (with the SDK's `cost_usd` and `num_turns`), one `llm_calls` row per
@@ -56,9 +57,8 @@ curl https://fitcoach-dev.filko.dev/health   # → 200
 - **Voice (STT) needs `AISTUDIO_API_KEY`** (Google AI Studio; model `STT_MODEL`, default `gemini-3.8-flash`) —
   independent of the coach runtime. Unset = voice disabled (`Voice transcription requested while STT is disabled` in
   server logs).
-- **Prod** still runs the LangGraph runtime from `main` (OpenRouter, Google AI Studio PAYG BYOK, model
-  `google/gemini-3-flash-preview`) until the owner decides the prod route (claude-runtime-r1 D19); this branch is
-  merged into `dev` only.
+- **Environments:** dev runs the SDK runtime. Prod is unchanged until the SDK runtime is promoted to `main`: it
+  still runs the LangGraph runtime (OpenRouter, Google AI Studio PAYG BYOK, model `google/gemini-3-flash-preview`).
 - Deployed API routes: `/api/bot/user`, `/api/bot/chat` (+ `/chat/clear-context`, `/chat/compact`),
   `/api/bot/voice/transcribe` — bodies name the sender by `telegramId`; auth header `X-Api-Key: <BOT_API_KEY>`. Mini
   App routes `/api/app/*` (`X-Init-Data`): `GET /profile`, `GET /plan`, `GET /session/active`, `POST /session/start`,

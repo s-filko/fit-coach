@@ -24,8 +24,8 @@ Rules:
       рабочими с одного редактирования, но и не сломать чтобы" — which needs a fixed set to run before
       and after each stroke, otherwise an improvement and a coincidence look alike. First candidate set
       is the 2026-09-21 training session: a set reported outside a workout → the reply must not claim it
-      was logged (BUG-022); "напомни прошлый вес" → the most recent real session, with its date
-      (BUG-030); "две планки по 45" → stored as a duration (BUG-023); a correction → one edit (BUG-027);
+      was logged (BUG-022); "remind me of my last weight" (user's words, paraphrased) → the most recent real session, with its date
+      (BUG-030); "two planks of 45" (user's words, paraphrased) → stored as a duration (BUG-023); a correction → one edit (BUG-027);
       the reply in the user's language (BUG-028). Mechanics: `npm run evals:export -- --since <date>`
       produces expectation-less drafts (BR-EVAL-003), a human adds the expectations; the live harness
       (`apps/server/evals/live/`, `npm run evals`) runs cases as a DB end state plus a reply property.
@@ -86,7 +86,7 @@ Rules:
 ## Findings
 
 - [ ] **Voice notes without speech are transcribed as invented words — must be eliminated (owner 2026-09-27: "мне надо избавиться от этого, не сейчас так в будущем").** `gemini-3.8-flash` with the `<NO_SPEECH>` instruction returns the sentinel on noise only 1–7 of 10 per noise type (`low`); `medium`, `high` and a JSON `has_speech` field do not fix it, `high` truncates long monologues; the coach then answers the invented phrase. Measured options without local installs: `gemini-3.5-flash` rejects noise 20/20 but answers "0 0 0" on digital silence and is slower (3 s short / 14 s for 148 s); Google Cloud Speech-to-Text V2 (Chirp 3) is the dedicated service and returns empty on non-speech by design, but needs a GCP service account (API keys → 401, verified) and sync `recognize` is limited to ~60 s (longer: streaming via gRPC client = new dependency, or batch via Cloud Storage); a hybrid Chirp ≤60 s / Gemini >60 s needs no new package. A local VAD (Silero + Opus decoder) was prototyped and rejected — new dependencies/local installs. Any fix is a new adapter behind `SpeechTranscriberPort`. Source: voice-transcription live probes (2026-09-27).
-- [ ] **An empty exercise search was told to the user as a database outage — model half open.** On a fresh local stand (empty `exercises` table, `glm-5.3-flash`, 2026-10-05) every `search_exercises` call found nothing and the coach wrote «база упражнений сейчас не отвечает — похоже, временный сбой». The code half is fixed by plan `plan-and-tool-fixes` T2 (zero matches return a factual `ok` result naming the query and filters, not an error; now `infra/agent/ops/search-exercises.op.ts`). Open: whether the model still invents a cause on the factual empty result — a live case would settle it (via `prompt-doctor`, no prose ban); re-check against the SDK runtime (2026-12-06). Related: BUG-033. Source: owner's first message to @MyFitAiCoachTestBot (2026-10-05).
+- [ ] **An empty exercise search was told to the user as a database outage — model half open.** On a fresh local stand (empty `exercises` table, `glm-5.3-flash`, 2026-10-05) every `search_exercises` call found nothing and the coach wrote that the exercise database was not responding and this looked like a temporary outage (coach's words, paraphrased). The code half is fixed by plan `plan-and-tool-fixes` T2 (zero matches return a factual `ok` result naming the query and filters, not an error; now `infra/agent/ops/search-exercises.op.ts`). Open: whether the model still invents a cause on the factual empty result — a live case would settle it (via `prompt-doctor`, no prose ban); re-check against the SDK runtime (2026-12-06). Related: BUG-033. Source: owner's first message to @MyFitAiCoachTestBot (2026-10-05).
 
 - [ ] **Name → exercise resolution has no similarity threshold (found 2026-09-26,
       training-history-lookup D13).** `TrainingService.resolveExerciseIdByName` falls back to the
@@ -149,12 +149,6 @@ Rules:
       planning / session lifecycle / execution-and-correction. Touches `training.service.ts` (757
       lines) plus DI registration and every consumer, so it needs its own plan.
       Source: close-out-review R1 + rule-3 review (2026-09-14); consumers re-checked 2026-12-06.
-- [ ] **Unused `ITrainingService` methods**: `addExerciseToSession`, `logSet`, `deleteLastSets`,
-      `updateLastSet` and `completeCurrentExercise` have no caller outside `training.service.ts` and its
-      port in `apps/server/src`, `apps/webapp/src` or `apps/bot` (counted 2026-12-06, tests excluded; the
-      agent tools use `logSetWithContext`, `updateSet` and `deleteSet`). Deleting them removes their
-      contract lines, implementations and tests. Source: rule-3 review (2026-09-14); recounted after the
-      SDK runtime (2026-12-06).
 - [ ] **Prune the archival docs cluster**: MVP_TRAINING_SESSION_MANAGEMENT.md (draft
       posing as a durable spec, references a prompt path that never existed),
       PLAN-implementation.md (executed TODOs reading as live debt), BUGS.md Fixed sections
@@ -249,11 +243,11 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 - [ ] **Record rail-bite proofs**: Task 6 Step 5's "prove the ESLint rail bites" (temp
       inline prompt → lint error → revert) left no recorded evidence — paste the one-line lint
       error into the plan when a plan asks for a bite proof. Source: P2 review R3.
-- [ ] **Stale pointers to deleted prompt builders and graph files** (docs sweep):
-      FEAT-0003:96-98 + FEAT-0008:31 (builder functions as live prompt homes), PLAN-training-phase-fix.md,
+- [ ] **Stale pointers to deleted prompt builders and graph files** (docs sweep): PLAN-training-phase-fix.md,
       PLAN-dual-llm-training.md, PLAN-muscle-centric-history.md, PLAN-implementation.md,
-      PLAN-retrospective-subgraph.md, LLM_CORE_REFACTOR_PLAN.md:87, ADR-0007, ADR-0010, ADR-0012 — the
-      durable ones are owner edits. Source: P2 review R4 (2026-09-16); re-listed 2026-12-06.
+      PLAN-retrospective-subgraph.md still name the deleted builders and graph files as live, with no superseded
+      banner (FEAT-0003, FEAT-0008, LLM_CORE_REFACTOR_PLAN.md and ADR-0007/0010/0012 were fixed 2026-12-06).
+      Source: P2 review R4 (2026-09-16); re-listed 2026-12-06.
 
 - [ ] **User model in FEAT-0007 / user.spec INV-USER-002–009 is specified but not implemented** (schema stores
       `registration` | `complete` only) — implement or retire (owner). The current implementation is described by
@@ -281,20 +275,6 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 - [ ] ADR-0007/0012 reference sections point at now-deleted files as current homes; adopt
       an "as-of / superseded paths" note convention instead of editing history.
       Source: close-out-review, R4 (2026-09-18).
-
-## P4 close-out review advisories (2026-09-18)
-
-- [ ] `docs/features/FEAT-0009-conversation-context.md` still describes the pre-P4 context (sliding
-      window, `ChatMsg[]`, PostgresSaver) as live — needs a superseded banner or a rewrite against
-      `docs/CONVERSATION_CONTEXT_ARCHITECTURE.md` (rewritten for the SDK runtime 2026-12-06); durable
-      spec, owner edit. Source: close-out-review, R4 (2026-09-18).
-
-## P4 context-budget close-out review advisories (2026-09-19)
-
-- [ ] Block depth steps (`depths`, `fullDepth`, the `depth` argument of `render` in
-      `infra/ai/prompts/blocks/types.ts` / `index.ts`) were built for the deleted context-budget
-      resolver; every caller now renders at full depth. Simplify the block contract. Source:
-      close-out-review, R2 (2026-09-19); restated 2026-12-06.
 
 ## P5 close-out review advisories (2026-09-19)
 
@@ -349,8 +329,8 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
       give them one shared description instead of a third copy.
       Source: close-out-review, R2 (2026-09-21), partially addressed in `38f84746`.
 - [ ] **Model behaviour, not code:** in the 2026-09-21 dev smoke the coach answered a failed tool call
-      with a confident claim that the action had been performed — twice, including "факт помечен как
-      неприменимый" while the row was still `active` (BUG-020 era; BUG-014/BUG-015 family). Worth one
+      with a confident claim that the action had been performed — twice, including "fact marked as not
+      applicable" (coach's words, paraphrased) while the row was still `active` (BUG-020 era; BUG-014/BUG-015 family). Worth one
       deterministic live check: a tool that returns an error must never be followed by a success claim.
       Re-check against the SDK runtime (2026-12-06). Source: orchestrator dev smoke (2026-09-21).
 
@@ -416,7 +396,6 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 - [ ] Set-kind values `['warmup','working']` are written by hand in three places (two `z.enum`s in `infra/agent/tools/set-tools.ts`, the `pgEnum` in `schema.ts`) plus the `SetKind` union — declare one domain `SetKindSchema` and derive. `findLastSkipsByExercise` re-builds the `findLastPerformancesByExercise` anchor query — share a condition base. The plan-row builder and the zero-sets → skipped rule are duplicated between `reconcilePlanItems` and `ensureCurrentExercise`. Source: set-kind review R2 runs 1–2; re-checked 2026-12-06.
 - [ ] Interface fit: `CreateSessionExerciseDto` cannot carry a status (create-then-update); `SessionSet.setKind` is both optional and nullable for fixtures. Source: set-kind review R1 run 1; re-checked 2026-12-06.
 - [ ] Tool-result strings changed (`(warm-up)`, `per hand`, update before/after kind, working-set `Total:`) and context blocks changed output in place with no version record — the "tool output change = format id bump" rule was never applied and no code defines the id any more (see REVIEW_FINDINGS rule candidate). Source: set-kind review R1 run 1; restated 2026-12-06.
-- [ ] Docs drift: `API_SPEC.md` shared types lack `WorkoutSession.place`, `SessionSet.setKind`, strength `setData.perHand` (live via `/api/app/session/*`); ADR-0011 tool-priority table describes the deleted graph tools. Durable specs, owner edits. Source: set-kind review R4 run 1; re-checked 2026-12-06.
 
 ## load-facts close-out review advisories (2026-09-29)
 
@@ -425,16 +404,12 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 
 ## load-plan replay findings not fixed by load-plan-fixes (2026-10-01)
 
-- [ ] Unguarded, model-revealed: "RPE 8" said by the owner, the set logged without RPE (U3); «суммарно 30 … по 10» logged as 10 reps with nothing asking "30 or 10?" (U4); prose arithmetic «~44 тонны» for a real 6.06 t (U5). Each needs a code/prompt guard, not a model swap; re-check against the SDK runtime (2026-12-06). Source: replay report U3–U5 (2026-10-01).
+- [ ] Unguarded, model-revealed: "RPE 8" said by the owner, the set logged without RPE (U3); "30 in total … 10 each" (user's words, paraphrased) logged as 10 reps with nothing asking "30 or 10?" (U4); prose arithmetic "~44 tonnes" (coach's words) for a real 6.06 t (U5). Each needs a code/prompt guard, not a model swap; re-check against the SDK runtime (2026-12-06). Source: replay report U3–U5 (2026-10-01).
 
 ## load-plan-fixes close-out review advisories (2026-10-01)
 
-- [ ] Clarifications become extra sets: «11 с комментарием» (a correction of the last Smith set) was logged as a fourth set; the lower calf exercise got 6 sets for the owner's 4. Unguarded, model-revealed (GLM); re-check against the SDK runtime (2026-12-06). Source: local GLM replay after the load-plan-fixes merge (2026-10-01, `8c2a45dd`).
-- [ ] Coach misreads an RPE correction as reps («ну значит не 8 а 7» → reps 10→7 and RPE 7): an ambiguous correction should be asked, not applied to both fields. Unguarded, model-revealed; re-check against the SDK runtime (2026-12-06). Source: local GLM replay of upper_b after load-plan-fixes items 1–3 (2026-10-01).
-
-## stale-session-autoclose close-out review advisories (2026-10-08, pass 2)
-
-- [ ] Docs behind the code: FEAT-0010 promises a 3 AM daily cron (S-0114, BR-TRAINING-024, AC-0207) that never existed; the `ITrainingService` port list in `training.spec.md` lacks `autoCloseTimedOutSessions`, `getLastFinishedSession`, `deleteSet` and `updateSet`. Durable specs, owner edits. Source: stale-session-autoclose review R4 (2026-10-08); re-checked 2026-12-06.
+- [ ] Clarifications become extra sets: "11, with a comment" (user's words, paraphrased; a correction of the last Smith set) was logged as a fourth set; the lower calf exercise got 6 sets for the owner's 4. Unguarded, model-revealed (GLM); re-check against the SDK runtime (2026-12-06). Source: local GLM replay after the load-plan-fixes merge (2026-10-01, `8c2a45dd`).
+- [ ] Coach misreads an RPE correction as reps ("so it was 7, not 8" — user's words, paraphrased → reps 10→7 and RPE 7): an ambiguous correction should be asked, not applied to both fields. Unguarded, model-revealed; re-check against the SDK runtime (2026-12-06). Source: local GLM replay of upper_b after load-plan-fixes items 1–3 (2026-10-01).
 
 ## plan-and-tool-fixes close-out review advisories (2026-10-04)
 

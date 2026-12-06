@@ -5,11 +5,8 @@ export interface TimeGapContext {
   gapMs: number;
 }
 
-/**
- * The block's stable opening phrase — the only part fixed across renders (the hour count varies).
- * cache-attribution.ts's label derivation matches on this, not a copy.
- */
-export const TIME_GAP_PREFIX = 'The user returns after';
+/** The block's stable opening phrase — the only part fixed across renders (the hour count varies). */
+const TIME_GAP_PREFIX = 'The user returns after';
 
 /**
  * One decimal only when non-integer — the journey scenarios assert the

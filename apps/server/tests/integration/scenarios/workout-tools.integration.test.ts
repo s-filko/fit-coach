@@ -11,17 +11,17 @@ import { RETRO_SET_OFFSET_MS } from '@domain/training/session-timing';
 import { UserService } from '@domain/user/services/user.service';
 
 import { MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
-import { buildCoachMcpServer } from '@infra/agent/coach-mcp-server';
-import { buildWorkoutTools, type WorkoutToolDeps } from '@infra/agent/workout-tools';
+import { buildCoachMcpServer, type CoachMcpDeps } from '@infra/agent/coach-mcp-server';
 import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
 import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repository';
 import { exercises } from '@infra/db/schema';
 
+import { namedWorkoutSeeder } from '../../helpers/seed-training';
 import { buildRealTrainingService } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
-import { createSessionSeeder } from './session-seed';
+import { serverTools } from './agent/tool-call';
 
 interface ToolResult {
   content: { type: string; text?: string }[];
@@ -37,21 +37,25 @@ const NOW = new Date('2026-12-06T10:00:00.000Z');
 const embeddingService = { embed: async () => [0], embedBatch: async () => [[0]] };
 
 describe('workout MCP tools (AC-CR1-5)', () => {
-  const { service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo } =
-    buildRealTrainingService();
+  const { service, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: () => NOW });
   const catalogWithoutVectors = Object.assign(Object.create(exerciseRepo) as typeof exerciseRepo, {
     searchByEmbedding: async (_vector: number[], opts: { limit: number }) =>
       (await exerciseRepo.findAllWithMuscles()).filter(e => e.name.includes('Bench Press')).slice(0, opts.limit),
   });
-  const deps: WorkoutToolDeps = {
+  const deps: CoachMcpDeps = {
     trainingService: service,
     exerciseRepository: catalogWithoutVectors,
     workoutSessionRepo: sessionRepo,
     embeddingService,
     userFactsService: new UserFactsRepository(),
+    userService: new UserService(userRepo),
+    workoutPlanRepository: new WorkoutPlanRepository(),
     now: () => NOW,
     timezone: 'UTC',
   };
+  /** The workout-mode MCP server of one workout: the toolset the runtime gets (INV-CONV-008). */
+  const workoutServer = (userId: string, workoutId: string) =>
+    buildCoachMcpServer('workout', { kind: 'active', userId, workoutId }, deps);
   let benchId: string;
   let squatId: string;
   let curlId: string;
@@ -102,7 +106,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   const world = async (label: string) => {
     const user = await userRepo.create(createTestUserData({ username: `workout_tools_${label}_${Date.now()}` }));
     const session = await service.startSession(user.id, {});
-    const tools = buildWorkoutTools({ userId: user.id, sessionId: session.id, deps });
+    const tools = serverTools(workoutServer(user.id, session.id).server);
     const call = async (name: string, args: Record<string, unknown>) => {
       const found = tools.find(t => t.name === name);
       if (!found) {
@@ -123,7 +127,8 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   };
 
   it('exposes every tool under the coach server name and no schema, nested ones included, takes a user or session id', () => {
-    const tools = buildWorkoutTools({ userId: 'u', sessionId: 's', deps });
+    const { server, allowedTools } = workoutServer('u', 's');
+    const tools = serverTools(server);
     expect(tools.map(t => t.name).sort()).toEqual(
       [
         'delete_set',
@@ -134,16 +139,13 @@ describe('workout MCP tools (AC-CR1-5)', () => {
         'list_facts',
         'log_sets',
         'manage_fact',
+        'save_profile',
         'search_exercises',
+        'set_place',
       ].sort(),
     );
-    // The workout-mode server allows each of them by its prefixed name.
-    const { allowedTools } = buildCoachMcpServer(
-      'workout',
-      { kind: 'active', userId: 'u', workoutId: 's' },
-      { ...deps, userService: new UserService(userRepo), workoutPlanRepository: new WorkoutPlanRepository() },
-    );
-    expect(allowedTools).toEqual(expect.arrayContaining(tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`)));
+    // The server allows exactly these tools, each by its prefixed name.
+    expect(allowedTools).toEqual(tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`));
     const schemaText = (name: string): string =>
       JSON.stringify(z.toJSONSchema(z.object(tools.find(t => t.name === name)!.inputSchema as z.ZodRawShape)));
     // The walk reaches nested item schemas: the log_sets array items are visible to it.
@@ -260,8 +262,9 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   it('a catch-up report after more than 2 h idle is retro-stamped and does not move the activity clock', async () => {
     const w = await world('retro');
     await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 60 }] });
-    const lastActivityAt = new Date(Date.now() - 3 * 3_600_000);
-    await sessionRepo.update(w.sessionId, { startedAt: new Date(Date.now() - 4 * 3_600_000), lastActivityAt });
+    // Times relative to the run clock NOW, which the tools and the service share (D29).
+    const lastActivityAt = new Date(NOW.getTime() - 3 * 3_600_000);
+    await sessionRepo.update(w.sessionId, { startedAt: new Date(NOW.getTime() - 4 * 3_600_000), lastActivityAt });
 
     const result = await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 62.5 }] });
 
@@ -276,9 +279,10 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   it('a late first set on an idle empty workout is live, not retro', async () => {
     const w = await world('late_start');
     await sessionRepo.update(w.sessionId, {
-      startedAt: new Date(Date.now() - 3 * 3_600_000),
-      lastActivityAt: new Date(Date.now() - 3 * 3_600_000),
+      startedAt: new Date(NOW.getTime() - 3 * 3_600_000),
+      lastActivityAt: new Date(NOW.getTime() - 3 * 3_600_000),
     });
+    // A live set row is stamped by the database (row bookkeeping, not the run clock).
     const before = Date.now();
 
     const result = await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 60 }] });
@@ -287,6 +291,9 @@ describe('workout MCP tools (AC-CR1-5)', () => {
     expect(result.text).not.toContain('retro');
     const details = (await service.getSessionDetails(w.sessionId))!;
     expect(details.exercises[0]!.sets[0]!.createdAt.getTime()).toBeGreaterThanOrEqual(before - 1000);
+    // BUG-043 late start: the workout is re-anchored at the run clock, and the set is activity at the run clock (D29).
+    expect(details.startedAt?.getTime()).toBe(NOW.getTime());
+    expect(details.lastActivityAt?.getTime()).toBe(NOW.getTime());
   });
 
   it('an item with neither exercise nor measure stores nothing', async () => {
@@ -398,8 +405,8 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   it('finish_workout on a stale workout stamps the completion at the last activity', async () => {
     const w = await world('finish_stale');
     await w.call('log_sets', { sets: [{ exerciseId: benchId, reps: 8, weight: 50 }] });
-    const startedAt = new Date(Date.now() - 5 * 3_600_000);
-    const lastActivityAt = new Date(Date.now() - 4 * 3_600_000);
+    const startedAt = new Date(NOW.getTime() - 5 * 3_600_000);
+    const lastActivityAt = new Date(NOW.getTime() - 4 * 3_600_000);
     await sessionRepo.update(w.sessionId, { startedAt, lastActivityAt });
 
     const result = await w.call('finish_workout', {});
@@ -415,7 +422,7 @@ describe('workout MCP tools (AC-CR1-5)', () => {
   it('get_history returns completed performances and excludes the current session', async () => {
     const w = await world('history');
     const exerciseIds = new Map([['Barbell Bench Press', benchId]]);
-    const seed = createSessionSeeder({ userId: w.userId, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    const seed = namedWorkoutSeeder(w.userId, exerciseIds);
     await seed('completed', {
       key: 'wt_hist_1',
       date: '2026-12-01',

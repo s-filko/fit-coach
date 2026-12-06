@@ -24,7 +24,7 @@ import { buildSignedInitData } from '../../helpers/init-data';
 
 const describeIfDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
-describeIfDb('POST /api/app/session/:id/begin — refusals are 409 with a code (API_SPEC § 4.4)', () => {
+describeIfDb('AC-CR1-13e — POST /api/app/session/:id/begin — refusals are 409 with a code (API_SPEC § 4.4)', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
 
   beforeAll(async () => {

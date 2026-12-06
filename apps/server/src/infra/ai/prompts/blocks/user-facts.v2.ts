@@ -7,8 +7,7 @@ export interface UserFactsContext {
   facts: UserFact[];
 }
 
-/** The block's stable header — cache-attribution.ts's label derivation matches on this, not a copy. */
-export const USER_FACTS_HEADER = '## User Facts';
+const USER_FACTS_HEADER = '## User Facts';
 
 /**
  * One fact as the coach needs to read it (AC-FL-1): the text, then the metadata

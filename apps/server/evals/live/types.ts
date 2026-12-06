@@ -95,7 +95,7 @@ export interface WorldSpec {
 /** Ids of the seeded rows the assertions refer to by label. */
 export interface SeededRefs {
   facts: Record<string, { id: string; fact: string }>;
-  workouts: Record<string, { id: string; startedAt: Date; completedAt: Date | null; lastActivityAt: Date }>;
+  workouts: Record<string, { id: string; startedAt: Date | null; completedAt: Date | null; lastActivityAt: Date }>;
 }
 
 // --- the DB end state ----------------------------------------------------------------------------------------------

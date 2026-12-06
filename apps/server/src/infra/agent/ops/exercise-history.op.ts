@@ -42,10 +42,10 @@ export async function exerciseHistoryOp(
       // search_exercises. Anything else (DB or embedding failure) is systemic — no retry by
       // the model can fix it (close-out review item 4, mirrors log_sets' DB/not-found split).
       if (err instanceof ExerciseNotFoundError) {
-        log.warn({ exerciseName: input.exerciseName }, 'get_exercise_history: exercise name not found');
+        log.warn({ exerciseName: input.exerciseName }, 'get_history: exercise name not found');
         return llmError(`Exercise "${input.exerciseName}" not found in the catalog.`);
       }
-      log.error({ err, exerciseName: input.exerciseName }, 'get_exercise_history: name resolution failed');
+      log.error({ err, exerciseName: input.exerciseName }, 'get_history: name resolution failed');
       return systemError('Could not resolve the exercise name — a database or embedding error occurred.');
     }
   }

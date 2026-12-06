@@ -80,7 +80,7 @@ const INSTRUCTION =
   /remove or replace|explain the substitution|must address|ask whether|offer a replacement|search_exercises|use the english|fix the id/i;
 
 describe('start_workout (AC-CR1-11c)', () => {
-  const { service: trainingService, userRepo, exerciseRepo } = buildRealTrainingService();
+  const { service: trainingService, userRepo, exerciseRepo } = buildRealTrainingService({ now: () => NOW });
   const workoutPlanRepository = new WorkoutPlanRepository();
   const userFactsService = new UserFactsRepository();
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(exerciseRepo);

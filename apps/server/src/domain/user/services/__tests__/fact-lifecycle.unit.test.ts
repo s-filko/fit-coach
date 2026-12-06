@@ -251,7 +251,7 @@ describe('closureMoment — when an archived fact’s subject ended (the AC-FL-3
   });
 });
 
-describe('dueForReview (claude-runtime-r1 T6c, FI-FACT-07/08)', () => {
+describe('dueForReview (AC-CR1-6c, FI-FACT-07/08)', () => {
   const base = { status: 'active' as const, durability: 'short' as const, onExpiry: 'ask_once' as const };
 
   it('the ask window is 7 days', () => {

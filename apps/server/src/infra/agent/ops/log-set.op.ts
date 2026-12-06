@@ -32,7 +32,7 @@ export interface LogSetOpDeps {
 
 export async function logSetOp(
   deps: LogSetOpDeps,
-  ctx: { userId: string; sessionId: string },
+  ctx: { userId: string; sessionId: string; now: Date },
   input: LogSetInput,
 ): Promise<ToolOutcome> {
   const { trainingService } = deps;
@@ -48,12 +48,15 @@ export async function logSetOp(
     if (!parsed.success) {
       return llmError(`Invalid set data: ${parsed.error.message}`);
     }
-    const lastActivityDate = session ? lastActivityOf(session) : new Date();
+    if (!session) {
+      throw new Error(`Session ${sessionId} not found`);
+    }
+    const lastActivityDate = lastActivityOf(session);
     // A finished workout is edited in place (AC-SSA-5): every set added to it is retro-dated (BR-TRAINING-049) and
     // the workout stays finished. Otherwise BUG-043: retro only for a session that already holds sets; a late
     // start is live.
-    const finishedSession = session?.status === 'completed';
-    const isRetro = finishedSession || (session ? isRetroLog(session, new Date()) : false);
+    const finishedSession = session.status === 'completed';
+    const isRetro = finishedSession || isRetroLog(session, ctx.now);
 
     let retroCreatedAt: Date | undefined;
     if (isRetro) {
@@ -75,8 +78,8 @@ export async function logSetOp(
       weightOmitted: input.reps != null && input.weight == null,
     });
 
-    // Named for the summariser (renderTranscript over this tool's own confirmation) as much
-    // as for the user — a UUID in the transcript names nothing once the set is compacted away.
+    // Named for every later reader of this confirmation (the model on later turns, the close
+    // jobs reading the transcript, a human reading print-transcript) — a UUID names nothing.
     // The set is already saved at this point: a failure resolving the name degrades the
     // confirmation text, it must never turn a successful write into a reported error.
     let exerciseName = input.exerciseName ?? '';
@@ -87,7 +90,7 @@ export async function logSetOp(
       exerciseName = row?.exercise.name ?? exerciseName;
       resolvedExerciseId = row?.exerciseId ?? resolvedExerciseId;
     } catch (nameErr) {
-      log.warn({ err: nameErr, sessionId }, 'log_set: could not resolve exercise name for confirmation');
+      log.warn({ err: nameErr, sessionId }, 'log_sets: could not resolve exercise name for confirmation');
     }
 
     // The confirmation's set text is the one every set listing prints (formatSet), warm-up mark in its long form.
@@ -97,7 +100,7 @@ export async function logSetOp(
 
     log.info(
       {
-        audit: 'log_set',
+        audit: 'log_sets',
         userId,
         sessionId,
         setId: set.id,
@@ -120,7 +123,7 @@ export async function logSetOp(
     return ok(setConfirmation);
   } catch (err) {
     return setWriteFailure(log, err, {
-      tool: 'log_set',
+      tool: 'log_sets',
       sessionId,
       databaseFailureText: 'Could not save the set — a database error occurred.',
     });

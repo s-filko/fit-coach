@@ -47,7 +47,7 @@ import {
   type ScriptedQuery,
 } from '../../../helpers/scripted-query';
 import { buildPlanJson, insertActivePlan, type PlanSessionSeed } from '../../../helpers/seed-training';
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 import { type RecordedJob, fakeJobRunner } from './agent-job-world';
@@ -127,7 +127,7 @@ export function buildCoachTurnHarness(opts: { jobAnswer?: (job: RecordedJob) => 
     logger,
   });
   const sessions = new AgentSessionService({ repo: agentSessionRepo, runtime, closeJobs, logger });
-  const training = buildRealTrainingService();
+  const training = buildRealTrainingService({ now: wallClock });
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(training.exerciseRepo);
   const userService = new UserService(training.userRepo);
 

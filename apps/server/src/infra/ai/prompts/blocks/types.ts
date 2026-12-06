@@ -1,6 +1,6 @@
 /**
- * ContextBlock (ADR-0013 §3.4 block 3): a pure renderer over already-loaded data. `render` returning `null` means the
- * block is absent for this render (e.g. no previous session) — `renderBlocks` drops it.
+ * ContextBlock: a pure renderer (BR-LLM-007) over already-loaded data, rendered into a mode's `<context>`. `render`
+ * returning `null` means the block is absent for this render (e.g. no previous session) — `renderBlocks` drops it.
  */
 import type { User } from '@domain/user/services/user.service';
 

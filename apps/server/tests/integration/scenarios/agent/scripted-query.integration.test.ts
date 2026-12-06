@@ -21,7 +21,7 @@ import { WorkoutPlanRepository } from '@infra/db/repositories/workout-plan.repos
 import { UserService } from '@domain/user/services/user.service';
 
 import { createScriptedQuery, SCRIPTED_MODEL } from '../../../helpers/scripted-query';
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 import { catalogWithWordSearch } from './tool-call';
@@ -30,7 +30,7 @@ import { catalogWithWordSearch } from './tool-call';
 const BENCH_ID = 'c7b0899c-a0f9-47ca-a69d-4bcd531b0c95';
 
 describe('AC-CR1-8a — scripted query (test helper) against the real runtime', () => {
-  const training = buildRealTrainingService();
+  const training = buildRealTrainingService({ now: wallClock });
   const { exerciseRepository, embeddingService } = catalogWithWordSearch(training.exerciseRepo);
   const deps = {
     trainingService: training.service,

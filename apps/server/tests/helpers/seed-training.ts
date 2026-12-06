@@ -1,8 +1,9 @@
 /**
  * Training rows written straight to the database for test and harness worlds: one plan-json builder, one plan insert
- * and one workout insert, shared by the coach turn suites (`tests/integration/scenarios/agent/coach-turn-harness.ts`)
- * and the live harness (`evals/live/live-db.ts`). Every timestamp is explicit, so a seeded world never depends on the
- * database clock.
+ * and one workout insert (`seedWorkout`, the only writer of workout_sessions / session_exercises / session_sets rows in
+ * tests and harnesses; `namedWorkoutSeeder` is its by-exercise-name front), shared by the integration suites and the
+ * live harness (`evals/live/live-db.ts`). Every timestamp is explicit, so a seeded world never depends on the database
+ * clock.
  *
  * Imports the app's DB pool: load it only after `DB_*` point at the target database.
  */
@@ -102,25 +103,31 @@ export interface WorkoutExerciseSeed {
   sets: SetSeed[];
 }
 
-export interface WorkoutSeed {
+/**
+ * When the workout started and when its row was created. `startedAt` is also the creation moment unless `createdAt`
+ * says otherwise (an imported workout); a `planning` workout stores no start. Only a skipped workout may have no start
+ * at all (`startedAt: null`), and then its creation moment is required.
+ */
+export type WorkoutSeedTiming =
+  | { status: 'planning' | 'in_progress' | 'completed' | 'skipped'; startedAt: Date; createdAt?: Date }
+  | { status: 'skipped'; startedAt: null; createdAt: Date };
+
+export type WorkoutSeed = WorkoutSeedTiming & {
   key: string;
-  status: 'planning' | 'in_progress' | 'completed' | 'skipped';
-  /** Creation moment; also `started_at` unless the workout is still `planning`. */
-  startedAt: Date;
   /** Completed workouts: minutes from start to completion (`SEEDED_WORKOUT_MINUTES` when absent). */
   minutes?: number;
-  /** A workout that is not completed: its activity moment (`startedAt` when absent). */
+  /** The workout's activity moment; when absent: the completion of a completed workout, `startedAt` otherwise. */
   lastActivityAt?: Date;
   planId?: string;
   place?: string;
   /** `session_plan_json.exercises` of the workout. */
   plan?: PlanExerciseSeed[];
   exercises?: WorkoutExerciseSeed[];
-}
+};
 
 export interface SeededWorkout {
   id: string;
-  startedAt: Date;
+  startedAt: Date | null;
   completedAt: Date | null;
   lastActivityAt: Date;
 }
@@ -131,8 +138,10 @@ export interface SeededWorkout {
  */
 export async function seedWorkout(userId: string, w: WorkoutSeed): Promise<SeededWorkout> {
   const minutes = w.minutes ?? SEEDED_WORKOUT_MINUTES;
+  const createdAt: Date = w.startedAt === null ? w.createdAt : (w.createdAt ?? w.startedAt);
+  const startedAt = w.status === 'planning' ? null : w.startedAt;
   const completedAt = w.status === 'completed' ? new Date(w.startedAt.getTime() + minutes * MIN) : null;
-  const lastActivityAt = completedAt ?? w.lastActivityAt ?? w.startedAt;
+  const lastActivityAt = w.lastActivityAt ?? completedAt ?? w.startedAt ?? createdAt;
   const [row] = await db
     .insert(workoutSessions)
     .values({
@@ -140,12 +149,12 @@ export async function seedWorkout(userId: string, w: WorkoutSeed): Promise<Seede
       planId: w.planId ?? null,
       sessionKey: w.key,
       status: w.status,
-      startedAt: w.status === 'planning' ? null : w.startedAt,
+      startedAt,
       completedAt,
       durationMinutes: completedAt ? minutes : null,
       place: w.place ?? null,
       lastActivityAt,
-      createdAt: w.startedAt,
+      createdAt,
       updatedAt: lastActivityAt,
       sessionPlanJson: w.plan
         ? {
@@ -175,7 +184,7 @@ export async function seedWorkout(userId: string, w: WorkoutSeed): Promise<Seede
         orderIndex,
         status: current ? 'in_progress' : 'completed',
         targetSets: ex.targetSets ?? null,
-        createdAt: w.startedAt,
+        createdAt,
       })
       .returning({ id: sessionExercises.id });
     for (const [i, set] of ex.sets.entries()) {
@@ -190,5 +199,56 @@ export async function seedWorkout(userId: string, w: WorkoutSeed): Promise<Seede
       });
     }
   }
-  return { id: row!.id, startedAt: w.startedAt, completedAt, lastActivityAt };
+  return { id: row!.id, startedAt, completedAt, lastActivityAt };
+}
+
+/** A workout by exercise names: strength sets as reps × kg, planned exercises by name. */
+export interface NamedWorkoutSeed {
+  key: string;
+  /** The day (`YYYY-MM-DD`): the workout starts at 12:00 UTC, a completed one lasts `SEEDED_WORKOUT_MINUTES`. */
+  date: string;
+  exercises?: { name: string; sets: { reps: number; weight: number }[] }[];
+  /** `session_plan_json.exercises`: planned exercises the loaders see even without a session_exercises row. */
+  plan?: { name: string; targetSets?: number; targetReps?: string }[];
+}
+
+export type NamedWorkoutSeeder = (status: 'completed' | 'in_progress', s: NamedWorkoutSeed) => Promise<string>;
+
+/**
+ * `seedWorkout` for one user over the caller's exercise name → id map; returns the workout id. The workout's last
+ * activity is its start (12:00 UTC), so a set added to it later is dated inside the workout; every set is stamped then.
+ * A name missing from the map throws.
+ */
+export function namedWorkoutSeeder(userId: string, exerciseIds: ReadonlyMap<string, string>): NamedWorkoutSeeder {
+  const idOf = (name: string): string => {
+    const id = exerciseIds.get(name);
+    if (id === undefined) {
+      throw new Error(`test setup: exercise "${name}" is not in the seeder's name map`);
+    }
+    return id;
+  };
+  return async (status, s) => {
+    const startedAt = new Date(`${s.date}T12:00:00.000Z`);
+    const seeded = await seedWorkout(userId, {
+      key: s.key,
+      status,
+      startedAt,
+      lastActivityAt: startedAt,
+      ...(s.plan
+        ? {
+            plan: s.plan.map(p => ({
+              exerciseId: idOf(p.name),
+              exerciseName: p.name,
+              sets: p.targetSets ?? 3,
+              reps: p.targetReps ?? '8-10',
+            })),
+          }
+        : {}),
+      exercises: (s.exercises ?? []).map(ex => ({
+        exerciseId: idOf(ex.name),
+        sets: ex.sets.map(set => strengthSet(set.reps, set.weight)),
+      })),
+    });
+    return seeded.id;
+  };
 }

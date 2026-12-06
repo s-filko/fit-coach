@@ -1,11 +1,11 @@
 /**
- * Prompt blocks (ADR-0013 §5.1 layout extension, owner-accepted 2026-09-13;
- * §3.4 blocks 2 and 3, §4.2 `contextBlocks`, D-A/D-B — P4 context-budget
- * plan Task 2). Two kinds live here:
- *  - Standalone `PromptModule`s rendered with `renderBlock` (episode
- *    summaries, the post-tool nudge) — block 2 and the mid-run nudge.
+ * Prompt blocks: the pure renderers behind a mode's `<context>`. Two kinds
+ * live here:
+ *  - Standalone `PromptModule`s rendered with `renderBlock` (episode notes,
+ *    user facts, the time gap note, the NOW line).
  *  - `ContextBlock<D>` domain renderers rendered with `renderBlocks` — pure
- *    renderers over a phase's `loadContext` data (block 3). Kept in the same
+ *    renderers over the data `infra/agent/context/load-context.ts` loads for
+ *    the mode. Kept in the same
  *    directory as the standalone blocks, not under `context/`, so all prompt
  *    text stays inside `src/infra/ai/prompts` (BR-LLM-009 — enforced by
  *    eslint.config.js's no-restricted-syntax override and
@@ -19,20 +19,12 @@ import type { ContextBlock, ContextBlockCtx, RenderedBlock } from './types';
 import { USER_FACTS_V2 } from './user-facts.v2';
 
 export { EPISODE_SUMMARIES_V2, USER_FACTS_V2 };
-// The current version (v2, AC-SI-5c) — every production caller renders through it.
-export { episodeParagraph } from './episode-summaries.v2';
-export type { EpisodeParagraphSource, EpisodeSummariesContext } from './episode-summaries.v2';
-export { TIME_GAP_V1, TIME_GAP_PREFIX } from './time-gap.v1';
+export type { EpisodeParagraphSource } from './episode-summaries.v2';
+export { TIME_GAP_V1 } from './time-gap.v1';
 export type { TimeGapContext } from './time-gap.v1';
-// now-line-last review R1: the NOW line is a standalone message module like
-// the gap note (moved from directives/) — exported with its label prefix (D4).
-export { CURRENT_TIME_PREFIX, CURRENT_TIME_V1 } from './current-time.v1';
+export { CURRENT_TIME_V1 } from './current-time.v1';
 export type { CurrentTimeContext } from './current-time.v1';
 export type { UserFactsContext } from './user-facts.v2';
-// Stable block headers (cache-accounting plan Task 1 follow-up): cache-attribution.ts's label
-// derivation matches on these, not copied string literals.
-export { USER_FACTS_HEADER } from './user-facts.v2';
-export { EPISODE_SUMMARIES_HEADER } from './episode-summaries.v2';
 
 export type { ContextBlock, ContextBlockCtx, RenderedBlock } from './types';
 
@@ -46,9 +38,7 @@ export {
   collectLoadsUsed,
   computeWarmupHabit,
   relativeDay,
-  TRAINING_HISTORY_HEADER,
   TRAINING_HISTORY_V1,
-  TRAINING_TODAY_HEADER,
   TRAINING_TODAY_V1,
   trendLine,
   type ExerciseHistory,
@@ -57,7 +47,7 @@ export {
   type WarmupHabit,
 } from './training-facts';
 export { registrationProgress, type RegistrationProgress } from './registration-progress';
-export { RECENT_WORKOUTS_HEADER, renderRecentWorkouts } from './recent-workouts';
+export { renderRecentWorkouts } from './recent-workouts';
 export { renderTrainingProfile } from './training-profile';
 
 /** A block renders as one composed string — its own SystemMessage at a fixed position. */

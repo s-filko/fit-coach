@@ -26,7 +26,7 @@ import { importAgentCalls } from '@infra/agent/audit-importer';
 import { db } from '@infra/db/drizzle';
 import { llmCalls, promptBlobs } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../../helpers/training-service';
 import { createTestUserData } from '../../../shared/test-factories';
 
 const T0 = Date.parse('2026-12-06T10:00:00.000Z');
@@ -108,7 +108,7 @@ function turnEvents(prefix: string): {
 }
 
 describe('audit importer (AC-CR1-12a)', () => {
-  const { userRepo } = buildRealTrainingService();
+  const { userRepo } = buildRealTrainingService({ now: wallClock });
 
   const newUser = async (label: string): Promise<string> =>
     (await userRepo.create(createTestUserData({ username: `audit_${label}_${Date.now()}` }))).id;

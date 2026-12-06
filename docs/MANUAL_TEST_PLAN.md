@@ -749,7 +749,7 @@ ORDER BY order_index;
 
 ## SCENARIO 10 — Model-in-the-Loop Checks
 
-These scenarios need the real model. Run them after any change to the workout tools (`apps/server/src/infra/agent/tools/set-tools.ts`, `infra/agent/workout-tools.ts`, `infra/agent/ops/*`) or the workout prompt (`apps/server/src/infra/ai/prompts/agent/workout.ts`). The live harness (`apps/server/evals/live/`, `npm run evals`) automates most of them (LC-11…LC-15).
+These scenarios need the real model. Run them after any change to the workout tools (`apps/server/src/infra/agent/tools/*`, `infra/agent/coach-mcp-server.ts`, `infra/agent/ops/*`) or the workout prompt (`apps/server/src/infra/ai/prompts/agent/workout.ts`). The live harness (`apps/server/evals/live/`, `npm run evals`) automates most of them (LC-11…LC-15).
 
 > For each check: start a fresh training session (Scenario 3.1–3.2), then trigger the scenario described.
 

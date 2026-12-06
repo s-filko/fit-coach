@@ -79,7 +79,7 @@ const byJob =
   };
 
 describe('session close jobs (AC-CR1-12d)', () => {
-  const { userRepo } = buildRealTrainingService();
+  const { userRepo } = buildRealTrainingService({ now: () => NOW });
   const sessions = new AgentSessionRepository();
   const userFacts = new UserFactsRepository();
 

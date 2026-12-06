@@ -38,9 +38,9 @@ AI-powered personal fitness coach with conversational interface via Telegram.
 # Install dependencies
 npm install
 
-# Setup database (PostgreSQL via Docker)
-docker-compose up -d
-cd apps/server && npm run db:migrate
+# Setup database (PostgreSQL via Docker; run from the repo root)
+docker compose up -d db
+cd apps/server && npm run db:local:migrate
 
 # Configure environment
 # Create apps/server/.env with required variables (see docs/DB_SETUP.md)

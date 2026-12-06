@@ -24,10 +24,8 @@ import type {
 import { isLateStart, resolveCompletion, SESSION_TIMEOUT_MS } from '@domain/training/session-timing';
 import type {
   CreateSessionDto,
-  CreateSessionExerciseDto,
   CreateSessionSetDto,
   Exercise,
-  SessionExercise,
   SessionRecommendation,
   SessionSet,
   SetData,
@@ -73,7 +71,9 @@ export class TrainingService implements ITrainingService {
     private sessionExerciseRepo: ISessionExerciseRepository,
     private sessionSetRepo: ISessionSetRepository,
     private userRepo: UserRepository,
-    private embeddingService?: IEmbeddingService,
+    private embeddingService: IEmbeddingService | undefined,
+    /** The app clock (D29): every domain timestamp this service decides comes from it. */
+    private readonly now: () => Date,
   ) {}
 
   async getActivePlan(userId: string): Promise<WorkoutPlan | null> {
@@ -104,18 +104,18 @@ export class TrainingService implements ITrainingService {
       await this.assertNoActiveSession(userId);
     }
 
-    // 3. Create new session
-    const session = await this.sessionRepo.create(userId, dto);
+    // 3. Create new session; D29: created and (unless planning) started at one reading of the clock.
+    const now = this.now();
+    const session = await this.sessionRepo.create(userId, dto, now);
 
     // 4. If status is 'planning', keep it in planning. Otherwise, start immediately.
     if (dto.status === 'planning') {
       return session;
     }
 
-    // D29: started at the moment the row was created (one clock for both).
     return this.sessionRepo.update(session.id, {
       status: 'in_progress',
-      startedAt: session.createdAt,
+      startedAt: now,
     });
   }
 
@@ -135,7 +135,7 @@ export class TrainingService implements ITrainingService {
 
     // D30: beginning is activity. One begin time from the app clock (D29) for both columns, or a workout prepared
     // more than the timeout before it is begun would be auto-closed as stale on the next turn.
-    const now = new Date();
+    const now = this.now();
     return this.sessionRepo.update(sessionId, {
       status: 'in_progress',
       startedAt: now,
@@ -143,21 +143,14 @@ export class TrainingService implements ITrainingService {
     });
   }
 
-  async addExerciseToSession(sessionId: string, dto: CreateSessionExerciseDto): Promise<SessionExercise> {
-    // Update session activity
-    await this.sessionRepo.updateActivity(sessionId);
-
-    // Create exercise
-    return this.sessionExerciseRepo.create(sessionId, dto);
-  }
-
+  /** Stores one set on a session exercise; not on the port — `logSetWithContext` is the entry point. */
   async logSet(exerciseId: string, dto: CreateSessionSetDto): Promise<SessionSet> {
     const exercise = await this.sessionExerciseRepo.findById(exerciseId);
     if (!exercise) {
       throw new Error('Session exercise not found');
     }
 
-    await this.sessionRepo.updateActivity(exercise.sessionId);
+    await this.sessionRepo.updateActivity(exercise.sessionId, this.now());
 
     const set = await this.sessionSetRepo.create(exerciseId, dto);
 
@@ -258,7 +251,7 @@ export class TrainingService implements ITrainingService {
     const createdStatus = opts?.finishedSession ? 'completed' : 'in_progress';
     await this.sessionExerciseRepo.update(created.id, { status: createdStatus });
     if (!opts?.skipActivityUpdate && !opts?.finishedSession) {
-      await this.sessionRepo.updateActivity(sessionId);
+      await this.sessionRepo.updateActivity(sessionId, this.now());
     }
     return { exercise: { ...created, status: createdStatus }, autoCompleted };
   }
@@ -273,7 +266,7 @@ export class TrainingService implements ITrainingService {
     await this.reconcilePlanItems(session);
 
     // BUG-043: completion never precedes the start, duration never negative.
-    const resolved = resolveCompletion(session.startedAt, completedAt ?? new Date());
+    const resolved = resolveCompletion(session.startedAt, completedAt ?? this.now());
 
     return this.sessionRepo.complete(sessionId, resolved.completedAt, durationMinutes ?? resolved.durationMinutes ?? 0);
   }
@@ -341,8 +334,9 @@ export class TrainingService implements ITrainingService {
     // workout really began — re-anchor `startedAt` there. Read BEFORE ensureCurrentExercise bumps activity.
     if (!skipActivityUpdate) {
       const before = await this.sessionRepo.findByIdWithDetails(sessionId);
-      if (before?.startedAt && isLateStart(before, new Date())) {
-        await this.sessionRepo.update(sessionId, { startedAt: new Date() });
+      const now = this.now();
+      if (before?.startedAt && isLateStart(before, now)) {
+        await this.sessionRepo.update(sessionId, { startedAt: now });
       }
     }
 
@@ -425,8 +419,7 @@ export class TrainingService implements ITrainingService {
 
   /**
    * claude-runtime-r1 T3 (AC-CR1-3, D4): update the set `setNumber` of an exercise in the given session with the
-   * correction rules of `applySetUpdate`. The set is looked up only inside `sessionId`, so a set of any other session
-   * is unreachable.
+   * correction rules below. The set is looked up only inside `sessionId`, so a set of any other session is unreachable.
    */
   async updateSet(
     sessionId: string,
@@ -434,36 +427,13 @@ export class TrainingService implements ITrainingService {
     setNumber: number,
     updates: SetUpdates,
   ): Promise<UpdateSetResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-    return this.applySetUpdate(sessionId, sessionExercise, setNumber, updates);
-  }
-
-  /** The correction rules of `updateSet`. */
-  private async applySetUpdate(
-    sessionId: string,
-    sessionExercise: WorkoutSessionWithDetails['exercises'][number],
-    setNumber: number,
-    updates: SetUpdates,
-  ): Promise<UpdateSetResult> {
-    const { exerciseId } = sessionExercise;
-    const lastSet = sessionExercise.sets.find(s => s.setNumber === setNumber);
-    if (!lastSet) {
-      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
-    }
+    const { sessionExercise, set } = await this.findSessionSet(sessionId, exerciseId, setNumber);
 
     const before = {
-      setData: lastSet.setData,
-      rpe: lastSet.rpe,
-      userFeedback: lastSet.userFeedback,
-      setKind: lastSet.setKind,
+      setData: set.setData,
+      rpe: set.rpe,
+      userFeedback: set.userFeedback,
+      setKind: set.setKind,
     };
 
     // D15: a reps-only set given a weight is a weighted set (functional_reps cannot carry one), with the same
@@ -472,15 +442,15 @@ export class TrainingService implements ITrainingService {
     // AC-PTF-7: on a `none` exercise (cardio, no equipment) a weight is not stored at all.
     const weight = sessionExercise.exercise.weightMode === 'none' ? undefined : updates.weight;
     const weightless = weight === 0;
-    let baseSetData: SessionSet['setData'] = lastSet.setData;
-    if (weight != null && !weightless && lastSet.setData.type === 'functional_reps') {
+    let baseSetData: SessionSet['setData'] = set.setData;
+    if (weight != null && !weightless && set.setData.type === 'functional_reps') {
       baseSetData = this.shapeSetData(await this.exerciseRepo.findById(exerciseId), {
         type: 'strength',
-        reps: lastSet.setData.reps,
+        reps: set.setData.reps,
         weightUnit: 'kg',
       });
-    } else if (weightless && lastSet.setData.type === 'strength') {
-      baseSetData = { type: 'functional_reps', reps: lastSet.setData.reps };
+    } else if (weightless && set.setData.type === 'strength') {
+      baseSetData = { type: 'functional_reps', reps: set.setData.reps };
     }
 
     const updatedSetData: SessionSet['setData'] = {
@@ -492,7 +462,7 @@ export class TrainingService implements ITrainingService {
       ...(updates.inclinePct != null ? { inclinePct: updates.inclinePct } : {}),
     };
 
-    const updatedSet = await this.sessionSetRepo.update(lastSet.id, {
+    const updatedSet = await this.sessionSetRepo.update(set.id, {
       setData: updatedSetData,
       ...(updates.rpe != null ? { rpe: updates.rpe } : {}),
       ...(updates.feedback != null ? { userFeedback: updates.feedback } : {}),
@@ -501,7 +471,7 @@ export class TrainingService implements ITrainingService {
 
     return {
       exerciseId,
-      setNumber: lastSet.setNumber,
+      setNumber: set.setNumber,
       before,
       after: {
         setData: updatedSet.setData,
@@ -516,20 +486,7 @@ export class TrainingService implements ITrainingService {
    * AC-SSA-5 — delete one numbered set of an exercise (`delete_set`).
    */
   async deleteSet(sessionId: string, exerciseId: string, setNumber: number): Promise<DeletedSetsResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    const target = sessionExercise.sets.find(s => s.setNumber === setNumber);
-    if (!target) {
-      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
-    }
+    const { session, sessionExercise, set: target } = await this.findSessionSet(sessionId, exerciseId, setNumber);
 
     await this.sessionSetRepo.deleteById(target.id);
 
@@ -545,6 +502,31 @@ export class TrainingService implements ITrainingService {
   }
 
   // --- Private helpers ---
+
+  /** The set `setNumber` of an exercise, looked up only inside `sessionId`; each missing level throws. */
+  private async findSessionSet(
+    sessionId: string,
+    exerciseId: string,
+    setNumber: number,
+  ): Promise<{
+    session: WorkoutSessionWithDetails;
+    sessionExercise: WorkoutSessionWithDetails['exercises'][number];
+    set: SessionSet;
+  }> {
+    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
+    if (!session) {
+      throw new Error('Session not found');
+    }
+    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
+    if (!sessionExercise) {
+      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
+    }
+    const set = sessionExercise.sets.find(s => s.setNumber === setNumber);
+    if (!set) {
+      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
+    }
+    return { session, sessionExercise, set };
+  }
 
   /**
    * INV-TRAINING-002, the one place the refusal is written: stale sessions are auto-closed first, then
@@ -592,14 +574,14 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * INV-TRAINING-005 (BUG-053): the timeout auto-close, exposed on the port for `prepare` —
-   * at most one in_progress session exists per user (INV-TRAINING-002), so this closes the one
-   * stale session the caller verified: status 'completed', `auto_close_reason = 'timeout'`,
+   * INV-TRAINING-005 (BUG-053): the timeout auto-close, run by `startSession`, `getActiveSession` and the
+   * active-session check — at most one in_progress session exists per user (INV-TRAINING-002), so this closes the one
+   * stale session: status 'completed', `auto_close_reason = 'timeout'`,
    * `completed_at` = the last activity (INV-TRAINING-006), after the same finish reconciliation
    * `completeSession` runs (set-kind plan Task 2, D7).
    */
-  async autoCloseTimedOutSessions(userId: string): Promise<void> {
-    const cutoffTime = new Date(Date.now() - SESSION_TIMEOUT_MS);
+  private async autoCloseTimedOutSessions(userId: string): Promise<void> {
+    const cutoffTime = new Date(this.now().getTime() - SESSION_TIMEOUT_MS);
     // set-kind plan Task 2 (D7): a timed-out session reconciles through the SAME path as an
     // explicit finish — reconcile before the repo marks the sessions completed.
     const timedOut = await this.sessionRepo.findTimedOut(userId, cutoffTime);

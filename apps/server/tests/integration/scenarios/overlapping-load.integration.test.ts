@@ -26,9 +26,10 @@ import { db } from '@infra/db/drizzle';
 import { exerciseMuscleGroups, exercises } from '@infra/db/schema';
 import { relativeDay } from '@infra/ai/prompts/blocks/training-facts';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { namedWorkoutSeeder } from '../../helpers/seed-training';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
-import { createSessionSeeder, datePattern } from './session-seed';
+import { datePattern } from './session-seed';
 
 /** Midday UTC keeps the calendar date identical in every plausible user timezone. */
 const NOW = new Date('2026-09-24T09:30:00.000Z');
@@ -41,14 +42,7 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R0.2)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const {
-    service: trainingService,
-    userRepo,
-    exerciseRepo,
-    sessionRepo,
-    sessionExerciseRepo,
-    sessionSetRepo,
-  } = buildRealTrainingService();
+  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: wallClock });
   /** The user has no facts: only the history and the today blocks are under test. */
   const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;
@@ -94,7 +88,7 @@ describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R
 
     userId = (await userRepo.create(createTestUserData({ username: `overlap_load_repro_${Date.now()}` }))).id;
     await userRepo.updateProfileData(userId, { timezone: TIMEZONE });
-    const seedSession = createSessionSeeder({ userId, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    const seedSession = namedWorkoutSeeder(userId, exerciseIds);
     // The exercise-history anchor: last completed Bench Press, exactly 7 days before NOW.
     await seedSession('completed', {
       key: 'upper_a',
@@ -108,14 +102,13 @@ describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R
       date: '2026-09-23',
       exercises: [{ name: 'Overhead Press', sets: Array.from({ length: 5 }, () => ({ reps: 6, weight: 55 })) }],
     });
-    // Today: upper_a in progress, Bench Press its current exercise.
+    // Today: upper_a in progress, Bench Press its current exercise (the last seeded exercise of an in-progress
+    // workout).
     todayId = await seedSession('in_progress', {
       key: 'upper_a',
       date: '2026-09-24',
       exercises: [{ name: 'Barbell Bench Press', sets: [] }],
     });
-    const [bench] = await sessionExerciseRepo.findBySessionId(todayId);
-    await sessionExerciseRepo.update(bench.id, { status: 'in_progress' });
   });
 
   /** Everything the model sees at the start of a workout: the opening context of the agent's workout mode. */

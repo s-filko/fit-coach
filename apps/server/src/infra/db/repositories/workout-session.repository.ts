@@ -156,17 +156,16 @@ export class WorkoutSessionRepository implements IWorkoutSessionRepository {
       .filter((p): p is ExerciseLastPerformance => p !== null);
   }
 
-  async create(userId: string, session: CreateSessionDto): Promise<WorkoutSession> {
-    // D29 (claude-runtime-r1): the app clock, as `update` and `updateActivity` use — stale detection compares
-    // `last_activity_at` with the app's now, so a database default would mix two clocks.
-    const now = new Date();
+  async create(userId: string, session: CreateSessionDto, at: Date): Promise<WorkoutSession> {
+    // D29 (claude-runtime-r1): the caller's app clock — stale detection compares `last_activity_at` with the app's
+    // now, so a database default would mix two clocks. `updatedAt` is row bookkeeping.
     const [created] = await db
       .insert(workoutSessions)
       .values({
         userId,
-        createdAt: now,
-        updatedAt: now,
-        lastActivityAt: now,
+        createdAt: at,
+        updatedAt: new Date(),
+        lastActivityAt: at,
         planId: session.planId ?? null,
         sessionKey: session.sessionKey ?? null,
         userContextJson: session.userContext ?? null,
@@ -322,8 +321,8 @@ export class WorkoutSessionRepository implements IWorkoutSessionRepository {
     });
   }
 
-  async updateActivity(sessionId: string): Promise<void> {
-    await db.update(workoutSessions).set({ lastActivityAt: new Date() }).where(eq(workoutSessions.id, sessionId));
+  async updateActivity(sessionId: string, at: Date): Promise<void> {
+    await db.update(workoutSessions).set({ lastActivityAt: at }).where(eq(workoutSessions.id, sessionId));
   }
 
   async findTimedOut(userId: string, cutoffTime: Date): Promise<WorkoutSession[]> {

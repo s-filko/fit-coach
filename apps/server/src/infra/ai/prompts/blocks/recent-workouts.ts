@@ -9,7 +9,7 @@ import type { WorkoutSessionWithDetails } from '@domain/training/types';
 import { formatSetsLine, relativeDay } from './training-facts';
 import type { ContextBlockCtx } from './types';
 
-export const RECENT_WORKOUTS_HEADER = '## Recent workouts (newest first)';
+const RECENT_WORKOUTS_HEADER = '## Recent workouts (newest first)';
 
 function workoutLine(s: WorkoutSessionWithDetails, ctx: ContextBlockCtx): string {
   const when = relativeDay(

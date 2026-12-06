@@ -82,7 +82,7 @@ _Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen
 
 - **Claude Agent SDK runtime** — plan `claude-runtime-r1-workout` (branch `plan/claude-cli-rewrite`):
   the LangGraph/LangChain runtime is replaced by the Claude Agent SDK on the personal-subscription
-  token (ADR-0014, Proposed). No backward compatibility; the graph, gateway, course check, compaction
+  token (ADR-0014, Accepted). No backward compatibility; the graph, gateway, course check, compaction
   node and the old evals are deleted. Functionality map: `docs/superpowers/specs/2026-12-06-functionality-inventory.md`.
   Primary verification is the live harness (`apps/server/evals/live`, `npm run evals`) against
   `fitcoach_live_test` with the real model.

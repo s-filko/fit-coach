@@ -47,8 +47,8 @@ export interface ExerciseLastSkip {
 }
 
 export interface IWorkoutSessionRepository {
-  /** D29: the row is stamped (created, updated, last activity) with the app clock, never the database's. */
-  create(userId: string, session: CreateSessionDto): Promise<WorkoutSession>;
+  /** D29: `at` (the app clock's reading) is stored as the row's created and last-activity time, never the DB's. */
+  create(userId: string, session: CreateSessionDto, at: Date): Promise<WorkoutSession>;
   findById(sessionId: string): Promise<WorkoutSession | null>;
   findByIdWithDetails(sessionId: string): Promise<WorkoutSessionWithDetails | null>;
   findRecentByUserId(userId: string, limit: number, filter?: RecentSessionsFilter): Promise<WorkoutSession[]>;
@@ -60,7 +60,8 @@ export interface IWorkoutSessionRepository {
   findActiveByUserId(userId: string): Promise<WorkoutSession | null>;
   update(sessionId: string, updates: Partial<WorkoutSession>): Promise<WorkoutSession>;
   complete(sessionId: string, completedAt: Date, durationMinutes: number): Promise<WorkoutSession>;
-  updateActivity(sessionId: string): Promise<void>;
+  /** D29: `at` is the app clock's reading of the activity. */
+  updateActivity(sessionId: string, at: Date): Promise<void>;
   /** The user's `in_progress` sessions whose last activity is before `cutoffTime`. */
   findTimedOut(userId: string, cutoffTime: Date): Promise<WorkoutSession[]>;
   autoCloseTimedOut(userId: string, cutoffTime: Date): Promise<number>;

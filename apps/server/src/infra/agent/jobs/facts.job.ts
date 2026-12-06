@@ -50,12 +50,18 @@ export async function runFactsJob(session: AgentSession, deps: FactsJobDeps): Pr
       : 'KNOWN ACTIVE FACTS: none yet.';
   const input = `Session date: ${session.startedAt.toISOString().slice(0, 10)}\n\n${known}\n\nTRANSCRIPT:\n${renderTranscript(lines)}`;
 
-  const { operations } = await runAuditedJob(deps.jobs, session, 'facts', {
-    systemPrompt: FACTS_EXTRACTION_PROMPT,
-    input,
-    schema: FactsJobOutputSchema,
-    model: deps.model,
-  });
+  const { operations } = await runAuditedJob(
+    deps.jobs,
+    session,
+    'facts',
+    {
+      systemPrompt: FACTS_EXTRACTION_PROMPT,
+      input,
+      schema: FactsJobOutputSchema,
+      model: deps.model,
+    },
+    deps.now,
+  );
 
   for (const op of operations) {
     const line = quotedUserLine(op.evidence, lines);

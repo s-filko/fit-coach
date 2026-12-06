@@ -1,24 +1,31 @@
 /**
  * The in-process MCP server of one coach turn (claude-runtime-r1 T11e, AC-CR1-11e, D18): the toolset is fixed by the
- * mode, every tool is loaded up front, and `allowedTools` is built from the same list the server holds (the runtime
- * throws when the init tool list differs from it). User and workout ids are closed over or, in coach mode, named by
- * the model and checked against the user in the set tools; no schema carries a user or session id.
+ * mode and composed only here (INV-CONV-008), every tool is loaded up front, and `allowedTools` is built from the same
+ * list the server holds (the runtime throws when the init tool list differs from it). User and workout ids are closed
+ * over or, in coach mode, named by the model and checked against the user in the set tools; no schema carries a user
+ * or session id.
  */
 import { createSdkMcpServer, type McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk';
 
 import type { CoachMode } from '@domain/conversation/mode';
 
 import { MCP_SERVER_NAME, MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
-import { buildFactTools } from '@infra/agent/tools/fact-tools';
+import { buildFactTools, type FactToolDeps } from '@infra/agent/tools/fact-tools';
+import { buildFinishWorkoutTools } from '@infra/agent/tools/finish-workout-tools';
 import { buildPlaceTools } from '@infra/agent/tools/place-tools';
 import { buildPlanTools, type PlanToolDeps } from '@infra/agent/tools/plan-tools';
 import { buildProfileTools, type ProfileToolDeps } from '@infra/agent/tools/profile-tools';
-import { buildSearchTools } from '@infra/agent/tools/search-tools';
-import { buildSetTools, type WorkoutScope } from '@infra/agent/tools/set-tools';
-import { buildStartWorkoutTools } from '@infra/agent/tools/start-workout-tools';
-import { buildWorkoutTools, type WorkoutToolDeps } from '@infra/agent/workout-tools';
+import { buildSearchTools, type SearchToolDeps } from '@infra/agent/tools/search-tools';
+import { buildSetTools, type SetToolDeps, type WorkoutScope } from '@infra/agent/tools/set-tools';
+import { buildStartWorkoutTools, type StartWorkoutToolDeps } from '@infra/agent/tools/start-workout-tools';
+import { buildTodayTools } from '@infra/agent/tools/today-tools';
 
-export type CoachMcpDeps = WorkoutToolDeps & ProfileToolDeps & PlanToolDeps;
+export type CoachMcpDeps = SetToolDeps &
+  SearchToolDeps &
+  FactToolDeps &
+  ProfileToolDeps &
+  PlanToolDeps &
+  StartWorkoutToolDeps;
 
 export interface CoachMcpServer {
   server: McpSdkServerConfigWithInstance;
@@ -47,9 +54,14 @@ export function buildCoachMcpServer(mode: CoachMode, scope: WorkoutScope, deps: 
         if (scope.kind !== 'active') {
           throw new Error('Workout mode needs a scope with an active workout');
         }
+        const sessionId = scope.workoutId;
         return [
-          ...buildWorkoutTools({ userId, sessionId: scope.workoutId, deps }),
-          ...buildPlaceTools({ userId, sessionId: scope.workoutId, deps }),
+          ...buildSetTools({ scope, deps }),
+          ...buildTodayTools({ sessionId, deps }),
+          ...buildSearchTools({ deps }),
+          ...buildFinishWorkoutTools({ userId, sessionId, deps }),
+          ...buildFactTools({ userId, deps }),
+          ...buildPlaceTools({ userId, sessionId, deps }),
           ...saveProfile,
         ];
       }

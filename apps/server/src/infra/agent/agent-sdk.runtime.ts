@@ -16,6 +16,7 @@ import { z } from 'zod';
 import {
   AgentJobError,
   AgentLimitError,
+  AgentRunError,
   AgentUnavailableError,
   type AgentUnavailableReason,
   type CoachAssistantEvent,
@@ -274,27 +275,40 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     }
   }
 
+  /**
+   * One coach turn. Every failure carries the events completed before it (INV-LLM-008): a limit, an outage or the
+   * timeout as their own errors, anything else (error result, broken stream, CLI exit) as `AgentRunError`.
+   */
   async run(turn: AgentTurn): Promise<CoachTurnResult> {
-    return this.guarded(async (abortController, events) => {
-      const stream = this.deps.query({ prompt: turnPrompt(turn), options: this.buildOptions(turn, abortController) });
-      const { result, toolCalls, totalUsage, rateLimit } = await this.consume(
-        stream,
-        msg => this.checkInit(msg, turn),
-        events,
-      );
-      return {
-        sessionId: result.session_id,
-        replyText: result.result,
-        toolCalls,
-        events,
-        totalUsage,
-        costUsd: result.total_cost_usd,
-        durationMs: result.duration_ms,
-        durationApiMs: result.duration_api_ms,
-        numTurns: result.num_turns,
-        rateLimit,
-      };
-    });
+    const events: CoachTurnEvent[] = [];
+    try {
+      return await this.guarded(async abortController => {
+        const stream = this.deps.query({ prompt: turnPrompt(turn), options: this.buildOptions(turn, abortController) });
+        const { result, toolCalls, totalUsage, rateLimit } = await this.consume(
+          stream,
+          msg => this.checkInit(msg, turn),
+          events,
+        );
+        return {
+          sessionId: result.session_id,
+          replyText: result.result,
+          toolCalls,
+          events,
+          totalUsage,
+          costUsd: result.total_cost_usd,
+          durationMs: result.duration_ms,
+          durationApiMs: result.duration_api_ms,
+          numTurns: result.num_turns,
+          rateLimit,
+        };
+      }, events);
+    } catch (err) {
+      if (err instanceof AgentLimitError || err instanceof AgentUnavailableError || err instanceof AgentRunError) {
+        throw err;
+      }
+      const cause = err instanceof Error ? `${err.name}: ${err.message}` : `non-Error thrown: ${String(err)}`;
+      throw new AgentRunError(cause, events);
+    }
   }
 
   /**
@@ -344,13 +358,13 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
 
   /** Runs `body` under the turn time limit; an abort by the limit becomes `AgentUnavailableError('timeout')`. */
   private async guarded<R>(
-    body: (abortController: AbortController, events: CoachTurnEvent[]) => Promise<R>,
-    events: CoachTurnEvent[] = [],
+    body: (abortController: AbortController) => Promise<R>,
+    events: CoachTurnEvent[],
   ): Promise<R> {
     const abortController = new AbortController();
     const timer = setTimeout(() => abortController.abort(), AGENT_TURN_TIMEOUT_MS);
     try {
-      return await body(abortController, events);
+      return await body(abortController);
     } catch (err) {
       if (abortController.signal.aborted) {
         throw new AgentUnavailableError(
@@ -575,7 +589,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     events: CoachTurnEvent[],
     assistantError: string | null,
     rateLimit: CoachRateLimit | null,
-  ): Error {
+  ): AgentLimitError | AgentUnavailableError | AgentRunError {
     const errors = msg.errors ?? [];
     let detail = '(no details)';
     if (errors.length > 0) {
@@ -591,6 +605,6 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     if (reason !== undefined) {
       return new AgentUnavailableError(message, reason, events);
     }
-    return new Error(message);
+    return new AgentRunError(message, events);
   }
 }

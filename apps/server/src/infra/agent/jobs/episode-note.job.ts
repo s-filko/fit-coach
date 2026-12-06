@@ -21,6 +21,8 @@ export interface EpisodeNoteJobDeps {
   jobs: CoachJobRunner;
   sessions: Pick<IAgentSessionRepository, 'setNote'>;
   model: string;
+  /** The run clock: the audited call's latency is measured with it. */
+  now: () => Date;
 }
 
 /**
@@ -33,11 +35,17 @@ export async function runEpisodeNoteJob(session: AgentSession, deps: EpisodeNote
   if (!lines.some(l => l.speaker === 'user')) {
     return;
   }
-  const note = await runAuditedJob(deps.jobs, session, 'note', {
-    systemPrompt: EPISODE_NOTE_PROMPT,
-    input: renderTranscript(lines),
-    schema: EpisodeNoteOutputSchema,
-    model: deps.model,
-  });
+  const note = await runAuditedJob(
+    deps.jobs,
+    session,
+    'note',
+    {
+      systemPrompt: EPISODE_NOTE_PROMPT,
+      input: renderTranscript(lines),
+      schema: EpisodeNoteOutputSchema,
+      model: deps.model,
+    },
+    deps.now,
+  );
   await deps.sessions.setNote(session.id, note);
 }

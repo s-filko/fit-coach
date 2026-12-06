@@ -10,7 +10,7 @@ import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session.repository';
 import { workoutSessions } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
 /**
@@ -38,7 +38,7 @@ describe('TrainingService – integration (ADR-0011)', () => {
 
   beforeAll(async () => {
     ({ service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo } =
-      buildRealTrainingService());
+      buildRealTrainingService({ now: wallClock }));
 
     // Resolve exercise IDs from seed data (inserted in global test setup)
     const exercises = await exerciseRepo.findAll();

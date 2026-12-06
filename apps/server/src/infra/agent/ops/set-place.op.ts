@@ -21,10 +21,10 @@ export async function setPlaceOp(
   const { userId, sessionId } = ctx;
   try {
     const session = await deps.trainingService.setSessionPlace(sessionId, input.place);
-    log.info({ audit: 'set_session_place', userId, sessionId, place: session.place }, 'AUDIT: session place set');
+    log.info({ audit: 'set_place', userId, sessionId, place: session.place }, 'AUDIT: session place set');
     return ok(`Place recorded for this session: ${session.place}.`);
   } catch (err) {
-    log.error({ err, sessionId }, 'set_session_place failed');
+    log.error({ err, sessionId }, 'set_place failed');
     return llmError(err instanceof Error ? err.message : 'Unknown error');
   }
 }

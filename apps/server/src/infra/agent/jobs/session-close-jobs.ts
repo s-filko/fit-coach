@@ -33,7 +33,7 @@ export class AgentSessionCloseJobs implements SessionCloseJobs {
   async run(session: AgentSession): Promise<void> {
     const { jobs, sessions, userFacts, model, now, logger } = this.deps;
     const settled = await Promise.allSettled([
-      runEpisodeNoteJob(session, { jobs, sessions, model }),
+      runEpisodeNoteJob(session, { jobs, sessions, model, now }),
       runFactsJob(session, { jobs, userFacts, model, now, logger }),
     ]);
     const failures = (['note', 'facts'] as const).flatMap((name, i) => {
