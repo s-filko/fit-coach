@@ -8,10 +8,12 @@
  * 1..n, previous exercise auto-completed on a switch.
  * AC-RRP-3 (INV-TRAINING-002): beginSession refuses a second in_progress session
  * for one user, and the partial unique index makes that hold under a race.
+ * BR-TRAINING-008 (claude-runtime-r1): beginning a prepared workout stamps started_at and last_activity_at with the
+ * begin moment, so a workout prepared hours earlier is not auto-closed as stale right after it is begun.
  *
  * Real fitcoach_test DB, real repositories, real TrainingService; nothing is mocked.
  */
-import { inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 import { ActiveSessionExistsError } from '@domain/training/errors';
 import { TrainingService } from '@domain/training/services/training.service';
@@ -19,9 +21,9 @@ import { TrainingService } from '@domain/training/services/training.service';
 import { db } from '@infra/db/drizzle';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session.repository';
-import { users } from '@infra/db/schema';
+import { users, workoutSessions } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
 const BENCH = 'Barbell Bench Press';
@@ -35,7 +37,7 @@ describe('training persistence — exerciseName logging and one active session (
   const createdUserIds: string[] = [];
 
   beforeAll(async () => {
-    const wiring = buildRealTrainingService();
+    const wiring = buildRealTrainingService({ now: wallClock });
     ({ service, userRepo, sessionRepo } = wiring);
 
     const all = await wiring.exerciseRepo.findAll();
@@ -193,7 +195,7 @@ describe('training persistence — exerciseName logging and one active session (
       const blindRepo = Object.assign(Object.create(sessionRepo) as WorkoutSessionRepository, {
         findActiveByUserId: async () => null,
       });
-      const { service: blindService } = buildRealTrainingService({ sessionRepo: blindRepo });
+      const { service: blindService } = buildRealTrainingService({ now: wallClock, sessionRepo: blindRepo });
       await blindService.beginSession(a.id);
 
       const loser = await blindService.beginSession(b.id).catch((err: unknown) => err);
@@ -214,6 +216,33 @@ describe('training persistence — exerciseName logging and one active session (
       await expect(sessionRepo.update(b.id, { status: 'in_progress', startedAt: new Date() })).rejects.toBeInstanceOf(
         ActiveSessionExistsError,
       );
+    });
+  });
+
+  describe('BR-TRAINING-008 — beginning a prepared workout is activity', () => {
+    const HOUR = 3_600_000;
+
+    it('a workout prepared 3 h earlier: begin stamps started_at and last_activity_at now; it stays active', async () => {
+      const userId = await newUser('begin_stale_prep');
+      const prepared = await service.startSession(userId, { status: 'planning' });
+      const preparedAt = new Date(Date.now() - 3 * HOUR);
+      await db
+        .update(workoutSessions)
+        .set({ createdAt: preparedAt, updatedAt: preparedAt, lastActivityAt: preparedAt })
+        .where(eq(workoutSessions.id, prepared.id));
+
+      const before = Date.now();
+      await service.beginSession(prepared.id);
+      const after = Date.now();
+
+      const [row] = await db.select().from(workoutSessions).where(eq(workoutSessions.id, prepared.id));
+      for (const at of [row!.startedAt!, row!.lastActivityAt]) {
+        expect(at.getTime()).toBeGreaterThanOrEqual(before);
+        expect(at.getTime()).toBeLessThanOrEqual(after);
+      }
+
+      const active = await service.getActiveSession(userId);
+      expect(active).toMatchObject({ id: prepared.id, status: 'in_progress', autoCloseReason: null });
     });
   });
 });

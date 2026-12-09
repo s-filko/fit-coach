@@ -1,0 +1,1 @@
+ALTER TABLE "user_facts" ADD COLUMN "review_asked_at" timestamp;

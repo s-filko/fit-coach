@@ -17,8 +17,9 @@ import { withRunMutex } from '../../../src/infra/conversation/with-run-mutex';
 import { db } from '../../../src/infra/db/drizzle';
 import { conversationRuns } from '../../../src/infra/db/schema';
 import { getGlobalContainer, registerInfraServices } from '../../../src/main/register-infra-services';
+import { generateTelegramId } from '../../shared/test-factories';
 
-// AC-1351: two concurrent POST /api/bot/chat for the same userId execute
+// AC-1351: two concurrent POST /api/bot/chat for the same user execute
 // sequentially through the per-userId mutex (D-A, D-12); different userIds
 // run concurrently. Follows the harness in chat.routes.integration.test.ts
 // (buildServer + app.inject, CONVERSATION_RUN_PORT_TOKEN overridden in the
@@ -26,6 +27,8 @@ import { getGlobalContainer, registerInfraServices } from '../../../src/main/reg
 // .env.test already sets RUN_DB_TESTS=1 globally, which is what makes a real
 // Postgres available in this suite (verified: setup.ts drops/recreates the
 // schema and applies migrations whenever that flag is set).
+// claude-runtime-r1 T8b: the bot names the sender by telegramId; the route
+// resolves it to the internal id the mutex is keyed by.
 const SIMULATED_LATENCY_MS = 200;
 
 describe('POST /api/bot/chat concurrency — AC-1351', () => {
@@ -38,27 +41,27 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
       const runId = randomUUID();
       const createdAt = new Date();
       await new Promise(resolve => setTimeout(resolve, SIMULATED_LATENCY_MS));
-      await runService.recordRun({
+      await runService.recordAgentRun({
         runId,
         userId: input.userId,
-        phaseIn: 'chat',
-        phaseOut: null,
+        mode: 'coach',
+        agentSessionId: null,
         model: 'stub-model',
-        trigger: 'user_message',
-        client: 'telegram',
-        promptVersions: {},
         tokensIn: 1,
         tokensOut: 1,
         tokensCached: null,
-        tokensReasoning: null,
         tokensCacheWrite: null,
+        costUsd: null,
+        numTurns: null,
+        rateLimit: null,
         latencyMs: Date.now() - createdAt.getTime(),
-        toolCalls: null,
-        transition: null,
+        toolCalls: [],
         outcome: 'ok',
-        budgetReport: null,
+        errorClass: null,
+        errorMessage: null,
+        createdAt,
       });
-      return { text: `reply for ${input.userId}`, phase: 'chat', runId };
+      return { text: `reply for ${input.userId}`, mode: 'coach', runId };
     },
     clearContext: async () => undefined,
     compact: async () => 'nothing_to_compact' as const,
@@ -92,10 +95,8 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
   }
 
   it('AC-1351: same userId — the two run rows do not overlap in [created_at, created_at + latency_ms]', async () => {
-    const user = await userService.upsertUser({
-      provider: 'test',
-      providerUserId: `ac-1351-same-${Date.now()}`,
-    });
+    const telegramId = generateTelegramId();
+    const user = await userService.upsertUser({ provider: 'telegram', providerUserId: String(telegramId) });
 
     const validKey = process.env.BOT_API_KEY!;
     const [res1, res2] = await Promise.all([
@@ -103,13 +104,13 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
         method: 'POST',
         url: '/api/bot/chat',
         headers: { 'x-api-key': validKey },
-        payload: { userId: user.id, message: 'first' },
+        payload: { telegramId, message: 'first' },
       }),
       app.inject({
         method: 'POST',
         url: '/api/bot/chat',
         headers: { 'x-api-key': validKey },
-        payload: { userId: user.id, message: 'second' },
+        payload: { telegramId, message: 'second' },
       }),
     ]);
 
@@ -131,9 +132,10 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
   });
 
   it('AC-1351: different userIds — the two run rows DO overlap', async () => {
+    const [telegramA, telegramB] = [generateTelegramId(), generateTelegramId()];
     const [userA, userB] = await Promise.all([
-      userService.upsertUser({ provider: 'test', providerUserId: `ac-1351-a-${Date.now()}` }),
-      userService.upsertUser({ provider: 'test', providerUserId: `ac-1351-b-${Date.now()}` }),
+      userService.upsertUser({ provider: 'telegram', providerUserId: String(telegramA) }),
+      userService.upsertUser({ provider: 'telegram', providerUserId: String(telegramB) }),
     ]);
 
     const validKey = process.env.BOT_API_KEY!;
@@ -142,13 +144,13 @@ describe('POST /api/bot/chat concurrency — AC-1351', () => {
         method: 'POST',
         url: '/api/bot/chat',
         headers: { 'x-api-key': validKey },
-        payload: { userId: userA.id, message: 'hi' },
+        payload: { telegramId: telegramA, message: 'hi' },
       }),
       app.inject({
         method: 'POST',
         url: '/api/bot/chat',
         headers: { 'x-api-key': validKey },
-        payload: { userId: userB.id, message: 'hi' },
+        payload: { telegramId: telegramB, message: 'hi' },
       }),
     ]);
 

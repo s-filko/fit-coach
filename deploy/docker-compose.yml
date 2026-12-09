@@ -37,6 +37,9 @@ services:
     environment:
       DB_HOST: db
       DB_PORT: "5432"
+    volumes:
+      # Claude Agent SDK config dir: session files must survive container restarts (claude-runtime-r1 T9).
+      - ./data/${DEPLOY_ENV}/coach-agent:/var/lib/coach-agent
     depends_on:
       db:
         condition: service_healthy

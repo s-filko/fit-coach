@@ -82,6 +82,8 @@ interface SessionRecommendation {
 
 ### Conversation Phase Mapping
 
+> Superseded by ADR-0014 (2026-12-06): phases and `phaseTransition` flags are gone. The coach mode is derived from the user's state (BR-CONV-019): a workout `in_progress` → `workout` mode; a `planning` workout belongs to the web app's start → reorder → begin flow, and `start_workout` from chat begins it (BR-TRAINING-008).
+
 - `session_planning` phase → session with status='planning'
 - `training` phase → session with status='in_progress'
 - Phase transitions controlled by LLM via `phaseTransition` flags

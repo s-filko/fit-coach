@@ -3,11 +3,11 @@ import { toTurnRows } from '../drizzle-transcript.service';
 const INPUT = {
   userId: 'u-1',
   runId: 'run-1',
-  phase: 'plan_creation' as const,
-  episodeId: 'ep-1',
+  mode: 'coach' as const,
+  at: new Date('2026-12-01T10:00:00.000Z'),
 };
 
-/** Rows without the shared (userId, phase, runId) prefix — what varies per D-K. */
+/** Rows without the shared (userId, mode, createdAt, runId) prefix — what varies per D-K. */
 const varying = (rows: ReturnType<typeof toTurnRows>) =>
   rows.map(({ kind, role, content, payload }) => ({ kind, role, content, payload }));
 
@@ -16,20 +16,20 @@ describe('toTurnRows — transcript projection per message (D-K, ADR-0013 §8)',
     const rows = varying(
       toTurnRows({
         ...INPUT,
-        messages: [{ kind: 'human', text: 'составь план' }],
+        messages: [{ kind: 'human', text: 'make me a plan' }],
       }),
     );
-    expect(rows).toEqual([{ kind: 'human', role: 'user', content: 'составь план', payload: null }]);
+    expect(rows).toEqual([{ kind: 'human', role: 'user', content: 'make me a plan', payload: null }]);
   });
 
   it('projects an ai message with text as kind ai, role assistant', () => {
     const rows = varying(
       toTurnRows({
         ...INPUT,
-        messages: [{ kind: 'ai', text: 'Предлагаю…' }],
+        messages: [{ kind: 'ai', text: 'I suggest…' }],
       }),
     );
-    expect(rows).toEqual([{ kind: 'ai', role: 'assistant', content: 'Предлагаю…', payload: null }]);
+    expect(rows).toEqual([{ kind: 'ai', role: 'assistant', content: 'I suggest…', payload: null }]);
   });
 
   it('derives role system for a textless ai message (tool-call-only) — INV: a P3 rollback sees only real user/assistant text', () => {
@@ -91,13 +91,16 @@ describe('toTurnRows — transcript projection per message (D-K, ADR-0013 §8)',
     ]);
   });
 
-  it('stamps every row with userId, phase, runId and episodeId-independent identity (BUG-016: run_id never null)', () => {
+  it('stamps every row with userId, mode, the run clock and runId (BUG-016: run_id never null; T13b: no phase)', () => {
     const rows = toTurnRows({
       ...INPUT,
       messages: [{ kind: 'human', text: 'hi' }],
     });
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ userId: 'u-1', phase: 'plan_creation', runId: 'run-1' });
+    expect(rows[0]).toEqual(
+      expect.objectContaining({ userId: 'u-1', mode: 'coach', createdAt: INPUT.at, runId: 'run-1' }),
+    );
+    expect(rows[0]).not.toHaveProperty('phase');
   });
 
   it('returns an empty array for an empty run', () => {

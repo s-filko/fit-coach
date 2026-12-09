@@ -1,9 +1,10 @@
 /**
- * `prompt_blobs` hash → content resolution, shared by every reader of a stored request (DRY,
- * cache-accounting plan Task 1 follow-up, R2): `observability/transcript-reader.ts` (print-transcript)
- * and `ai/llm-call-recorder.ts` (the previous-call lookup for cache attribution) both need the same
- * "given these hashes, what did the blob contain, or did BR-LLM-011 already prune it" query.
+ * `prompt_blobs` storage: `agent/audit-importer.ts` stores the prompt texts of an audited call by hash, and
+ * `observability/transcript-reader.ts` (print-transcript) resolves the hashes back — "given these hashes, what did the
+ * blob contain, or did BR-LLM-011 already prune it".
  */
+import { createHash } from 'node:crypto';
+
 import { inArray } from 'drizzle-orm';
 
 import { db } from './drizzle';
@@ -23,4 +24,18 @@ export async function resolveBlobContents(hashes: readonly string[]): Promise<Ma
     .from(promptBlobs)
     .where(inArray(promptBlobs.hash, hashes));
   return new Map(rows.map(r => [r.hash, r.content]));
+}
+
+/**
+ * Stores a system prompt once per distinct text and returns its hash (INV-LLM-008 dedup). An upsert, not an
+ * insert-if-absent: BR-LLM-011's blob prune can null a blob's `content` once no unpruned row references it, and
+ * identical text hashing to the same key later must restore it. Used by the agent audit importer.
+ */
+export async function storePromptBlob(text: string): Promise<string> {
+  const hash = createHash('sha256').update(text).digest('hex');
+  await db
+    .insert(promptBlobs)
+    .values({ hash, content: text })
+    .onConflictDoUpdate({ target: promptBlobs.hash, set: { content: text } });
+  return hash;
 }

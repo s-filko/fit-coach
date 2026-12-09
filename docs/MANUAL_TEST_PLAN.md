@@ -2,11 +2,11 @@
 
 > **IMPORTANT — KEEP THIS DOCUMENT CURRENT**
 >
-> Update this plan whenever new API endpoints, conversation phases, training tools, or
+> Update this plan whenever new API endpoints, coach modes, coach tools, or
 > DB schema changes are introduced. Any agent executing this plan needs the full context
 > contained here — do not rely on implicit knowledge.
 >
-> Owner: any engineer touching API routes, training domain, or conversation graph.
+> Owner: any engineer touching API routes, training domain, or the conversation runtime.
 >
 > **Bug tracking:** All bugs found during test runs go into [`docs/BUGS.md`](BUGS.md).
 > Every run must end with a bug report section — see the protocol at the bottom of this file.
@@ -63,10 +63,11 @@ Note the IDs — referred to as `$BENCH_ID`, `$SQUAT_ID`, `$PULLUP_ID`, `$RUN_ID
 
 | Layer               | Notes                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------ |
-| POST /api/user      | Create/upsert user by provider                                                                   |
-| POST /api/chat      | All conversation (registration, chat, training)                                                  |
-| Conversation phases | `registration` → `chat` → `session_planning` → `training` → `chat`                               |
-| Training tools      | `search_exercises`, `get_exercise_history`, `get_load_plan`, `log_set`, `complete_current_exercise`, `finish_training`, `delete_last_sets`, `update_last_set`, `set_session_place` |
+| POST /api/bot/user  | Create/upsert user by provider; answers the profile language                                     |
+| POST /api/bot/chat  | Every coach turn (onboarding, coach, workout), body `{ telegramId, message }`                     |
+| Coach modes         | `onboarding` → `coach` ⇄ `workout`, derived from the user's state on every turn                  |
+| Workout tools       | `log_sets`, `edit_set`, `delete_set`, `get_today`, `get_history`, `search_exercises`, `finish_workout`, `manage_fact`, `list_facts`, `set_place`, `save_profile` |
+| Coach tools         | `save_profile`, `manage_fact`, `list_facts`, `search_exercises`, `save_plan`, `get_plan`, `start_workout`, set tools for past workouts |
 | Session lifecycle   | `planning` → `in_progress` → `completed` / `skipped`                                             |
 | Exercise lifecycle  | `pending` → `in_progress` → `completed` / `skipped`                                              |
 
@@ -79,12 +80,12 @@ Note the IDs — referred to as `$BENCH_ID`, `$SQUAT_ID`, `$PULLUP_ID`, `$RUN_ID
 **Request:**
 
 ```bash
-curl -s -X POST http://localhost:3000/api/user \
+curl -s -X POST http://localhost:3000/api/bot/user \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
   -d '{
     "provider": "telegram",
-    "providerUserId": "test_user_001",
+    "providerUserId": "100000001",
     "username": "testcoach",
     "firstName": "Alex",
     "lastName": "Tester",
@@ -96,14 +97,19 @@ curl -s -X POST http://localhost:3000/api/user \
 
 ```json
 {
-  "data": { "id": "<uuid>" }
+  "data": { "languageCode": "en" }
 }
 ```
 
-**Save the userId:**
+**Save the Telegram id (the bot routes name the user by it) and look up the internal id for SQL:**
 
 ```bash
-USER_ID="<uuid from response>"
+TELEGRAM_ID=100000001
+```
+
+```sql
+SELECT user_id FROM user_accounts WHERE provider = 'telegram' AND provider_user_id = '100000001';
+-- USER_ID = this value (used in the SQL checks below)
 ```
 
 **DB verification:**
@@ -115,7 +121,7 @@ FROM users WHERE id = '<USER_ID>';
 
 SELECT provider, provider_user_id
 FROM user_accounts WHERE user_id = '<USER_ID>';
--- Expected: provider='telegram', provider_user_id='test_user_001'
+-- Expected: provider='telegram', provider_user_id='100000001'
 ```
 
 ---
@@ -128,10 +134,10 @@ Send each message and verify the bot collects required fields.
 **Step 1 — Start chat (triggers registration flow):**
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Hi\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Hi\"}" | jq .data.content
 ```
 
 **Expected:** Bot asks for age/gender/height/weight/fitness level/goal.
@@ -140,34 +146,34 @@ curl -s -X POST http://localhost:3000/api/chat \
 
 ```bash
 # Age
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"28\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"28\"}" | jq .data.content
 
 # Gender
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"male\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"male\"}" | jq .data.content
 
 # Height
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"180\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"180\"}" | jq .data.content
 
 # Weight
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"80\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"80\"}" | jq .data.content
 
 # Fitness level
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"intermediate\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"intermediate\"}" | jq .data.content
 
 # Fitness goal
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"build muscle and improve strength\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"build muscle and improve strength\"}" | jq .data.content
 ```
 
 **DB verification (after registration complete):**
@@ -185,21 +191,21 @@ FROM users WHERE id = '<USER_ID>';
 ### 2.1 Request a workout plan
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"I want to create a workout plan\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"I want to create a workout plan\"}" | jq .data.content
 ```
 
-**Expected:** Bot enters `plan_creation` phase, asks questions or generates a plan.
+**Expected:** The coach (coach mode) asks questions or proposes a plan; it saves it with `save_plan` only after approval.
 
 ### 2.2 Confirm the plan
 
 Engage with the bot's plan creation questions. When plan is confirmed:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Yes, this plan looks good, save it\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Yes, this plan looks good, save it\"}" | jq .data.content
 ```
 
 **DB verification:**
@@ -223,22 +229,22 @@ PLAN_ID="<uuid from query>"
 ### 3.1 Start a training session
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"I want to train today\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"I want to train today\"}" | jq .data.content
 ```
 
-**Expected:** Bot enters `session_planning` phase, asks about available time/energy/mood or proposes a session.
+**Expected:** The coach asks about available time/energy/mood or proposes today's workout.
 
 ### 3.2 Confirm session
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Looks good, let's start\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Looks good, let's start\"}" | jq .data.content
 ```
 
-**Expected:** Bot confirms session start, displays workout plan with exercise IDs, transitions to `training` phase.
+**Expected:** The coach calls `start_workout` and confirms the start; the next turn runs in workout mode.
 
 **DB verification:**
 
@@ -261,9 +267,9 @@ SESSION_ID="<uuid from query>"
 ### 3.3 Log first exercise — Set 1
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Bench press set 1 done: 10 reps at 80kg, RPE 7\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Bench press set 1 done: 10 reps at 80kg, RPE 7\"}" | jq .data.content
 ```
 
 **Expected response contains:** `"Set 1 logged: 10 reps @ 80 kg | RPE 7"`
@@ -284,9 +290,9 @@ ORDER BY ss.set_number;
 ### 3.4 Log Set 2 and Set 3 in one message (bulk logging)
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Did two more sets: set 2 was 8 reps at 82.5kg RPE 8, set 3 was 8 reps at 82.5kg RPE 9\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Did two more sets: set 2 was 8 reps at 82.5kg RPE 8, set 3 was 8 reps at 82.5kg RPE 9\"}" | jq .data.content
 ```
 
 **Expected:** Bot logs both sets. Response confirms Set 2 and Set 3.
@@ -308,18 +314,18 @@ ORDER BY ss.set_number;
 ### 3.5 Move to next exercise
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Done with bench press, moving to squats\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Done with bench press, moving to squats\"}" | jq .data.content
 ```
 
-**Expected:** Bot calls `complete_current_exercise`, acknowledges completion, tells user about next exercise.
+**Expected:** The coach acknowledges and names the next exercise. There is no exercise-completion tool: an exercise is closed when a set of another exercise is logged, or at finish.
 
 **DB verification:**
 
 ```sql
 SELECT exercise_id, status FROM session_exercises WHERE session_id = '<SESSION_ID>' ORDER BY order_index;
--- Expected: first exercise status = 'completed', second exercise status = 'in_progress' or 'pending'
+-- Expected (after the first squat set in 3.6): first exercise status = 'completed', squat = 'in_progress'
 ```
 
 ---
@@ -328,14 +334,14 @@ SELECT exercise_id, status FROM session_exercises WHERE session_id = '<SESSION_I
 
 ```bash
 # Set 1
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Squat set 1: 5 reps at 100kg\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Squat set 1: 5 reps at 100kg\"}" | jq .data.content
 
 # Set 2
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Set 2: 5 reps 100kg\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Set 2: 5 reps 100kg\"}" | jq .data.content
 ```
 
 ---
@@ -343,12 +349,12 @@ curl -s -X POST http://localhost:3000/api/chat \
 ### 3.7 Finish training
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"I'm done for today, great session!\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"I'm done for today, great session!\"}" | jq .data.content
 ```
 
-**Expected:** Bot calls `finish_training`, confirms session complete with summary.
+**Expected:** The coach calls `finish_workout`, confirms the workout is complete with a short recap.
 
 **DB verification:**
 
@@ -372,9 +378,9 @@ GROUP BY se.exercise_id, se.status;
 ### 4.1 Ask for training history via chat
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Show me my recent training history\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Show me my recent training history\"}" | jq .data.content
 ```
 
 **Expected:** Bot summarises completed sessions with exercises and set counts.
@@ -401,9 +407,9 @@ ORDER BY ws.completed_at DESC;
 Start another training session after scenario 3. The bot should reference the previous session data in its coaching recommendations.
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Let's train again\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Let's train again\"}" | jq .data.content
 ```
 
 **Expected:** During exercise coaching, bot references previous session performance (last time you did 3×10 @ 80kg, suggesting 82.5kg today).
@@ -425,20 +431,20 @@ WHERE user_id = '<USER_ID>' AND status = 'in_progress';
 First log a set with wrong weight:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Set 1 done: 10 reps 60kg\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Set 1 done: 10 reps 60kg\"}" | jq .data.content
 ```
 
 Then correct it by asking to delete:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Wait, that was wrong. Delete the last set please\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Wait, that was wrong. Delete the last set please\"}" | jq .data.content
 ```
 
-**Expected:** Bot calls `delete_last_sets`, response includes "Deleted 1 set(s)".
+**Expected:** The coach calls `delete_set` (exercise + set number) and confirms the deletion.
 
 **DB verification:**
 
@@ -456,20 +462,20 @@ WHERE se.session_id = '<SESSION_ID>';
 Log a set with wrong weight:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Set done: 8 reps at 75kg\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Set done: 8 reps at 75kg\"}" | jq .data.content
 ```
 
 Correct the weight:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Actually it was 80kg not 75, please correct\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Actually it was 80kg not 75, please correct\"}" | jq .data.content
 ```
 
-**Expected:** Bot calls `update_last_set`, response includes "Before" and "After" with weight change.
+**Expected:** The coach calls `edit_set` (exercise + set number); the reply names the weight before and after.
 
 **DB verification:**
 
@@ -485,12 +491,12 @@ ORDER BY ss.created_at DESC LIMIT 1;
 
 ### 6.3 Auto-complete on exercise switch
 
-Mid-session, log a set for a different exercise without explicitly calling complete_current_exercise:
+Mid-session, log a set for a different exercise:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Actually I'm doing pull-ups now: set 1, 8 reps\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Actually I'm doing pull-ups now: set 1, 8 reps\"}" | jq .data.content
 ```
 
 **Expected:** Response includes "auto-completed" or "auto-skipped" notice for the previous exercise.
@@ -510,9 +516,9 @@ WHERE session_id = '<SESSION_ID>' ORDER BY order_index;
 ### 7.1 Missing API key → 401
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
-  -d '{"userId": "any", "message": "hi"}' | jq .
+  -d '{"telegramId": 1, "message": "hi"}' | jq .
 ```
 
 **Expected:**
@@ -528,10 +534,10 @@ curl -s -X POST http://localhost:3000/api/chat \
 ### 7.2 Invalid API key → 403
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: wrong-key" \
-  -d '{"userId": "any", "message": "hi"}' | jq .
+  -d '{"telegramId": 1, "message": "hi"}' | jq .
 ```
 
 **Expected:**
@@ -547,27 +553,26 @@ curl -s -X POST http://localhost:3000/api/chat \
 ### 7.3 Empty message → 400
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"\"}" | jq .
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"\"}" | jq .
 ```
 
 **Expected:** 400 validation error.
 
 ---
 
-### 7.4 Unknown user ID
+### 7.4 Unknown Telegram id
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d '{"userId": "00000000-0000-0000-0000-000000000000", "message": "hi"}' | jq .
+  -d '{"telegramId": 999999999, "message": "hi"}' | jq .
 ```
 
-**Expected:** 200 with error message from graph, or 500 if user not found causes unhandled error.
-**Acceptable:** 500 with `error.message = "Processing failed"`.
+**Expected:** 404 `{ "error": { "code": "USER_NOT_FOUND" } }`. A body carrying `userId` instead is rejected with 400.
 
 ---
 
@@ -575,23 +580,23 @@ curl -s -X POST http://localhost:3000/api/chat \
 
 ```bash
 # Create user first time
-curl -s -X POST http://localhost:3000/api/user \
+curl -s -X POST http://localhost:3000/api/bot/user \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d '{"provider":"telegram","providerUserId":"dup_test_002","firstName":"Dup"}' | jq .data.id
+  -d '{"provider":"telegram","providerUserId":"100000002","firstName":"Dup"}' | jq .data
 
 # Create same user again
-curl -s -X POST http://localhost:3000/api/user \
+curl -s -X POST http://localhost:3000/api/bot/user \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d '{"provider":"telegram","providerUserId":"dup_test_002","firstName":"Dup Updated"}' | jq .data.id
+  -d '{"provider":"telegram","providerUserId":"100000002","firstName":"Dup Updated"}' | jq .data
 ```
 
-**Expected:** Both calls return the same UUID. No duplicate in DB.
+**Expected:** Both calls return 200 (the response carries only `languageCode`). No duplicate in DB.
 
 **DB verification:**
 
 ```sql
 SELECT COUNT(*) FROM user_accounts
-WHERE provider = 'telegram' AND provider_user_id = 'dup_test_002';
+WHERE provider = 'telegram' AND provider_user_id = '100000002';
 -- Expected: 1
 ```
 
@@ -620,11 +625,11 @@ curl -s http://localhost:3000/health | jq .
 After any chat exchange:
 
 ```sql
-SELECT phase, role, LEFT(content, 80) AS content_preview, created_at
+SELECT mode, kind, role, LEFT(content, 80) AS content_preview, created_at
 FROM conversation_turns
 WHERE user_id = '<USER_ID>'
 ORDER BY created_at DESC LIMIT 10;
--- Expected: rows for 'user' and 'assistant' roles in the correct phase
+-- Expected: human / ai rows (tool_call / tool_result when tools ran) in the turn's mode
 ```
 
 ### 8.2 Verify context is maintained across messages
@@ -632,42 +637,40 @@ ORDER BY created_at DESC LIMIT 10;
 Send two related messages:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"My name is Alex\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"My name is Alex\"}" | jq .data.content
 
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"What's my name?\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"What's my name?\"}" | jq .data.content
 ```
 
 **Expected:** Second response references "Alex".
 
-### 8.3 Context after an inactivity gap (episode memory)
+### 8.3 Context after an inactivity gap (episode note)
 
-Let the user be inactive for at least `EPISODE_GAP_HOURS` (default 3) — or temporarily set
-`EPISODE_GAP_HOURS=0` in the server env for one run. Then send a message that needs the older
-context:
+Outside a workout, let the user be inactive for more than 3 hours: the next message closes the open agent session
+(rollover) and starts a new one. Then send a message that needs the older context:
 
 ```bash
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Let's continue with the plan we agreed on\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Let's continue with the plan we agreed on\"}" | jq .data.content
 ```
 
-**Expected:** Continuity is preserved — the ended episode was summarised and the next run
-carries the `## Previous episodes` block: the bot recalls topics/decisions from before the gap.
+**Expected:** Continuity is preserved — the closed session got an episode note, and the new session's opening
+`<context>` carries the last three notes: the bot recalls topics/decisions from before the gap.
 
-**Numbers must come from tools, not the summary:** ask a follow-up like "what weight did I use
-last time?" — the bot must fetch it via tools / session data, never quote the summary. The
-summary block itself is context, not data.
+**Numbers must come from tools, not the note:** ask a follow-up like "what weight did I use
+last time?" — the bot must take it from its context data or tools, never from a note.
 
 **DB verification:**
 
 ```sql
-SELECT phase_at_end, created_at FROM conversation_summaries
-WHERE user_id = '<USER_ID>' ORDER BY created_at DESC LIMIT 3;
--- Expected: one summary row per ended episode (max 3 kept)
+SELECT mode, closed_at, close_reason, note IS NOT NULL AS has_note, jobs_finished_at, jobs_error
+FROM agent_sessions WHERE user_id = '<USER_ID>' ORDER BY started_at DESC LIMIT 3;
+-- Expected: the previous session closed with close_reason 'gap', a note and jobs_finished_at; one open session
 
 SELECT kind, count(*) FROM conversation_turns
 WHERE user_id = '<USER_ID>' AND created_at > now() - interval '1 hour' GROUP BY 1;
@@ -679,11 +682,11 @@ WHERE user_id = '<USER_ID>' AND created_at > now() - interval '1 hour' GROUP BY 
 ```bash
 curl -s -X POST http://localhost:3000/api/bot/chat/clear-context \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\"}" | jq .
+  -d "{\"telegramId\": $TELEGRAM_ID}" | jq .
 ```
 
-**Expected:** `{ "data": { "ok": true } }`. Memory is wiped — the next message starts fresh:
-the bot no longer recalls the name or plan from before the clear.
+**Expected:** `{ "data": { "ok": true } }`. The open agent session is closed without an episode note — the next
+message starts a new session: the bot no longer recalls the conversation from before the clear.
 
 **DB verification:** the transcript keeps a `system_note` row (`context_cleared`):
 
@@ -702,12 +705,13 @@ WHERE user_id = '<USER_ID>' ORDER BY created_at DESC LIMIT 3;
 During training:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/chat \
+curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" -H "X-Api-Key: dev-key" \
-  -d "{\"userId\": \"$USER_ID\", \"message\": \"Skip bench press today, my shoulder hurts\"}" | jq .data.content
+  -d "{\"telegramId\": $TELEGRAM_ID, \"message\": \"Skip bench press today, my shoulder hurts\"}" | jq .data.content
 ```
 
-**Expected:** Bot calls acknowledges the skip with reason.
+**Expected:** The coach acknowledges the skip. There is no skip tool: an exercise with no sets is marked `skipped` when
+the workout finishes.
 
 **DB verification:**
 
@@ -715,7 +719,7 @@ curl -s -X POST http://localhost:3000/api/chat \
 SELECT exercise_id, status, user_feedback FROM session_exercises
 WHERE session_id = '<SESSION_ID>'
 ORDER BY order_index;
--- Expected: skipped exercise has status = 'skipped'
+-- Expected (after finish): the skipped exercise has status = 'skipped'
 ```
 
 ---
@@ -737,23 +741,23 @@ ORDER BY order_index;
 | S7.3 — Empty message      | 400                                                                    |
 | S7.5 — Upsert idempotency | Exactly 1 user_accounts row for same provider+providerUserId           |
 | S8 — Context              | Bot remembers information from earlier in conversation                 |
-| S8.3 — Context after gap  | After ≥ `EPISODE_GAP_HOURS` the reply shows continuity via the episode summary; numbers still come from tools |
-| S8.4 — Clear context      | `clear-context` returns ok; next message starts fresh; `context_cleared` system_note in `conversation_turns` |
+| S8.3 — Context after gap  | After a gap over 3 h the reply shows continuity via the episode note; numbers still come from context data or tools |
+| S8.4 — Clear context      | `clear-context` returns ok; next message starts a new session; a `system_note` row in `conversation_turns` |
 | S9 — Skip exercise        | `session_exercises.status = 'skipped'`                                 |
 
 ---
 
-## SCENARIO 10 — ADR-0011 LLM-in-the-Loop Checks
+## SCENARIO 10 — Model-in-the-Loop Checks
 
-These scenarios require a real LLM and cannot be automated. Run them manually after any changes to the training tools (`apps/server/src/infra/ai/tools/*.tool.ts`), the training PhaseSpec (`graph/phases/training.spec.ts`), or the shared agent node (`graph/nodes/agent.node.ts`).
+These scenarios need the real model. Run them after any change to the workout tools (`apps/server/src/infra/agent/tools/*`, `infra/agent/coach-mcp-server.ts`, `infra/agent/ops/*`) or the workout prompt (`apps/server/src/infra/ai/prompts/agent/workout.ts`). The live harness (`apps/server/evals/live/`, `npm run evals`) automates most of them (LC-11…LC-15).
 
 > For each check: start a fresh training session (Scenario 3.1–3.2), then trigger the scenario described.
 
-### M1 — LLM corrects wrong weight using update_last_set
+### M1 — The coach corrects a wrong weight with edit_set
 
 1. Log a set: `"Set 1 done: 8 reps at 70kg"`
 2. Say: `"Wait, it was 75kg not 70"`
-3. **Expected:** LLM calls `update_last_set`, response contains "Before" / "After" diff. No second `log_set` call.
+3. **Expected:** The coach calls `edit_set`; the reply names before and after. No second `log_sets` call.
 4. **Fail if:** response says "Set 2 logged" or DB gains a new set row.
 
 **DB check:**
@@ -767,12 +771,12 @@ WHERE se.session_id = '<SESSION_ID>';
 
 ---
 
-### M2 — LLM deletes phantom set using delete_last_sets
+### M2 — The coach deletes a phantom set with delete_set
 
 1. Log a set: `"Set done: 10 reps 80kg"`
 2. Say: `"That was wrong, I didn't actually do that set, please remove it"`
-3. **Expected:** LLM calls `delete_last_sets(count=1)`, response confirms deletion. No new set logged.
-4. **Fail if:** LLM apologises but doesn't call the tool, or calls `log_set` instead.
+3. **Expected:** The coach calls `delete_set` for that set and confirms the deletion. No new set logged.
+4. **Fail if:** the coach apologises but doesn't call the tool, or calls `log_sets` instead.
 
 **DB check:**
 
@@ -785,11 +789,11 @@ WHERE se.session_id = '<SESSION_ID>';
 
 ---
 
-### M3 — LLM does not re-log sets from CONVERSATION HISTORY
+### M3 — The coach does not re-log sets from the conversation
 
 1. Complete a full set logging exchange (e.g. log 2 sets).
 2. Send a new unrelated message: `"How am I doing today?"`
-3. **Expected:** LLM responds with encouragement or progress summary. No `log_set` tool calls triggered.
+3. **Expected:** The coach responds with encouragement or a progress summary. No `log_sets` call.
 4. **Fail if:** DB gains new set rows after the unrelated message.
 
 **DB check:**
@@ -803,12 +807,12 @@ WHERE se.session_id = '<SESSION_ID>';
 
 ---
 
-### M4 — Auto-complete notice appears when LLM switches exercise
+### M4 — Switching exercise closes the previous one
 
 1. Log 2 sets for exercise A (e.g. bench press).
 2. Say: `"Moving on to squats now — set 1: 100kg × 5"`
-3. **Expected:** LLM calls `log_set` with the squat exerciseId. Response includes "auto-completed" or "auto-skipped" for bench press.
-4. **Fail if:** No notice about the previous exercise, or bench press remains `in_progress` in DB.
+3. **Expected:** The coach calls `log_sets` with the squat exerciseId; bench press is closed in the DB.
+4. **Fail if:** bench press remains `in_progress` in DB.
 
 **DB check:**
 
@@ -820,10 +824,10 @@ WHERE session_id = '<SESSION_ID>' ORDER BY order_index;
 
 ---
 
-### M5 — LLM uses order field for bulk set logging
+### M5 — Several sets in one message
 
 1. Say: `"Just did 3 sets of bench press: 10@80kg, 8@82.5kg, 7@85kg"`
-2. **Expected:** LLM calls `log_set` three times with `order=1`, `order=2`, `order=3`. Sets appear in DB in correct order.
+2. **Expected:** The coach calls `log_sets` with the three sets in one ordered list. Sets appear in DB in that order.
 3. **Fail if:** Sets appear in wrong order, or only 1-2 sets are logged.
 
 **DB check:**
@@ -883,3 +887,4 @@ If no bugs found, write: "No bugs found in this run."
 | ---------- | --------------------------------------------------------- | ------------ |
 | 2026-03-12 | Initial creation — full flow from registration to history | AI assistant |
 | 2026-09-18 | S8.3 context after a gap (episode memory), S8.4 clear context | AI assistant |
+| 2026-12-06 | Routes, modes, tools and S8.3 rewritten for the Claude Agent SDK runtime | AI assistant |

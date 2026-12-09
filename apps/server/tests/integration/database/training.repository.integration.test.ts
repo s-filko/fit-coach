@@ -153,7 +153,7 @@ describe('Training Repositories – integration', () => {
       };
 
       // Act
-      const session = await sessionRepo.create(testUserId, sessionData);
+      const session = await sessionRepo.create(testUserId, sessionData, new Date());
       const retrieved = await sessionRepo.findById(session.id);
 
       // Assert
@@ -166,9 +166,13 @@ describe('Training Repositories – integration', () => {
 
     it('should start session and update status', async () => {
       // Arrange
-      const session = await sessionRepo.create(testUserId, {
-        planId,
-      });
+      const session = await sessionRepo.create(
+        testUserId,
+        {
+          planId,
+        },
+        new Date(),
+      );
 
       // Act
       const updated = await sessionRepo.update(session.id, {
@@ -188,9 +192,13 @@ describe('Training Repositories – integration', () => {
 
     it('should complete session with duration', async () => {
       // Arrange
-      const session = await sessionRepo.create(testUserId, {
-        planId,
-      });
+      const session = await sessionRepo.create(
+        testUserId,
+        {
+          planId,
+        },
+        new Date(),
+      );
       await sessionRepo.update(session.id, {
         status: 'in_progress',
         startedAt: new Date(),
@@ -206,6 +214,29 @@ describe('Training Repositories – integration', () => {
       expect(completed?.durationMinutes).toBe(45);
     });
 
+    // The service's clock, not the repository, decides the creation and activity moments; the repository stores the
+    // times it is given. `updatedAt` is row bookkeeping and stays the wall clock (not pinned here).
+    describe('INV-TRAINING-007 — workout timestamps come from the injected app clock', () => {
+      it('create stamps the given moment as creation and last activity', async () => {
+        const at = new Date('2030-01-01T10:00:00.000Z');
+
+        const session = await sessionRepo.create(testUserId, { planId }, at);
+
+        const stored = (await sessionRepo.findById(session.id))!;
+        expect(stored.createdAt.getTime()).toBe(at.getTime());
+        expect(stored.lastActivityAt?.getTime()).toBe(at.getTime());
+      });
+
+      it('updateActivity stamps the given moment as last activity', async () => {
+        const session = await sessionRepo.create(testUserId, { planId }, new Date('2030-01-01T10:00:00.000Z'));
+        const at = new Date('2030-01-01T11:30:00.000Z');
+
+        await sessionRepo.updateActivity(session.id, at);
+
+        expect((await sessionRepo.findById(session.id))!.lastActivityAt?.getTime()).toBe(at.getTime());
+      });
+    });
+
     it('should find recent sessions by user', async () => {
       // Act
       const sessions = await sessionRepo.findRecentByUserId(testUserId, 5);
@@ -218,9 +249,13 @@ describe('Training Repositories – integration', () => {
 
     it('should find active session by user', async () => {
       // Arrange - create an active session
-      const session = await sessionRepo.create(testUserId, {
-        planId,
-      });
+      const session = await sessionRepo.create(
+        testUserId,
+        {
+          planId,
+        },
+        new Date(),
+      );
       await sessionRepo.update(session.id, {
         status: 'in_progress',
         startedAt: new Date(),
@@ -243,9 +278,13 @@ describe('Training Repositories – integration', () => {
     beforeAll(async () => {
       // Create session for exercise tests
       const plan = await planRepo.findActiveByUserId(testUserId);
-      const session = await sessionRepo.create(testUserId, {
-        planId: plan!.id,
-      });
+      const session = await sessionRepo.create(
+        testUserId,
+        {
+          planId: plan!.id,
+        },
+        new Date(),
+      );
       sessionId = session.id;
 
       // Get an exercise
@@ -291,9 +330,13 @@ describe('Training Repositories – integration', () => {
     beforeAll(async () => {
       // Create session exercise for set tests
       const plan = await planRepo.findActiveByUserId(testUserId);
-      const session = await sessionRepo.create(testUserId, {
-        planId: plan!.id,
-      });
+      const session = await sessionRepo.create(
+        testUserId,
+        {
+          planId: plan!.id,
+        },
+        new Date(),
+      );
       const exercises = await exerciseRepo.findAll();
       const sessionExercise = await exerciseSessionRepo.create(session.id, {
         exerciseId: exercises[0].id,

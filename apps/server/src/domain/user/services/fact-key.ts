@@ -1,5 +1,5 @@
 // D-C idempotency key (ADR-0009) — kept in a dependency-free module so the
-// graph tests and any other consumer share the real normaliser without
+// tests and any other consumer share the real normaliser without
 // importing the Drizzle repository (and its pool).
 
 /**

@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+
 /**
  * Shared Test Factories
  * Standardized factories for generating unique test data across all test types
@@ -21,6 +23,12 @@ export const generateTestUserId = (): string => {
   const random = Math.random().toString(36).substr(2, 9);
   return `user_${timestamp}_${random}`;
 };
+
+/**
+ * A unique Telegram user id (a positive integer, as Telegram sends `from.id`) for the bot API routes, which name the
+ * sender by `telegramId` (claude-runtime-r1 T8b).
+ */
+export const generateTelegramId = (): number => 7_000_000_000 + randomInt(0, 2 ** 40);
 
 /**
  * Generates unique user data for testing

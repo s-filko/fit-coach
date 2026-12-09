@@ -10,7 +10,7 @@ import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session.repository';
 import { workoutSessions } from '@infra/db/schema';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
 
 /**
@@ -38,7 +38,7 @@ describe('TrainingService – integration (ADR-0011)', () => {
 
   beforeAll(async () => {
     ({ service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo } =
-      buildRealTrainingService());
+      buildRealTrainingService({ now: wallClock }));
 
     // Resolve exercise IDs from seed data (inserted in global test setup)
     const exercises = await exerciseRepo.findAll();
@@ -112,56 +112,11 @@ describe('TrainingService – integration (ADR-0011)', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // P3 — deleteLastSets: correction without creating phantom sets
+  // P3 — updateSet: correct wrong data without adding new set
   // ---------------------------------------------------------------------------
 
-  describe('deleteLastSets — remove wrong sets from DB (ADR-0011 Fix 2.1)', () => {
-    it('should delete the most recent set and reduce set count in DB', async () => {
-      const { sessionId } = await setupSession('delete_sets');
-
-      // Log 2 sets
-      await service.logSetWithContext(sessionId, {
-        exerciseId: benchPressId,
-        setData: { type: 'strength', reps: 10, weight: 80, weightUnit: 'kg' },
-      });
-      await service.logSetWithContext(sessionId, {
-        exerciseId: benchPressId,
-        setData: { type: 'strength', reps: 8, weight: 82.5, weightUnit: 'kg' },
-      });
-
-      const beforeDetails = await service.getSessionDetails(sessionId);
-      const beforeCount = beforeDetails!.exercises.find(e => e.exerciseId === benchPressId)!.sets.length;
-      expect(beforeCount).toBe(2);
-
-      // Delete last set
-      const result = await service.deleteLastSets(sessionId, benchPressId, 1);
-
-      expect(result.deletedSets).toHaveLength(1);
-      expect(result.deletedSets[0].setNumber).toBe(2); // Most recent set deleted
-
-      // Verify DB — only 1 set remains
-      const afterDetails = await service.getSessionDetails(sessionId);
-      const afterSets = afterDetails!.exercises.find(e => e.exerciseId === benchPressId)!.sets;
-      expect(afterSets).toHaveLength(1);
-      expect(afterSets[0].setNumber).toBe(1);
-    });
-
-    it('should throw when no sets exist to delete', async () => {
-      const { sessionId } = await setupSession('delete_no_sets');
-
-      // Open exercise without logging any sets
-      await service.ensureCurrentExercise(sessionId, { exerciseId: benchPressId });
-
-      await expect(service.deleteLastSets(sessionId, benchPressId, 1)).rejects.toThrow(/No sets found/);
-    });
-  });
-
-  // ---------------------------------------------------------------------------
-  // P3 — updateLastSet: correct wrong data without adding new set
-  // ---------------------------------------------------------------------------
-
-  describe('updateLastSet — correct set data in DB (ADR-0011 Fix 2.2)', () => {
-    it('should update weight of the last set without adding a new row', async () => {
+  describe('updateSet — correct set data in DB (ADR-0011 Fix 2.2, AC-CR1-3)', () => {
+    it('should update the weight of set 1 without adding a new row', async () => {
       const { sessionId } = await setupSession('update_set');
 
       // Log set with wrong weight
@@ -174,7 +129,7 @@ describe('TrainingService – integration (ADR-0011)', () => {
       const beforeCount = beforeDetails!.exercises.find(e => e.exerciseId === benchPressId)!.sets.length;
 
       // Correct the weight
-      const result = await service.updateLastSet(sessionId, benchPressId, { weight: 75 });
+      const result = await service.updateSet(sessionId, benchPressId, 1, { weight: 75 });
 
       expect(result.setNumber).toBe(1);
       expect((result.before.setData as { weight?: number }).weight).toBe(70);
@@ -196,7 +151,7 @@ describe('TrainingService – integration (ADR-0011)', () => {
         rpe: 7,
       });
 
-      const result = await service.updateLastSet(sessionId, benchPressId, { rpe: 9 });
+      const result = await service.updateSet(sessionId, benchPressId, 1, { rpe: 9 });
 
       expect(result.before.rpe).toBe(7);
       expect(result.after.rpe).toBe(9);

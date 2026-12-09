@@ -1,6 +1,8 @@
 # ADR 0009: User Long-Term Memory (Persistent Facts)
 
-**Status**: PROPOSED  
+> **Partly superseded by ADR-0014 (2026-12-06).** Automatic extraction through compaction with a summariser and a verifier model call (amendments 2026-09-27/28 and 2026-10-04, and the LangGraph integration sections) is replaced by the session-close facts job whose operations must quote the user's words verbatim, checked in code (BR-CONV-023). The fact model, categories, durability and lifecycle stay; `remember_fact` is now `manage_fact`, available in every coach mode; expiry and review dates work through BR-CONV-026.
+
+**Status**: PROPOSED; partly superseded by ADR-0014 (2026-12-06)  
 **Date**: 2026-02-24  
 **Deciders**: Product + Engineering
 
@@ -109,7 +111,8 @@ One table, extended — no new table and no rewrite. `user_facts` gained `durabi
 became `permanent` / `active` with no dates, which changes nothing behaviourally). Uniqueness of
 `(user_id, category, fact_key)` now holds **among active rows only** — a partial unique index
 (migration `0007`), because a Postgres UNIQUE constraint cannot be partial and closed history must
-be able to keep its key.
+be able to keep its key. Amended 2026-12-09: `review_interval_days` (the long-term review interval in days,
+BR-CONV-026) was added by migration `0029_review_interval`.
 
 Reads (`getForPrompt`, `getConstraints`) take the run clock as data and exclude archived and
 expired rows; the prompt block (`USER_FACTS_V2`) renders each fact with its date and confirmation

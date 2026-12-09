@@ -1,6 +1,8 @@
 # ADR-0007: Gradual Migration to LangGraph for Conversation Phase Management
 
-## Status: IN PROGRESS (Architecture Rework — Steps 0–6 complete)
+> **Superseded by ADR-0014 (2026-12-06).** The LangGraph graph, phases, subgraphs and checkpointer described here were deleted. Kept as history only.
+
+## Status: SUPERSEDED by ADR-0014 (2026-12-06)
 
 ## Implementation Plan: `docs/ADR-0007-IMPLEMENTATION-PLAN.md`
 

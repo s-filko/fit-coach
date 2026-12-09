@@ -10,12 +10,14 @@ import { WorkoutSessionRepository } from '@infra/db/repositories/workout-session
 /**
  * The real TrainingService over the real repositories (the local fitcoach_test database) — the one
  * place integration tests wire it. Returns the repositories too: tests seed and read through them.
- * `sessionRepo` may be replaced (e.g. by a decorated repository that simulates a race).
+ * `now` is the service's clock (INV-TRAINING-007): every domain timestamp it writes (start, begin, completion,
+ * activity, the timeout cutoff) comes from it, so a suite passes the same clock its tool deps run on. `sessionRepo` may
+ * be replaced (e.g. by a decorated repository that simulates a race).
  */
-export function buildRealTrainingService(overrides: { sessionRepo?: WorkoutSessionRepository } = {}) {
+export function buildRealTrainingService(opts: { now: () => Date; sessionRepo?: WorkoutSessionRepository }) {
   const userRepo = new DrizzleUserRepository();
   const exerciseRepo = new ExerciseRepository();
-  const sessionRepo = overrides.sessionRepo ?? new WorkoutSessionRepository();
+  const sessionRepo = opts.sessionRepo ?? new WorkoutSessionRepository();
   const sessionExerciseRepo = new SessionExerciseRepository();
   const sessionSetRepo = new SessionSetRepository();
   const service = new TrainingService(
@@ -26,6 +28,10 @@ export function buildRealTrainingService(overrides: { sessionRepo?: WorkoutSessi
     sessionSetRepo,
     userRepo,
     undefined,
+    opts.now,
   );
   return { service, userRepo, exerciseRepo, sessionRepo, sessionExerciseRepo, sessionSetRepo };
 }
+
+/** The wall clock, for suites whose service clock is real time (or jest's faked `Date`). */
+export const wallClock = (): Date => new Date();

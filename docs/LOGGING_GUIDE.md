@@ -24,7 +24,7 @@ Each level answers a different question. Everything below the current level is s
 Only for reproducing specific bugs. Enormous volume, never enable in production by default.
 
 ```typescript
-log.trace({ userId, phase, historyLength: history.length }, 'processMessage called');
+log.trace({ userId, mode, contextLength: context.length }, 'coach turn started');
 log.trace({ rawFields: Object.keys(parsed), validFields: validated.length }, 'LLM response fields validated');
 log.trace({ table: 'users', where: { id: userId } }, 'query params');
 ```
@@ -39,7 +39,7 @@ log.debug({ model, promptTokens: 450, temperature: 0.7, jsonMode: true }, 'LLM r
 log.debug({ completionTokens: 230, latencyMs: 1842, finishReason: 'stop' }, 'LLM response received');
 
 // Business logic: branching
-log.debug({ userId, phase, hasTrainingCtx: true }, 'phase resolution');
+log.debug({ userId, mode, resumed: true }, 'agent session resolved');
 
 // Retries
 log.debug({ attempt: 2, maxRetries: 3, backoffMs: 2000 }, 'retrying LLM call');
@@ -55,7 +55,7 @@ log.info({ method: 'POST', path: '/api/chat', userId }, 'request started');
 log.info({ statusCode: 200, durationMs: 2340 }, 'request completed');
 
 // Business events
-log.info({ userId, from: 'registration', to: 'plan_creation' }, 'phase transition');
+log.info({ userId, outcome }, 'Manual compaction finished');
 log.info({ userId, planId, exerciseCount: 5, totalSets: 15 }, 'training plan created');
 log.info({ userId }, 'user registration completed');
 
@@ -71,9 +71,26 @@ log.info({ port: 3001, env: 'production' }, 'server started');
 Each warn should be potentially actionable. System degraded gracefully, but the situation could become an error.
 
 ```typescript
-log.warn({ err, userId, phase }, 'failed to append conversation turn — response not affected');
+log.warn({ userId, sessionId }, 'Agent session file is missing; starting a new session');
 log.warn({ tokenCount: 14200, limit: 16000, model }, 'prompt approaching token limit');
 log.warn({ userId, field: 'age', value: -5 }, 'LLM returned invalid field value, using default');
+```
+
+The agent runtime warns on what the CLI recovered from inside a turn or job (2026-12-06); the turn goes on:
+
+```typescript
+log.warn({ messageId, model }, 'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id');
+log.warn({ abandonedIds, outputResidual }, 'Agent runtime: result output includes the CLI estimate for abandoned API calls');
+log.warn({ subtype: 'api_retry', attempt, error, ... }, 'Agent runtime: CLI api_retry');
+log.warn({ subtype: 'model_fallback', original_model, fallback_model, ... }, 'Agent runtime: CLI model_fallback');
+```
+
+When a turn or job fails, or the CLI's result ends it, while an API call is still open, that call is recorded as
+abandoned (with its executed tool uses) before the failure is raised (2026-12-09):
+
+```typescript
+log.warn({ messageId, model }, 'Agent runtime: API call still open without message_delta when the turn failed');
+log.warn({ messageId, model }, 'Agent runtime: API call still open without message_delta when the CLI result ended the turn');
 ```
 
 ### error — operation failed
@@ -83,7 +100,7 @@ Must contain enough context to begin debugging **without searching for other log
 ```typescript
 log.error({ err, model, promptTokens, attempt: 3 }, 'LLM call failed after retries');
 log.error({ err, query: 'getUserById', userId }, 'database query failed');
-log.error({ err, userId, from: phase, to: toPhase }, 'phase transition failed');
+log.error({ err, job: 'facts', sessionId, userId }, 'Session close job failed');
 ```
 
 ### fatal — process cannot continue
@@ -122,7 +139,7 @@ Each log entry should answer: "If I only had this one line — can I start debug
 |-------|--------|---------|
 | `reqId` | Fastify `request.id` | `"req-1"` |
 | `userId` | From request body / auth | `"user_abc123"` |
-| `phase` | Business logic | `"plan_creation"` |
+| `mode` | Coach turn (derived per turn, `deriveMode`) | `"workout"` (`onboarding` / `coach` / `workout`) |
 
 ### Event fields (per log call)
 
@@ -143,7 +160,7 @@ log.error({
   userId,                             // WHO was affected
   module: 'llm',                      // WHERE in code
   operation: 'chat.processMessage',   // WHAT operation
-  phase: 'plan_creation',             // WHAT state
+  mode: 'workout',                    // WHAT state (coach mode of the turn)
   durationMs: 5200,                   // HOW LONG before failure
 }, 'LLM call failed after retries');  // Human-readable summary
 ```
@@ -160,7 +177,7 @@ Every error log entry should answer five questions:
 | **WHAT** failed? | `err.message`, `err.code` | `"Connection refused"` |
 | **WHEN**? | `time` (auto) | Pino adds timestamp |
 | **WHERE** in code? | `module`, `operation`, `err.stack` | `module: "llm"` |
-| **WHY**? (input/state) | contextual fields | `model`, `attempt`, `phase` |
+| **WHY**? (input/state) | contextual fields | `model`, `attempt`, `mode` |
 
 ---
 
@@ -188,14 +205,13 @@ When catching errors at a layer boundary — add context that the lower layer di
 ```typescript
 // chat.routes.ts (HTTP boundary)
 try {
-  const result = await chatService.processMessage(userId, message, phase, history);
+  const result = await conversationRun.run({ userId, text: message });
 } catch (error) {
   req.log.error({
     err: error,
     userId,
-    phase,
+    mode,
     messageLength: message.length,
-    historyTurns: history.length,
     durationMs: Date.now() - startTime,
   }, 'chat processing failed');
 }
@@ -225,7 +241,7 @@ log.error({ err }, 'LLM call failed');
 log.error({ err }, 'chat processing failed because LLM call failed');
 
 // CORRECT: once at boundary with full context
-req.log.error({ err, userId, phase, durationMs }, 'chat processing failed');
+req.log.error({ err, userId, mode, durationMs }, 'chat processing failed');
 ```
 
 ---
@@ -244,7 +260,7 @@ log.debug({
   temperature,
   jsonMode: true,
   messageCount: messages.length,
-  systemPromptTemplate: 'plan_creation_v2',  // template name, NOT content
+  systemPromptTemplate: 'workout',  // the mode's system prompt name, NOT content
 }, 'LLM request prepared');
 
 // AFTER call (info on success)
@@ -278,11 +294,11 @@ log.debug({ prompt: systemPrompt + userMessage });
 log.debug({ response: completion.content });
 
 // NEVER: API keys
-log.debug({ apiKey: config.LLM_API_KEY });
+log.debug({ token: config.CLAUDE_CODE_OAUTH_TOKEN });
 
 // INSTEAD: structural metadata
 log.debug({
-  systemPromptTemplate: 'registration_v3',
+  systemPromptTemplate: 'onboarding',
   systemPromptLength: systemPrompt.length,
   userMessageLength: userMessage.length,
   responseLength: completion.content.length,
@@ -300,21 +316,14 @@ Goal: given any `reqId`, reconstruct the full request journey with one LogQL que
 
 Result:
 ```
-INFO  reqId=req-42  processing chat message          userId=abc phase=plan_creation
-DEBUG reqId=req-42  phase resolution                  hasTrainingCtx=false
-DEBUG reqId=req-42  LLM invoke                        userId=abc totalMessages=12
-DEBUG reqId=req-42  LLM response                      responseLength=340
-INFO  reqId=req-42  Conversation run recorded         runId=... phase=chat model=z-ai/glm-5.3 tokensIn=450 tokensOut=180 latencyMs=1842
-INFO  reqId=req-42  phase transition                  from=plan_creation to=session_planning
+INFO  reqId=req-42  incoming request                  method=POST url=/api/bot/chat
+INFO  reqId=req-42  Coach turn finished               runId=... userId=abc mode=coach agentSessionId=... latencyMs=1842
 INFO  reqId=req-42  request completed                 statusCode=200 responseTime=2340ms
 ```
 
-The graph path's per-run `info` event is "Conversation run recorded" (persist node) —
-it carries runId, phase, model, promptVersions, tokensIn/Out, latencyMs, llmCalls.
-The legacy `llm.service.ts` path (and its "LLM call completed" event) was deleted in
-refactor P1 (2026-09); non-graph LLM calls now go through `infra/ai/llm.gateway.ts`,
-which emits an `LLM gateway call` `info` event (profile, runId/jobId, latencyMs, kind).
-LLM request/response content itself stays at `debug` (BUG-003 replay behaviour).
+The per-turn `info` event is "Coach turn finished" (`infra/agent/coach-turn.service.ts`) —
+it carries runId, userId, mode, agentSessionId and latencyMs. Tokens, cost and the model's
+calls are in the audit tables (`conversation_runs`, `llm_calls`), not in the log.
 
 ---
 
@@ -324,9 +333,9 @@ LLM request/response content itself stays at `debug` (BUG-003 replay behaviour).
 `json-file` driver captures up to 10 MB × 3 files per container, and that is it — the
 log lines above are for debugging a live process, not for answering "what did we send
 the model on 2026-09-21?" days later. **The authoritative record of every model
-invocation a conversation run makes lives in Postgres, in `llm_calls` (+ `prompt_blobs`), not in
-the log**, since INV-LLM-008 (ADR-0013 §8): logs are a hint, the tables are the record. (A
-background job's call carries no `runId` and is logged only — the same invariant says so.) If you need to know what a run said,
+invocation — of a coach turn or of a session-close job — lives in Postgres, in `llm_calls` (+ `prompt_blobs`), not
+in the log**, per INV-LLM-008 (restated in ADR-0014): logs are a hint, the tables are the record. (A job's calls get a
+run id of their own and `llm_calls.job` = `note` | `facts`.) If you need to know what a run said,
 sent, or received, query the database; treat a log line as a hint, never as the source.
 
 ### Why a `volumes:` mount cannot fix a lost container log
@@ -378,24 +387,18 @@ gone.
   `apps/server/.env.example`. To change it, set `LLM_CALLS_RETENTION_DAYS=<n>` in the
   environment's real `.env.<env>` file (never `.env.example` itself) and redeploy.
 - **`prompt_blobs` ages out too, on the same "keep the row, drop the payload" rule.**
-  It is tempting to treat a blob as one row per distinct prompt version and leave the
-  table alone; that holds only for the one static rules block.
-  Until 2026-09-30 `assemble-context.ts` pushed up to six `SystemMessage`s per call, and
-  per-workout blocks changed on nearly every call. Since `prompt-caching` there is ONE stable
-  `SystemMessage` (hashed by its joined text) and the per-workout context rides in the user
-  message, but that stable message still changes with facts, directives and summaries, and
-  older rows carry the six-blob shape — so blobs are still NOT reusable across calls the way
-  a single static block would be. Leaving them all forever would
-  have moved the bulky, ever-changing context OUT of the column being pruned and INTO a
-  table kept permanently — the opposite of retention. The fix: `llm_calls.prompt_hashes`
-  (every hash a call's request referenced) is written once at record time and is NEVER
-  nulled by the prune, so a blob's liveness stays a join away even after `request`
+  On the agent runtime a blob is one system prompt: the prompts are static per mode and per close job
+  (`AGENT_SYSTEM_PROMPTS`, the episode-note and facts-extraction prompts), so each is stored once and
+  reused by every call that sends it. Older rows from the previous runtime also reference per-call
+  context blobs. `llm_calls.prompt_hashes` (every hash a call referenced) is written once at record
+  time and is NEVER nulled by the prune, so a blob's liveness stays a join away even after `request`
   itself is gone. Once no row whose `request` is still present references a hash any
   more, that blob's `content` is nulled — never the row (`hash`/`created_at` survive,
   so which prompt versions ever existed stays answerable). A blob referenced by both a
   pruned row and a still-live one keeps its content; sharing a hash never costs the live
   row its context. Content that comes back later (identical text hashes to the same key)
-  is restored by the recorder's upsert, not left stuck null. See
+  is restored by the upsert in `storePromptBlob` (`apps/server/src/infra/db/prompt-blobs.ts`),
+  not left stuck null. See
   `apps/server/src/infra/db/scripts/prune-llm-calls.ts`'s header for the full reasoning.
 - **How to run it**: `npm run db:prune-llm-calls` from `apps/server` — dry-run by
   default (counts what each of the two statements would drop, changes nothing); pass
@@ -404,7 +407,7 @@ gone.
   `prompt_blobs` pass judges a row "live" by `request IS NOT NULL AND` still inside it,
   the identical predicate in dry run and apply, so a dry run's blob count matches what
   `--apply` actually nulls instead of under-reporting it. No in-app scheduler: install
-  it as a nightly cron job on the host, the same operating model as `db:prune-checkpoints`.
+  it as a nightly cron job on the host (`docs/CICD.md` § 7a).
 
 ---
 
@@ -420,10 +423,10 @@ absence.
 npm run print-transcript -- --run <runId>
 npm run print-transcript -- --session <workoutSessionId>
 npm run print-transcript -- --user <userId> --since <ISO> --until <ISO>
-npm run print-transcript -- --run <runId> --payloads   # + the exact request/response sent
+npm run print-transcript -- --run <runId> --payloads   # + the stored input delta/response of each call
 ```
 
-- **`--run`** prints one run: its `conversation_runs` summary (phase, model, tokens, outcome), then
+- **`--run`** prints one run: its `conversation_runs` summary (mode, model, tokens, outcome), then
   every `conversation_turns` row and `llm_calls` invocation, interleaved by when each actually
   happened (`created_at`, `seq` as the tiebreak — the order BUG-029 made recoverable) — not turns first and calls appended,
   since an API call is recorded before the turns it produced are committed (Task 4/BUG-022's own
@@ -446,8 +449,8 @@ npm run print-transcript -- --run <runId> --payloads   # + the exact request/res
   across calls) is printed in full only the FIRST time it appears in the whole invocation; every
   later reference — same call, another call, another run in a session listing — points back to it
   instead of repeating a multi-kilobyte block verbatim.
-- **Off by default** because a run's request can carry the whole conversation history (BR-LLM-011's own
-  measured volume: ~150 KB per run across 2–3 model calls) — without the flag, an `llm_calls` line shows only its model,
+- **Off by default** because a call's payload (its input delta and response) can be long — without the flag, an
+  `llm_calls` line shows only its model,
   latency and error, if any.
 
 ### Which database it reads
@@ -535,7 +538,7 @@ log.info({ userId, exerciseCount: exercises.length }, 'training plan created');
 log.info(`User ${userId} created plan with ${exercises.length} exercises`);
 
 // CORRECT: only needed fields
-log.debug({ userId: user.id, planId: plan.id, phase: context.phase }, 'processing');
+log.debug({ userId: user.id, planId: plan.id, mode }, 'processing');
 
 // WRONG: entire object (noise, potential PII, perf)
 log.debug({ user, plan, context, history }, 'processing');
@@ -597,7 +600,7 @@ Critical rule for Loki performance: labels create streams. High cardinality = de
 | `service` (fitcoach-server, fitcoach-bot) | `reqId` (unique per request) |
 | `level` (info, warn, error, ...) | `userId` (grows with users) |
 | `module` (llm, chat, training, user) | `durationMs`, `statusCode`, `model` |
-| `environment` (dev, test, prod) | `phase`, `operation` |
+| `environment` (dev, test, prod) | `mode`, `operation` |
 
 Rule: add a label only if you'll **frequently** filter by it in stream selector `{...}`. Everything else goes in JSON, extracted via `| json`.
 
@@ -621,8 +624,8 @@ Rule: add a label only if you'll **frequently** filter by it in stream selector 
 # Error rate by module over 5 minutes
 sum by (module) (rate({service="fitcoach-server", level="error"}[5m]))
 
-# Phase transitions
-{service="fitcoach-server"} |= "phase transition" | json
+# Failed session close jobs
+{service="fitcoach-server"} |= "Session close job failed" | json
 
 # Export JSON for LLM analysis
 {service="fitcoach-server", level="error"} | json | line_format "{{.msg}} {{.err}}"

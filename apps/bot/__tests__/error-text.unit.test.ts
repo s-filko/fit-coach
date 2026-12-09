@@ -1,6 +1,7 @@
 import { errorTextFor } from '../error-text';
 
-const CODES = ['LLM_UNAVAILABLE', 'THREAD_BUSY', 'USER_NOT_FOUND', 'CORE_ERROR'] as const;
+// LIMIT_REACHED (claude-runtime-r1 T8b, FI-BOT-09): the server's 429 when the subscription limit stops a turn.
+const CODES = ['LLM_UNAVAILABLE', 'THREAD_BUSY', 'USER_NOT_FOUND', 'CORE_ERROR', 'LIMIT_REACHED'] as const;
 
 describe('errorTextFor (AC-1354, D-F)', () => {
     it.each(CODES)('AC-1354: %s — ru returns the ru string, en/undefined/other returns the en string', (code) => {
@@ -30,5 +31,18 @@ describe('errorTextFor (AC-1354, D-F)', () => {
 
         expect(new Set(ruTexts).size).toBe(ruTexts.length);
         expect(new Set(enTexts).size).toBe(enTexts.length);
+    });
+
+    it('T8b: LIMIT_REACHED has its own ru and en text, distinct from the generic error and from LLM_UNAVAILABLE', () => {
+        for (const lang of ['ru', 'en'] as const) {
+            const limit = errorTextFor('LIMIT_REACHED', lang);
+            expect(limit).not.toBe(errorTextFor(undefined, lang));
+            expect(limit).not.toBe(errorTextFor('CORE_ERROR', lang));
+            expect(limit).not.toBe(errorTextFor('LLM_UNAVAILABLE', lang));
+        }
+        expect(errorTextFor('LIMIT_REACHED', 'ru')).not.toBe(errorTextFor('LIMIT_REACHED', 'en'));
+        // The ru text is Russian, the en text is not.
+        expect(errorTextFor('LIMIT_REACHED', 'ru')).toMatch(/[а-яё]/i);
+        expect(errorTextFor('LIMIT_REACHED', 'en')).not.toMatch(/[а-яё]/i);
     });
 });

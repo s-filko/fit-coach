@@ -1,11 +1,8 @@
 /**
  * The reusable embedding-backfill logic behind `seed-embeddings.ts`'s CLI
- * script. Split out (close-out review correction, 2026-09-25) so it can be
- * imported by `evals/lib/scenario-world.ts` (itself required by every
- * scenario test through Jest/ts-jest) without dragging in `seed-embeddings.ts`'s
- * bottom-of-file `import.meta`/top-level-`await` CLI bootstrap — ts-jest
- * compiles every file with a CommonJS-targeted tsconfig regardless of what
- * `tsc --noEmit` accepts, and rejects both.
+ * script. Split out so the live harness (`evals/live/run-live.ts`) can import
+ * it without dragging in `seed-embeddings.ts`'s bottom-of-file
+ * `import.meta`/top-level-`await` CLI bootstrap.
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 

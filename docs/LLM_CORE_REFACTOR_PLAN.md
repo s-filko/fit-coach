@@ -1,5 +1,7 @@
 # LLM Core Refactor — Master Plan
 
+> **Superseded by ADR-0014 (2026-12-06).** The LangGraph core this plan built was deleted by the Claude Agent SDK runtime. Its `AC-13xx` criteria are no longer in force; the INV-LLM/BR-LLM rules still cited are restated in ADR-0014. Kept as history only — do not plan work from it.
+
 **Target**: `docs/adr/0013-llm-core-target-architecture.md` (ADR-0013). **Quality gate**: `docs/PROMPT_EVAL_FRAMEWORK.md`.
 **Executor**: AI coding agent(s) working in small PRs on `dev`, deployed with `./deploy/deploy.sh dev` (see root `CLAUDE.md`). No architectural decisions are left open here; product questions are listed as OQ-* in ADR-0013 §12 with a default that this plan assumes.
 

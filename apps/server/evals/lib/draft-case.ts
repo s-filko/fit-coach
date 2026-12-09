@@ -24,11 +24,11 @@ export function buildDraftCase(run: ExportedRun, user: Record<string, unknown>):
 
   return {
     id: `DRAFT-${run.runId?.slice(0, 8) ?? 'unknown'}`,
-    phase: run.phase,
+    mode: run.mode,
     tags: ['exported', 'needs-review'],
     fixture: { user: redactUser(user) },
     state: {
-      phase: run.phase,
+      mode: run.mode,
       messages: run.turns
         .slice(0, inputIndex)
         .map(t => ({ role: t.role === 'user' ? 'human' : 'ai', text: redactText(t.content, firstName, lastName) })),

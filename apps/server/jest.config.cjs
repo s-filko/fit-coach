@@ -15,7 +15,6 @@ module.exports = {
   ],
   setupFiles: ['<rootDir>/src/app/test/setup-env.ts'],
   setupFilesAfterEnv: ['<rootDir>/src/app/test/setup.ts'],
-  globalTeardown: '<rootDir>/src/app/test/teardown.ts',
   maxWorkers: 1,
   moduleNameMapper: {
     '^@app/(.*)$': '<rootDir>/src/app/$1',
@@ -24,6 +23,10 @@ module.exports = {
     '^@shared/(.*)$': '<rootDir>/src/shared/$1',
     '^@config/(.*)$': '<rootDir>/src/config/$1',
     '^@main/(.*)$': '<rootDir>/src/main/$1',
+    '^@evals/(.*)$': '<rootDir>/evals/$1',
+    '^@tests/(.*)$': '<rootDir>/tests/$1',
+    // The real SDK is ESM-only; see the stub's header.
+    '^@anthropic-ai/claude-agent-sdk$': '<rootDir>/tests/helpers/claude-agent-sdk.stub.ts',
   },
   transform: {
     '^.+\\.(ts|tsx)$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json' }],

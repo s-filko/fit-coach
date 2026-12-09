@@ -91,7 +91,7 @@ describe('Server Basic Functionality – integration', () => {
       const paths = Object.keys(json.paths ?? {});
 
       // Check that main endpoints are documented
-      expect(paths).toEqual(expect.arrayContaining(['/api/bot/user', '/api/bot/user/{id}', '/api/bot/chat']));
+      expect(paths).toEqual(expect.arrayContaining(['/api/bot/user', '/api/bot/chat']));
     });
 
     it('should have correct POST /api/bot/user schema', async () => {
@@ -115,27 +115,38 @@ describe('Server Basic Functionality – integration', () => {
       expect(props).toEqual(expect.arrayContaining(['provider', 'providerUserId']));
     });
 
-    it('should have correct GET /api/bot/user/{id} schema with path parameter', async () => {
-      const res = await app.inject({
-        method: 'GET',
-        url: '/docs/json',
-      });
-
+    it('documents none of the routes deleted in claude-runtime-r1 T13d', async () => {
+      const res = await app.inject({ method: 'GET', url: '/docs/json' });
       const json = res.json();
-      const userGet = json.paths['/api/bot/user/{id}'].get;
+      const documented = Object.entries(json.paths ?? {}).flatMap(([p, ops]) =>
+        Object.keys(ops as object).map(method => `${method.toUpperCase()} ${p}`),
+      );
 
-      expect(userGet).toBeTruthy();
-      expect(userGet).toHaveProperty('parameters');
-
-      const params = userGet.parameters ?? [];
-      const paramNames = params.map((p: any) => p.name);
-      expect(paramNames).toEqual(expect.arrayContaining(['id']));
-
-      // Check that id parameter is correctly defined as path parameter
-      const idParam = params.find((p: any) => p.name === 'id');
-      expect(idParam).toBeTruthy();
-      expect(idParam.in).toBe('path');
-      expect(idParam.required).toBe(true);
+      expect(
+        documented.filter(op =>
+          [
+            'GET /api/bot/user/{id}',
+            'POST /api/app/session/{id}/complete',
+            'POST /api/app/session/{id}/skip',
+            'GET /api/app/session/{id}',
+            'POST /api/app/session/{id}/exercise',
+            'POST /api/app/session/{id}/set',
+            'GET /api/app/session/history',
+            'POST /api/app/plan',
+            'POST /api/app/session/{id}/recommend',
+          ].includes(op),
+        ),
+      ).toEqual([]);
+      expect(documented).toEqual(
+        expect.arrayContaining([
+          'GET /api/app/session/active',
+          'POST /api/app/session/start',
+          'PATCH /api/app/session/{id}/plan',
+          'POST /api/app/session/{id}/begin',
+          'GET /api/app/plan',
+          'GET /api/app/profile',
+        ]),
+      );
     });
 
     it('should have correct POST /api/bot/chat schema', async () => {
@@ -155,8 +166,9 @@ describe('Server Basic Functionality – integration', () => {
       const { schema } = chatPost.requestBody.content['application/json'];
       expect(schema).toHaveProperty('properties');
 
+      // claude-runtime-r1 T8b (D10): the sender is named by telegramId; userId is gone from the body.
       const props = Object.keys(schema.properties);
-      expect(props).toEqual(expect.arrayContaining(['userId', 'message']));
+      expect(props.sort()).toEqual(['message', 'telegramId']);
     });
   });
 

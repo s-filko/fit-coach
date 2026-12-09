@@ -1,5 +1,7 @@
 # ADR 0001: Basic AI Chat Integration (MVP)
 
+> **Partly superseded by ADR-0014 (2026-12-06).** The LangChain/OpenAI `LLMService` integration layer and `/api/chat` described here no longer exist; the coach runs on the Claude Agent SDK runtime behind `ConversationRunPort` (`POST /api/bot/chat`). The app → domain → infra layering and the domain-port boundary stay in force.
+
 ## Context
 
 The Fit Coach project requires basic AI chat functionality for MVP. We need to implement AI logic using LangChain with minimal integration into the Fastify/Drizzle architecture.

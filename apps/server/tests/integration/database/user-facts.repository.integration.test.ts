@@ -1,6 +1,8 @@
+import { randomUUID } from 'crypto';
+
 import { eq } from 'drizzle-orm';
 
-import { PermanentFactRefusal } from '../../../src/domain/user/services/fact-lifecycle';
+import { PermanentFactRefusal, SupersedeTargetRefusal } from '../../../src/domain/user/services/fact-lifecycle';
 import { UserFactsRepository } from '../../../src/infra/db/repositories/user-facts.repository';
 import { DrizzleUserRepository } from '../../../src/infra/db/repositories/user.repository';
 import { db } from '../../../src/infra/db/drizzle';
@@ -95,7 +97,7 @@ describe('UserFactsRepository – integration', () => {
       // source_turn_id is a real FK — seed the turn row it cites.
       const [turn] = await db
         .insert(conversationTurns)
-        .values({ userId: testUserId, phase: 'chat', role: 'user', content: 'колено болит' })
+        .values({ userId: testUserId, mode: 'coach', role: 'user', content: 'my knee hurts' })
         .returning({ id: conversationTurns.id });
       await remember(testUserId, 'Knee pain on lunges', 'physical_constraint', {
         muscleGroup: 'quads',
@@ -276,7 +278,9 @@ describe('UserFactsRepository – integration', () => {
       );
 
       expect(result.outcome).toBe('created');
-      if (result.outcome !== 'created') return;
+      if (result.outcome !== 'created') {
+        return;
+      }
       expect(result.fact.expiresAt).toEqual(new Date(NOW.getTime() + 14 * 86_400_000));
       expect(result.fact.confirmations).toBe(1);
       expect(result.fact.status).toBe('active');
@@ -299,7 +303,9 @@ describe('UserFactsRepository – integration', () => {
         NOW,
       );
 
-      if (result.outcome !== 'created') throw new Error('expected created');
+      if (result.outcome !== 'created') {
+        throw new Error('expected created');
+      }
       expect(result.fact.reviewAfter).toEqual(new Date(NOW.getTime() + 14 * 86_400_000));
       expect(result.fact.phaseNote).toBe('in a cast');
       expect(result.fact.phaseAt).toEqual(NOW);
@@ -324,7 +330,9 @@ describe('UserFactsRepository – integration', () => {
         NOW,
       );
       expect(allowed.outcome).toBe('created');
-      if (allowed.outcome !== 'created') return;
+      if (allowed.outcome !== 'created') {
+        return;
+      }
       expect(allowed.fact.expiresAt).toBeNull();
       expect(allowed.fact.reviewAfter).toBeNull();
     });
@@ -339,7 +347,9 @@ describe('UserFactsRepository – integration', () => {
         { category: 'equipment', fact: 'Has dumbbells up to 12kg', durability: 'short', ttlDays: 7 },
         NOW,
       );
-      if (first.outcome !== 'created') throw new Error('expected created');
+      if (first.outcome !== 'created') {
+        throw new Error('expected created');
+      }
 
       // A correction: DIFFERENT text (a new factKey), referenced by id.
       const updated = await repository.rememberFact(
@@ -355,7 +365,9 @@ describe('UserFactsRepository – integration', () => {
       );
 
       expect(updated.outcome).toBe('updated');
-      if (updated.outcome !== 'updated') return;
+      if (updated.outcome !== 'updated') {
+        return;
+      }
       expect(updated.fact.fact).toBe('Has dumbbells up to 20kg'); // a correction REWRITES the text (unlike compaction)
       expect(updated.fact.confirmations).toBe(2);
       expect(updated.fact.status).toBe('active');
@@ -370,7 +382,9 @@ describe('UserFactsRepository – integration', () => {
         NOW,
       );
       expect(repeat.outcome).toBe('updated');
-      if (repeat.outcome !== 'updated') return;
+      if (repeat.outcome !== 'updated') {
+        return;
+      }
       expect(repeat.fact.confirmations).toBe(3);
       expect((await repository.listFacts(user.id, false, NOW)).active).toHaveLength(1);
     });
@@ -414,7 +428,9 @@ describe('UserFactsRepository – integration', () => {
         T2,
       );
       expect(fresh.outcome).toBe('created');
-      if (fresh.outcome !== 'created') return;
+      if (fresh.outcome !== 'created') {
+        return;
+      }
       expect(fresh.fact.id).not.toBe(closedId); // a NEW row
       expect(fresh.fact.supersedesId).toBe(closedId); // linked to the closed one
       expect(fresh.fact.status).toBe('active');
@@ -449,7 +465,9 @@ describe('UserFactsRepository – integration', () => {
         T2,
       );
       expect(again.outcome).toBe('created');
-      if (again.outcome !== 'created') return;
+      if (again.outcome !== 'created') {
+        return;
+      }
       expect(again.fact.supersedesId).toBe(closedId);
     });
 
@@ -460,7 +478,9 @@ describe('UserFactsRepository – integration', () => {
 
       const created = await remember(user.id, 'Trains at home with dumbbells only', 'equipment');
       const factId = created.outcome === 'created' ? created.fact.id : null;
-      if (factId === null) throw new Error('expected created');
+      if (factId === null) {
+        throw new Error('expected created');
+      }
       const before = (await repository.getForPrompt(user.id, NOW))[0]!;
 
       await expect(repository.confirmFact(user.id, factId, NOW)).resolves.toBe(true);
@@ -483,7 +503,9 @@ describe('UserFactsRepository – integration', () => {
 
       const created = await remember(user.id, 'Dumbbells up to 12kg', 'equipment');
       const oldId = created.outcome === 'created' ? created.fact.id : null;
-      if (oldId === null) throw new Error('expected created');
+      if (oldId === null) {
+        throw new Error('expected created');
+      }
 
       const result = await repository.supersedeFact(
         user.id,
@@ -512,7 +534,9 @@ describe('UserFactsRepository – integration', () => {
         muscleGroup: 'shoulders_front',
       });
       const factId = created.outcome === 'created' ? created.fact.id : null;
-      if (factId === null) throw new Error('expected created');
+      if (factId === null) {
+        throw new Error('expected created');
+      }
       await repository.retractFact(user.id, { factId }, T1);
 
       const stale = await repository.supersedeFact(
@@ -536,7 +560,9 @@ describe('UserFactsRepository – integration', () => {
         muscleGroup: 'quads',
       });
       const factId = created.outcome === 'created' ? created.fact.id : null;
-      if (factId === null) throw new Error('expected created');
+      if (factId === null) {
+        throw new Error('expected created');
+      }
 
       const retracted = await repository.retractFact(
         user.id,
@@ -591,9 +617,148 @@ describe('UserFactsRepository – integration', () => {
       );
 
       expect(replaced.outcome).toBe('created');
-      if (replaced.outcome !== 'created') return;
+      if (replaced.outcome !== 'created') {
+        return;
+      }
       expect(replaced.fact.supersedesId).toBe(closedId);
       expect(replaced.fact.id).not.toBe(closedId); // a NEW row — the closed one keeps its history
+    });
+
+    /**
+     * claude-runtime-r1 live finding (2026-12-06): `supersedesFactId` names only an ARCHIVED fact of the same user.
+     * Pointing it at an active fact used to create a second active row linked to a fact that was never closed (two
+     * active knee facts). The write is refused with `SupersedeTargetRefusal` and nothing is stored.
+     */
+    describe('supersedesFactId must name a closed fact of this user', () => {
+      const T0 = new Date('2026-12-06T10:00:00Z');
+      const T1 = new Date('2026-12-06T10:05:00Z');
+
+      async function rowsOf(userId: string) {
+        return db.select().from(userFactsTable).where(eq(userFactsTable.userId, userId));
+      }
+
+      it('an ACTIVE target is refused (reason "active"): no row is written, the active fact is untouched', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_active' }));
+        const seeded = await repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Left knee pain, wears a brace for squats',
+            durability: 'long_term',
+            reviewInDays: 30,
+          },
+          T0,
+        );
+        if (seeded.outcome !== 'created') {
+          throw new Error('expected created');
+        }
+        const before = await rowsOf(user.id);
+
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Right knee pain, wears a brace for squats',
+            durability: 'long_term',
+            reviewInDays: 30,
+            supersedesFactId: seeded.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'active', factId: seeded.fact.id });
+        expect(await rowsOf(user.id)).toEqual(before);
+      });
+
+      it('an id with no fact at all is refused (reason "not_found"): nothing is written', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_unknown' }));
+        const unknownId = randomUUID();
+
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Right knee aches after running',
+            durability: 'long_term',
+            reviewInDays: 30,
+            supersedesFactId: unknownId,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'not_found', factId: unknownId });
+        expect(await rowsOf(user.id)).toEqual([]);
+      });
+
+      it("another user's CLOSED fact is refused as not found: nothing is written for either user", async () => {
+        const owner = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_owner' }));
+        const other = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_other' }));
+        const owned = await repository.rememberFact(
+          owner.id,
+          { category: 'physical_constraint', fact: 'Sore wrist on push-ups', durability: 'short', ttlDays: 7 },
+          T0,
+        );
+        if (owned.outcome !== 'created') {
+          throw new Error('expected created');
+        }
+        await repository.retractFact(owner.id, { factId: owned.fact.id }, T0);
+        const ownerBefore = await rowsOf(owner.id);
+
+        const attempt = repository.rememberFact(
+          other.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Sore wrist on push-ups again',
+            durability: 'short',
+            ttlDays: 7,
+            supersedesFactId: owned.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'not_found', factId: owned.fact.id });
+        expect(await rowsOf(other.id)).toEqual([]);
+        expect(await rowsOf(owner.id)).toEqual(ownerBefore);
+      });
+
+      it('the re-open path is checked too: a closed key re-stated with the id of an ACTIVE fact is refused', async () => {
+        const user = await userRepo.create(createTestUserData({ username: 'user_facts_supersede_reopen_active' }));
+        const closed = await repository.rememberFact(
+          user.id,
+          { category: 'physical_constraint', fact: 'Lower back tightness', durability: 'short', ttlDays: 7 },
+          T0,
+        );
+        const active = await repository.rememberFact(
+          user.id,
+          { category: 'physical_constraint', fact: 'Tight hamstrings', durability: 'long_term', reviewInDays: 30 },
+          T0,
+        );
+        if (closed.outcome !== 'created' || active.outcome !== 'created') {
+          throw new Error('expected created');
+        }
+        await repository.retractFact(user.id, { factId: closed.fact.id }, T0);
+        const before = await rowsOf(user.id);
+
+        // The same key as the closed row (the archived branch), but the link names the ACTIVE row.
+        const attempt = repository.rememberFact(
+          user.id,
+          {
+            category: 'physical_constraint',
+            fact: 'Lower back tightness',
+            durability: 'short',
+            ttlDays: 7,
+            supersedesFactId: active.fact.id,
+          },
+          T1,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(SupersedeTargetRefusal);
+        await expect(attempt).rejects.toMatchObject({ reason: 'active', factId: active.fact.id });
+        expect(await rowsOf(user.id)).toEqual(before);
+      });
     });
   });
 
@@ -608,7 +773,9 @@ describe('UserFactsRepository – integration', () => {
         { category: 'exercise_dislike', fact: 'Hates burpees', durability: 'short', ttlDays: 5 },
         NOW,
       );
-      if (created.outcome !== 'created') throw new Error('expected created');
+      if (created.outcome !== 'created') {
+        throw new Error('expected created');
+      }
 
       const retracted = await repository.retractFact(user.id, { factId: created.fact.id }, NOW);
 
@@ -634,7 +801,9 @@ describe('UserFactsRepository – integration', () => {
         { category: 'equipment', fact: 'Borrowed a barbell', durability: 'short', ttlDays: 5 },
         NOW,
       );
-      if (created.outcome !== 'created') throw new Error('expected created');
+      if (created.outcome !== 'created') {
+        throw new Error('expected created');
+      }
       await repository.retractFact(user.id, { factId: created.fact.id }, NOW);
       const again = await repository.retractFact(
         user.id,
@@ -674,7 +843,9 @@ describe('UserFactsRepository – integration', () => {
         },
         NOW,
       );
-      if (created.outcome !== 'created') throw new Error('expected created');
+      if (created.outcome !== 'created') {
+        throw new Error('expected created');
+      }
 
       const forgotten = await repository.forgetFact(user.id, { factId: created.fact.id }, NOW);
 
@@ -704,15 +875,19 @@ describe('UserFactsRepository – integration', () => {
         },
         NOW,
       );
-      if (created.outcome !== 'created') throw new Error('expected created');
+      if (created.outcome !== 'created') {
+        throw new Error('expected created');
+      }
       await expect(repository.getConstraints(user.id, NOW)).resolves.toHaveLength(1); // it DID bind before
 
       await repository.forgetFact(user.id, { factId: created.fact.id }, NOW);
 
       await expect(repository.getForPrompt(user.id, NOW)).resolves.toEqual([]);
-      await expect(repository.getConstraints(user.id, NOW)).resolves.toEqual([]); // no exercise is blocked by it any more
+      // No exercise is blocked by it any more.
+      await expect(repository.getConstraints(user.id, NOW)).resolves.toEqual([]);
       await expect(repository.listFacts(user.id, false, NOW)).resolves.toEqual({ active: [], archived: [] });
-      await expect(repository.listFacts(user.id, true, NOW)).resolves.toEqual({ active: [], archived: [] }); // even when asked for archived
+      // Even when asked for archived.
+      await expect(repository.listFacts(user.id, true, NOW)).resolves.toEqual({ active: [], archived: [] });
     });
 
     it('retract vs forget in the archived listing: user_closed still shows, user_deleted never does', async () => {
@@ -724,7 +899,9 @@ describe('UserFactsRepository – integration', () => {
           { category: 'equipment', fact, durability: 'short', ttlDays: 5 },
           NOW,
         );
-        if (r.outcome !== 'created') throw new Error('expected created');
+        if (r.outcome !== 'created') {
+          throw new Error('expected created');
+        }
         return r.fact.id;
       };
       const closedId = await make('Has a kettlebell');
@@ -745,11 +922,14 @@ describe('UserFactsRepository – integration', () => {
         { category: 'equipment', fact: 'Borrowed a barbell', durability: 'short', ttlDays: 5 },
         NOW,
       );
-      if (created.outcome !== 'created') throw new Error('expected created');
+      if (created.outcome !== 'created') {
+        throw new Error('expected created');
+      }
       await repository.retractFact(user.id, { factId: created.fact.id }, NOW); // "no longer true" first…
       const later = new Date(NOW.getTime() + 3_600_000);
 
-      const upgraded = await repository.forgetFact(user.id, { factId: created.fact.id }, later); // …then "forget it entirely"
+      // …then "forget it entirely".
+      const upgraded = await repository.forgetFact(user.id, { factId: created.fact.id }, later);
 
       expect(upgraded).toMatchObject({
         status: 'archived',
@@ -757,7 +937,8 @@ describe('UserFactsRepository – integration', () => {
         archivedAt: NOW,
         closedByUserAt: NOW,
       });
-      expect((await repository.listFacts(user.id, true, later)).archived).toEqual([]); // now hidden from the listing too
+      // Now hidden from the listing too.
+      expect((await repository.listFacts(user.id, true, later)).archived).toEqual([]);
       const again = await repository.forgetFact(
         user.id,
         { factId: created.fact.id },
@@ -779,7 +960,9 @@ describe('UserFactsRepository – integration', () => {
         },
         NOW,
       );
-      if (first.outcome !== 'created') throw new Error('expected created');
+      if (first.outcome !== 'created') {
+        throw new Error('expected created');
+      }
       await repository.forgetFact(user.id, { factId: first.fact.id }, NOW);
       const input = {
         category: 'physical_constraint' as const,
@@ -819,7 +1002,9 @@ describe('UserFactsRepository – integration', () => {
         new Date(NOW.getTime() - 3 * 86_400_000),
       ); // expired by NOW
       const closed = live.outcome === 'created' ? live.fact : null;
-      if (!closed) throw new Error('expected created');
+      if (!closed) {
+        throw new Error('expected created');
+      }
       await repository.retractFact(user.id, { factId: closed.id }, NOW);
 
       const activeOnly = await repository.listFacts(user.id, false, NOW);
@@ -841,7 +1026,9 @@ describe('UserFactsRepository – integration', () => {
 
       const created = await remember(user.id, 'Old knee issue', 'physical_constraint', { muscleGroup: 'quads' });
       const oldId = created.outcome === 'created' ? created.fact.id : null;
-      if (oldId === null) throw new Error('expected created');
+      if (oldId === null) {
+        throw new Error('expected created');
+      }
 
       const superseded = await repository.supersedeFact(
         user.id,
@@ -856,7 +1043,9 @@ describe('UserFactsRepository – integration', () => {
         T0,
       );
       const survivorId = superseded?.outcome === 'created' ? superseded.fact.id : null;
-      if (survivorId === null) throw new Error('expected created');
+      if (survivorId === null) {
+        throw new Error('expected created');
+      }
 
       // The erase-me case: a history-carrying fact is exactly what a user asks to delete. Nothing is
       // removed now, so the link survives — the chain a recurrence count reads stays intact.
@@ -879,7 +1068,9 @@ describe('UserFactsRepository – integration', () => {
         muscleGroup: 'shoulders_front',
       });
       const oldId = created.outcome === 'created' ? created.fact.id : null;
-      if (oldId === null) throw new Error('expected created');
+      if (oldId === null) {
+        throw new Error('expected created');
+      }
 
       const result = await repository.supersedeFact(
         user.id,
@@ -895,7 +1086,9 @@ describe('UserFactsRepository – integration', () => {
       );
 
       expect(result?.outcome).toBe('created');
-      if (result?.outcome !== 'created') return;
+      if (result?.outcome !== 'created') {
+        return;
+      }
       expect(result.fact.durability).toBe('permanent');
       expect(result.fact.expiresAt).toBeNull();
       expect(result.fact.reviewAfter).toBeNull();
@@ -1132,7 +1325,9 @@ describe('UserFactsRepository – integration', () => {
         T0,
       );
       const oldId = created.outcome === 'created' ? created.fact.id : null;
-      if (oldId === null) throw new Error('expected created');
+      if (oldId === null) {
+        throw new Error('expected created');
+      }
 
       const result = await repository.supersedeFact(
         userId,

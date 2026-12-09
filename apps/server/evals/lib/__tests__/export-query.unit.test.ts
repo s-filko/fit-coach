@@ -3,7 +3,7 @@ const mockRunRows = [
   {
     runId: 'r1',
     userId: 'u1',
-    phaseIn: 'chat',
+    mode: 'coach',
     model: 'z-ai/glm-5.3',
     createdAt: new Date('2026-09-01T10:00:05Z'),
     latencyMs: 5000,
@@ -15,7 +15,7 @@ const linkedTurnRows = [
     runId: 'r1',
     role: 'user',
     kind: 'human',
-    content: 'привет',
+    content: 'hello',
     createdAt: new Date('2026-09-01T10:00:00Z'),
   },
   {
@@ -23,7 +23,7 @@ const linkedTurnRows = [
     runId: 'r1',
     role: 'assistant',
     kind: 'ai',
-    content: 'здравствуй',
+    content: 'hi there',
     createdAt: new Date('2026-09-01T10:00:04Z'),
   },
 ];
@@ -35,7 +35,7 @@ const unlinkedTurnRows = [
     runId: null,
     role: 'user',
     kind: 'human',
-    content: 'привет',
+    content: 'hello',
     createdAt: new Date('2026-09-01T10:00:01Z'),
   },
   {
@@ -43,7 +43,7 @@ const unlinkedTurnRows = [
     runId: null,
     role: 'assistant',
     kind: 'ai',
-    content: 'здравствуй',
+    content: 'hi there',
     createdAt: new Date('2026-09-01T10:00:04Z'),
   },
 ];
@@ -76,7 +76,7 @@ jest.mock('@infra/db/drizzle', () => {
   };
 });
 
-import { fetchRunsSince } from '../export-query';
+import { fetchRunsSince } from '@evals/lib/export-query';
 
 describe('fetchRunsSince', () => {
   it('groups turns under their run via explicit run_id', async () => {
@@ -84,7 +84,8 @@ describe('fetchRunsSince', () => {
     const runs = await fetchRunsSince(new Date('2026-08-01'), 100);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.turns).toHaveLength(2);
-    expect(runs[0]?.phase).toBe('chat');
+    expect(runs[0]?.mode).toBe('coach');
+    expect(runs[0]).not.toHaveProperty('phase');
   });
 
   it('falls back to the user turns inside the run time window when run_id is missing', async () => {

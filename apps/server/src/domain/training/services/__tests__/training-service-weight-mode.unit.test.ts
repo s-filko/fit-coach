@@ -203,7 +203,7 @@ describe('TrainingService.logSetWithContext — a rejected weight leaves the ses
   });
 });
 
-describe('TrainingService.updateLastSet — weight_mode none keeps weight out of setData (AC-PTF-7)', () => {
+describe('TrainingService.updateSet — weight_mode none keeps weight out of setData (AC-PTF-7)', () => {
   const EX_ID = BY_ID;
   const run = async (mode: WeightMode, setData: SessionSet['setData']) => {
     const { trainingService, mockSessionRepo, mockSessionSetRepo } = createMocks();
@@ -224,7 +224,7 @@ describe('TrainingService.updateLastSet — weight_mode none keeps weight out of
       duration: 1800,
     });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 7, durationSeconds: 1500 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 7, durationSeconds: 1500 });
 
     const patch = mockSessionSetRepo.update.mock.calls[0]![1] as { setData: Record<string, unknown> };
     expect(patch.setData).toEqual({ type: 'cardio_distance', distance: 5, distanceUnit: 'km', duration: 1500 });
@@ -234,7 +234,7 @@ describe('TrainingService.updateLastSet — weight_mode none keeps weight out of
   it('a weight on a reps-only set of a `none` exercise leaves it a bodyweight set', async () => {
     const { trainingService, mockSessionSetRepo } = await run('none', { type: 'functional_reps', reps: 20 });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 5 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 5 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -245,7 +245,7 @@ describe('TrainingService.updateLastSet — weight_mode none keeps weight out of
   it('other modes still take the weight (required: reps-only → strength)', async () => {
     const { trainingService, mockSessionSetRepo } = await run('required', { type: 'functional_reps', reps: 12 });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 59 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 59 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',

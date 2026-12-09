@@ -1,6 +1,8 @@
 # ADR 0011: Training Tool Execution Hardening
 
-**Status**: PROPOSED  
+> **Partly superseded by ADR-0014 (2026-12-06).** Tool-call ordering (§1), duplicate `log_set` validation (§2), the correction tools (§3), `complete_current_exercise` (§3b) and the prompt hardening (§4) are replaced by `log_sets` (one array call), `edit_set` / `delete_set` by exercise id + set number (BR-TRAINING-051), status derived from logged sets, and the `# Today` snapshot in every write reply (§5). `ensureCurrentExercise` (§1b) and the per-set audit log line (§6) stay.
+
+**Status**: PROPOSED; partly superseded by ADR-0014 (2026-12-06)  
 **Date**: 2026-03-05  
 **Deciders**: Product + Engineering  
 **Extends**: ADR-0007 (LangGraph migration — training tools, Phase 5)

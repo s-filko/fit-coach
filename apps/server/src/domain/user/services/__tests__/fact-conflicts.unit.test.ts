@@ -16,6 +16,7 @@ const makeFact = (overrides: Partial<UserFact> = {}): UserFact => ({
   durability: 'permanent' as const,
   expiresAt: null,
   reviewAfter: null,
+  reviewIntervalDays: null,
   phaseNote: null,
   phaseAt: null,
   onExpiry: null,
@@ -23,6 +24,7 @@ const makeFact = (overrides: Partial<UserFact> = {}): UserFact => ({
   archivedAt: null,
   archivedReason: null,
   closedByUserAt: null,
+  reviewAskedAt: null,
   supersedesId: null,
   context: null,
   evidence: null,
@@ -157,37 +159,48 @@ describe('blockingConflicts — only permanent blocks (AC-FL-6)', () => {
   });
 });
 
-describe('factConflictMessage / factConflictAdvisory', () => {
+/**
+ * Rule 3 of the claude-runtime-r1 plan (T13a): a tool reply states facts — what was refused and why, what the stored
+ * truth is — and never tells the model what to do next. The texts are pinned whole so an instruction cannot creep back.
+ */
+describe('factConflictMessage / factConflictAdvisory — plain facts, no advice (AC-CR1-13a)', () => {
   const fact = makeFact();
   const dl = makeExercise({ id: 'ex-dl', name: 'Deadlift' });
   const row = makeExercise({ id: 'ex-row', name: 'Barbell Row' });
+  const INSTRUCTION = /\b(remove|replace|explain|must|address|tell|ask|offer|should|call|use|fix|retry)\b/i;
 
-  it('a single conflict keeps the original rejection wording', () => {
-    expect(factConflictMessage(findFactConflicts({ facts: [fact], exercises: [dl] }))).toBe(
-      'Cannot proceed: "Deadlift" primarily trains the lower_back, ' +
-        'but the user has a physical constraint: "User has a lower back injury — avoid direct lower back loading.". ' +
-        'Remove or replace that exercise and explain the substitution to the user.',
+  it('a single conflict: the refusal and its reason, nothing else', () => {
+    const message = factConflictMessage(findFactConflicts({ facts: [fact], exercises: [dl] }));
+
+    expect(message).toBe(
+      'Rejected: "Deadlift" primarily trains the lower_back, and the user has a permanent physical constraint: ' +
+        '"User has a lower back injury — avoid direct lower back loading.".',
     );
   });
 
-  it('several conflicts are ALL listed in the rejection', () => {
+  it('several conflicts: ALL listed, one line each, no instruction', () => {
     const message = factConflictMessage(findFactConflicts({ facts: [fact], exercises: [dl, row] }));
 
-    expect(message).toContain('2 exercises');
-    expect(message).toContain('"Deadlift"');
-    expect(message).toContain('"Barbell Row"');
+    expect(message).toBe(
+      'Rejected: 2 exercises hit permanent physical constraints:\n' +
+        '- "Deadlift" primarily trains the lower_back, and the user has a permanent physical constraint: ' +
+        '"User has a lower back injury — avoid direct lower back loading."\n' +
+        '- "Barbell Row" primarily trains the lower_back, and the user has a permanent physical constraint: ' +
+        '"User has a lower back injury — avoid direct lower back loading."',
+    );
+    expect(message).not.toMatch(INSTRUCTION);
   });
 
-  it('the advisory groups by fact, names durability, phase note and every exercise, and demands a reply', () => {
+  it('the advisory groups by fact and names durability, phase note and every exercise — a statement, no demand', () => {
     const long = makeFact({ id: 'f-long', durability: 'long_term', phaseNote: 'in a cast three weeks ago' });
     const advisory = factConflictAdvisory(findFactConflicts({ facts: [long], exercises: [dl, row] }));
 
-    expect(advisory).toContain('ADVISORY');
-    expect(advisory).toContain('long_term');
-    expect(advisory).toContain('in a cast three weeks ago');
-    expect(advisory).toContain('"Deadlift", "Barbell Row"');
-    expect(advisory).toMatch(/must address/i);
-    // one line per fact, not per exercise
-    expect(advisory.split('\n').filter(l => l.startsWith('- '))).toHaveLength(1);
+    expect(advisory).toBe(
+      'Non-permanent physical constraints on the muscle groups these exercises primarily train:\n' +
+        '- "User has a lower back injury — avoid direct lower back loading." (long_term; in a cast three weeks ago) ' +
+        'vs "Deadlift", "Barbell Row" — primarily trains the lower_back',
+    );
+    expect(advisory).not.toMatch(INSTRUCTION);
+    expect(advisory).not.toContain('ADVISORY');
   });
 });

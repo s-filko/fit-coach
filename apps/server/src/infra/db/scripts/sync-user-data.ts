@@ -1,9 +1,10 @@
 /**
  * Interactive user data sync between environments (local ↔ dev ↔ prod).
  *
- * Transfers workout sessions + conversation history for a specific user,
- * identified by Telegram ID in each environment. Skips records already present
- * in the target (idempotent — safe to run multiple times).
+ * Transfers workout sessions, conversation history and closed agent sessions
+ * for a specific user, identified by Telegram ID in each environment. Skips
+ * records already present in the target (idempotent — safe to run multiple
+ * times). The copy logic is `sync-user-data.core.ts`; this file is the CLI.
  *
  * Configure environments in sync.config.ts before running.
  *
@@ -18,11 +19,19 @@ import { spawn, type ChildProcess } from 'child_process';
 import * as net from 'net';
 
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { Pool } from 'pg';
 
 import * as schema from '@infra/db/schema';
 
+import {
+  type AgentSessionsSyncPlan,
+  type ConversationSyncPlan,
+  executeSyncPlan,
+  buildSyncPlan,
+  type SessionsSyncPlan,
+  type SyncDb,
+} from './sync-user-data.core';
 import { type EnvConfig, type EnvName, syncConfig } from './sync.config';
 
 // ─── Terminal UI ──────────────────────────────────────────────────────────────
@@ -207,11 +216,7 @@ function makeDb(url: string) {
   return { db: drizzle(pool, { schema }), pool };
 }
 
-async function resolveUser(
-  db: ReturnType<typeof drizzle>,
-  telegramId: string,
-  envLabel: string,
-): Promise<string | null> {
+async function resolveUser(db: SyncDb, telegramId: string, envLabel: string): Promise<string | null> {
   const [account] = await db
     .select({ userId: schema.userAccounts.userId })
     .from(schema.userAccounts)
@@ -220,176 +225,9 @@ async function resolveUser(
   return account?.userId ?? null;
 }
 
-// ─── Preview builders ─────────────────────────────────────────────────────────
-
-interface ConversationPreview {
-  sourceTotal: number;
-  toInsert: (typeof schema.conversationTurns.$inferSelect)[];
-  alreadySynced: number;
-}
-
-async function buildConversationPreview(
-  srcDb: ReturnType<typeof drizzle>,
-  tgtDb: ReturnType<typeof drizzle>,
-  sourceUserId: string,
-  targetUserId: string,
-): Promise<ConversationPreview> {
-  const sourceTurns = await srcDb
-    .select()
-    .from(schema.conversationTurns)
-    .where(eq(schema.conversationTurns.userId, sourceUserId))
-    .orderBy(schema.conversationTurns.createdAt);
-
-  const existingIds = await tgtDb
-    .select({ id: schema.conversationTurns.id })
-    .from(schema.conversationTurns)
-    .where(eq(schema.conversationTurns.userId, targetUserId));
-
-  const existingIdSet = new Set(existingIds.map(r => r.id));
-  const toInsert = sourceTurns.filter(t => !existingIdSet.has(t.id));
-
-  return {
-    sourceTotal: sourceTurns.length,
-    toInsert,
-    alreadySynced: sourceTurns.length - toInsert.length,
-  };
-}
-
-interface SessionExerciseDetail {
-  sessionExercise: typeof schema.sessionExercises.$inferSelect;
-  exerciseName: string;
-  sets: (typeof schema.sessionSets.$inferSelect)[];
-}
-
-interface SessionDetail {
-  session: typeof schema.workoutSessions.$inferSelect & { planId: string | null };
-  exercises: SessionExerciseDetail[];
-}
-
-interface SessionsPreview {
-  sourceTotal: number;
-  sessionsToInsert: (typeof schema.workoutSessions.$inferSelect & { planId: string | null })[];
-  alreadySynced: number;
-  exerciseCount: number;
-  setCount: number;
-  sourceExercises: (typeof schema.sessionExercises.$inferSelect)[];
-  sourceSets: (typeof schema.sessionSets.$inferSelect)[];
-  sessionDetails: SessionDetail[];
-}
-
-async function buildSessionsPreview(
-  srcDb: ReturnType<typeof drizzle>,
-  tgtDb: ReturnType<typeof drizzle>,
-  sourceUserId: string,
-  targetUserId: string,
-): Promise<SessionsPreview> {
-  const sourceSessions = await srcDb
-    .select()
-    .from(schema.workoutSessions)
-    .where(eq(schema.workoutSessions.userId, sourceUserId))
-    .orderBy(schema.workoutSessions.createdAt);
-
-  const existingSessionIds = await tgtDb
-    .select({ id: schema.workoutSessions.id })
-    .from(schema.workoutSessions)
-    .where(eq(schema.workoutSessions.userId, targetUserId));
-
-  const existingSessionIdSet = new Set(existingSessionIds.map(r => r.id));
-
-  const allPlanIds = [...new Set(sourceSessions.map(s => s.planId).filter(Boolean))] as string[];
-  let presentPlanIds = new Set<string>();
-
-  if (allPlanIds.length > 0) {
-    const targetPlans = await tgtDb
-      .select({ id: schema.workoutPlans.id })
-      .from(schema.workoutPlans)
-      .where(inArray(schema.workoutPlans.id, allPlanIds));
-    presentPlanIds = new Set(targetPlans.map(p => p.id));
-  }
-
-  const sessionsToInsert = sourceSessions
-    .filter(s => !existingSessionIdSet.has(s.id))
-    .map(s => ({
-      ...s,
-      userId: targetUserId,
-      planId: s.planId && presentPlanIds.has(s.planId) ? s.planId : null,
-    }));
-
-  let sourceExercises: (typeof schema.sessionExercises.$inferSelect)[] = [];
-  let sourceSets: (typeof schema.sessionSets.$inferSelect)[] = [];
-
-  if (sessionsToInsert.length > 0) {
-    const sessionIds = sessionsToInsert.map(s => s.id);
-    sourceExercises = await srcDb
-      .select()
-      .from(schema.sessionExercises)
-      .where(inArray(schema.sessionExercises.sessionId, sessionIds));
-
-    if (sourceExercises.length > 0) {
-      sourceSets = await srcDb
-        .select()
-        .from(schema.sessionSets)
-        .where(
-          inArray(
-            schema.sessionSets.sessionExerciseId,
-            sourceExercises.map(e => e.id),
-          ),
-        );
-    }
-  }
-
-  // Fetch exercise names for preview
-  const exerciseIds = [...new Set(sourceExercises.map(e => e.exerciseId))];
-  const exerciseNames = new Map<string, string>();
-  if (exerciseIds.length > 0) {
-    const rows = await srcDb
-      .select({ id: schema.exercises.id, name: schema.exercises.name })
-      .from(schema.exercises)
-      .where(inArray(schema.exercises.id, exerciseIds));
-    for (const r of rows) exerciseNames.set(r.id, r.name);
-  }
-
-  // Build per-session detail structure for preview display
-  const setsByExercise = new Map<string, (typeof schema.sessionSets.$inferSelect)[]>();
-  for (const s of sourceSets) {
-    const arr = setsByExercise.get(s.sessionExerciseId) ?? [];
-    arr.push(s);
-    setsByExercise.set(s.sessionExerciseId, arr);
-  }
-
-  const exercisesBySession = new Map<string, (typeof schema.sessionExercises.$inferSelect)[]>();
-  for (const e of sourceExercises) {
-    const arr = exercisesBySession.get(e.sessionId) ?? [];
-    arr.push(e);
-    exercisesBySession.set(e.sessionId, arr);
-  }
-
-  const sessionDetails: SessionDetail[] = sessionsToInsert.map(s => ({
-    session: s,
-    exercises: (exercisesBySession.get(s.id) ?? [])
-      .sort((a, b) => a.orderIndex - b.orderIndex)
-      .map(se => ({
-        sessionExercise: se,
-        exerciseName: exerciseNames.get(se.exerciseId) ?? `exercise#${se.exerciseId}`,
-        sets: (setsByExercise.get(se.id) ?? []).sort((a, b) => a.setNumber - b.setNumber),
-      })),
-  }));
-
-  return {
-    sourceTotal: sourceSessions.length,
-    sessionsToInsert,
-    alreadySynced: sourceSessions.length - sessionsToInsert.length,
-    exerciseCount: sourceExercises.length,
-    setCount: sourceSets.length,
-    sourceExercises,
-    sourceSets,
-    sessionDetails,
-  };
-}
-
 // ─── Display preview ──────────────────────────────────────────────────────────
 
-function displayConversationPreview(preview: ConversationPreview) {
+function displayConversationPreview(preview: ConversationSyncPlan) {
   header('Conversation history preview');
 
   if (preview.toInsert.length === 0) {
@@ -408,15 +246,31 @@ function displayConversationPreview(preview: ConversationPreview) {
     info('Date range', `${fmt(first.createdAt)} → ${fmt(last.createdAt)}`);
   }
 
-  // Group by phase
-  const byPhase = new Map<string, number>();
+  const byMode = new Map<string, number>();
   for (const t of preview.toInsert) {
-    byPhase.set(t.phase, (byPhase.get(t.phase) ?? 0) + 1);
+    byMode.set(t.mode, (byMode.get(t.mode) ?? 0) + 1);
   }
-  info('By phase', [...byPhase.entries()].map(([p, n]) => `${p}:${c.green}${n}${c.reset}`).join('  '));
+  info('By mode', [...byMode.entries()].map(([m, n]) => `${m}:${c.green}${n}${c.reset}`).join('  '));
 }
 
-function displaySessionsPreview(preview: SessionsPreview) {
+function displayAgentSessionsPreview(preview: AgentSessionsSyncPlan) {
+  header('Agent sessions preview');
+
+  if (preview.skippedOpen > 0) {
+    info(
+      'Open in source',
+      `${c.dim}${preview.skippedOpen} (never copied: its SDK session file stays in the source)${c.reset}`,
+    );
+  }
+  if (preview.toInsert.length === 0) {
+    noop(`All ${preview.sourceTotal - preview.skippedOpen} closed sessions already synced — nothing to transfer`);
+    return;
+  }
+  info('Already in target', `${c.dim}${preview.alreadySynced}${c.reset} ${c.dim}(will skip)${c.reset}`);
+  info('Will transfer', `${c.green}${preview.toInsert.length} closed sessions${c.reset}`);
+}
+
+function displaySessionsPreview(preview: SessionsSyncPlan) {
   header('Workout sessions preview');
 
   if (preview.sessionsToInsert.length === 0) {
@@ -484,36 +338,6 @@ function fmt(date: Date | null | undefined): string {
   return date.toISOString().replace('T', ' ').slice(0, 16);
 }
 
-// ─── Execute sync ─────────────────────────────────────────────────────────────
-
-async function executeConversationSync(
-  tgtDb: ReturnType<typeof drizzle>,
-  preview: ConversationPreview,
-  targetUserId: string,
-): Promise<void> {
-  if (preview.toInsert.length === 0) return;
-  const rows = preview.toInsert.map(t => ({ ...t, userId: targetUserId }));
-  await tgtDb.insert(schema.conversationTurns).values(rows);
-  success(`Inserted ${rows.length} conversation turns`);
-}
-
-async function executeSessionsSync(tgtDb: ReturnType<typeof drizzle>, preview: SessionsPreview): Promise<void> {
-  if (preview.sessionsToInsert.length === 0) return;
-
-  await tgtDb.insert(schema.workoutSessions).values(preview.sessionsToInsert);
-  success(`Inserted ${preview.sessionsToInsert.length} workout sessions`);
-
-  if (preview.sourceExercises.length > 0) {
-    await tgtDb.insert(schema.sessionExercises).values(preview.sourceExercises);
-    success(`Inserted ${preview.sourceExercises.length} session exercises`);
-  }
-
-  if (preview.sourceSets.length > 0) {
-    await tgtDb.insert(schema.sessionSets).values(preview.sourceSets);
-    success(`Inserted ${preview.sourceSets.length} session sets`);
-  }
-}
-
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 async function run(): Promise<void> {
@@ -541,17 +365,7 @@ async function run(): Promise<void> {
   separator();
   print(`  ${c.bold}Direction:${c.reset} ${c.cyan}${srcCfg.label}${c.reset} → ${c.green}${tgtCfg.label}${c.reset}`);
 
-  // ── Step 2: choose what to sync ────────────────────────────────────────────
-  const syncWhat = await askChoice<'all' | 'sessions' | 'conversation'>('What to sync?', [
-    { key: '1', label: 'Everything (sessions + conversation)', value: 'all' },
-    { key: '2', label: 'Workout sessions only', value: 'sessions' },
-    { key: '3', label: 'Conversation history only', value: 'conversation' },
-  ]);
-
-  const doSessions = syncWhat === 'all' || syncWhat === 'sessions';
-  const doConversation = syncWhat === 'all' || syncWhat === 'conversation';
-
-  // ── Step 3: open tunnels + connect ────────────────────────────────────────
+  // ── Step 2: open tunnels + connect ────────────────────────────────────────
   header('Connecting to databases…');
 
   let srcConn: ReturnType<typeof makeDb>;
@@ -599,26 +413,19 @@ async function run(): Promise<void> {
   }
   success(`Target user resolved: ${c.dim}${targetUserId.slice(0, 8)}…${c.reset}`);
 
-  // ── Step 4: build and display preview ─────────────────────────────────────
+  // ── Step 3: build and display the plan ─────────────────────────────────────
   header('Analyzing differences…');
 
-  let convPreview: ConversationPreview | null = null;
-  let sessPreview: SessionsPreview | null = null;
+  const plan = await buildSyncPlan(srcConn.db, tgtConn.db, sourceUserId, targetUserId);
+  displaySessionsPreview(plan.sessions);
+  displayAgentSessionsPreview(plan.agentSessions);
+  displayConversationPreview(plan.conversation);
 
-  if (doConversation) {
-    convPreview = await buildConversationPreview(srcConn.db, tgtConn.db, sourceUserId, targetUserId);
-    displayConversationPreview(convPreview);
-  }
-
-  if (doSessions) {
-    sessPreview = await buildSessionsPreview(srcConn.db, tgtConn.db, sourceUserId, targetUserId);
-    displaySessionsPreview(sessPreview);
-  }
-
-  // ── Step 5: check if there's anything to do ────────────────────────────────
+  // ── Step 4: check if there's anything to do ────────────────────────────────
   const nothingToDo =
-    (convPreview === null || convPreview.toInsert.length === 0) &&
-    (sessPreview === null || sessPreview.sessionsToInsert.length === 0);
+    plan.conversation.toInsert.length === 0 &&
+    plan.sessions.sessionsToInsert.length === 0 &&
+    plan.agentSessions.toInsert.length === 0;
 
   if (nothingToDo) {
     print('');
@@ -628,7 +435,7 @@ async function run(): Promise<void> {
     return;
   }
 
-  // ── Step 6: confirm ────────────────────────────────────────────────────────
+  // ── Step 5: confirm ────────────────────────────────────────────────────────
   separator();
   const ok = await confirm(`Proceed with sync to ${c.green}${tgtCfg.label}${c.reset}?`);
 
@@ -638,11 +445,15 @@ async function run(): Promise<void> {
     return;
   }
 
-  // ── Step 7: execute ────────────────────────────────────────────────────────
+  // ── Step 6: execute ────────────────────────────────────────────────────────
   header('Syncing…');
 
-  if (convPreview) await executeConversationSync(tgtConn.db, convPreview, targetUserId);
-  if (sessPreview) await executeSessionsSync(tgtConn.db, sessPreview);
+  await executeSyncPlan(tgtConn.db, plan, targetUserId);
+  success(
+    `Inserted ${plan.sessions.sessionsToInsert.length} workout sessions (${plan.sessions.sourceExercises.length} exercises, ` +
+      `${plan.sessions.sourceSets.length} sets), ${plan.agentSessions.toInsert.length} agent sessions, ` +
+      `${plan.conversation.toInsert.length} conversation turns`,
+  );
 
   print('');
   separator();

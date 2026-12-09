@@ -192,27 +192,20 @@ describe('API Key Authentication Middleware – integration', () => {
   });
 
   describe('Multiple endpoints protection', () => {
+    // Each with a body valid for the endpoint, so the key check (a preHandler, after validation) is what answers.
+    // claude-runtime-r1 T8b: /chat names the sender by telegramId.
     const endpoints = [
-      { method: 'POST' as const, url: '/api/bot/user' },
-      { method: 'GET' as const, url: '/api/bot/user/550e8400-e29b-41d4-a716-446655440000' },
-      { method: 'POST' as const, url: '/api/bot/chat' },
+      {
+        method: 'POST' as const,
+        url: '/api/bot/user',
+        payload: { provider: 'telegram', providerUserId: `test_${Date.now()}_${Math.random()}` },
+      },
+      { method: 'POST' as const, url: '/api/bot/chat', payload: { telegramId: 4242, message: 'test message' } },
     ];
 
-    endpoints.forEach(({ method, url }) => {
+    endpoints.forEach(({ method, url, payload }) => {
       it(`should protect ${method} ${url} endpoint`, async () => {
-        const res = await app.inject({
-          method,
-          url,
-          payload:
-            method === 'POST'
-              ? {
-                  provider: 'telegram',
-                  providerUserId: `test_${Date.now()}_${Math.random()}`,
-                  userId: '550e8400-e29b-41d4-a716-446655440000',
-                  message: 'test message',
-                }
-              : undefined,
-        });
+        const res = await app.inject({ method, url, payload });
 
         // Should require authentication
         expect([401, 403]).toContain(res.statusCode);
@@ -224,32 +217,11 @@ describe('API Key Authentication Middleware – integration', () => {
     const publicEndpoints = [
       { method: 'GET' as const, url: '/health' },
       { method: 'GET' as const, url: '/docs/json' },
-      { method: 'GET' as const, url: '/test' },
-      { method: 'GET' as const, url: '/test-config' },
-      { method: 'GET' as const, url: '/test-di' },
-      { method: 'GET' as const, url: '/test-user' },
-      { method: 'POST' as const, url: '/test-parser' },
-      { method: 'POST' as const, url: '/test-llm' },
-      { method: 'POST' as const, url: '/test-save-mock' },
-      { method: 'POST' as const, url: '/test-profile-save' },
-      { method: 'POST' as const, url: '/test-parser-mock' },
-      { method: 'POST' as const, url: '/test-registration-flow' },
     ];
 
     publicEndpoints.forEach(({ method, url }) => {
       it(`should allow ${method} ${url} without api key`, async () => {
-        const res = await app.inject({
-          method,
-          url,
-          payload:
-            method === 'POST'
-              ? {
-                  message: 'test',
-                  userId: 'test-user',
-                  mockParsedData: {},
-                }
-              : undefined,
-        });
+        const res = await app.inject({ method, url });
 
         // Should not return auth errors
         expect(res.statusCode).not.toBe(401);

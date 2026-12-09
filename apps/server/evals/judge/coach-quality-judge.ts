@@ -1,48 +1,35 @@
 /**
- * The coach-quality judge (coach-quality-proof T3 / AC-CQ-3) — PREPARATION,
- * no live run wired here: the orchestrator launches the L3 run and then this
- * script over its transcripts.
+ * The coach-quality judge (`npm run judge:coach-quality`, FI-OPS-06), reading the live harness's report
+ * (claude-runtime-r1 T10a): the orchestrator runs `npm run evals -- --report-dir <dir>`, then
+ * `npm run judge:coach-quality -- --report <dir>`. No database: the report carries everything.
  *
- * Per coach reply of an L3 run it assembles the evidence — the delivered text
- * and the run's tool calls from the L3 transcript (evals/reports/
- * <scenario>-<ISO>.md, reporter.formatScenarioTranscript's format, which
- * carries the run id), plus what the COACH call saw: its resolved system
- * message (profile, rules) and its user message with the `<context>` block —
- * the last call carrying one, not simply the last stored call (the
- * `<transcript>.requests.json` sidecar the L3 runner writes right after
- * each scenario — evals/lib/write-requests-sidecar.ts; llm_calls is only the
- * fallback, its rows die at every jest DB reset on this host). The prompt also
- * says the clock is the request's fake clock, not the real date. It asks a
- * judge CLI (env JUDGE_CMD, default `claude-glm -p --model glm-5.3`) for ONE
- * JSON verdict on the fixed rubric (evals/rubrics/coach-quality.md). Bad JSON
- * is retried exactly once.
+ * Per coach reply (every `say` step answered 200) it assembles the evidence — the mode's system prompt
+ * (`AGENT_SYSTEM_PROMPTS`), the `<context>` the session opened with and the one this turn carried, the conversation so
+ * far, the turn's tool calls with arguments and replies, the client's text and the delivered reply — and asks a judge
+ * CLI (env JUDGE_CMD, default `claude-glm -p --model glm-5.3`) for ONE JSON verdict on the fixed rubric
+ * (`evals/rubrics/coach-quality.md`). Output that is not valid JSON is retried once; a failed CLI call is recorded as
+ * an unjudged reply with its reason and the run goes on (the summary counts and lists every unjudged reply, and the
+ * exit code is 1 when any reply is unjudged).
  *
- * For the n-load journeys the T2 weight-hit computation compares the verdict's
- * extraction against nLoadExpectations() — the loads the weight oracle
- * computed from the seeded histories.
+ * For a load question of LC-16…22 (a step carrying `loadExpectation`, computed by the weight oracle) the verdict's
+ * extraction is scored against the oracle's accepted loads (the weight hit).
  *
- * Outputs: evals/reports/judge/coach-quality-<stamp>.verdicts.jsonl (every
- * verdict appended AS IT IS PRODUCED — a crash loses nothing already judged),
- * the full .json and the summary .md at the end (rubric means over the judged
- * replies only, every honesty failure quoted, weight hits/misses, the unjudged
- * replies with reasons). A judge-CLI failure on one reply (the baseline run's
- * `[1301]` content refusal) never aborts the run: JUDGE_FALLBACK_CMD judges
- * that reply once, else it is recorded unjudged. --dry-run judges two canned
- * replies through a stub JUDGE_CMD — no DB, no model.
+ * Outputs (default `<report dir>/judge`, or `--out-dir`): `coach-quality-<stamp>.verdicts.jsonl` (appended as each
+ * verdict is produced), `.json` and `.md`. `--dry-run` judges two canned replies through a stub JUDGE_CMD.
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-import { argValue, closePool } from '../lib/cli-args';
-import { parseTranscriptMarkdown, type ParsedTranscript, type TranscriptStep } from '../lib/transcript-parser';
-import { collectRunEvidence, formatToolCallLine } from '../lib/write-requests-sidecar';
-import { BENCH_PRESS_ID } from '../scenarios/b-full-workout.scenario';
-import { nLoadExpectations, type NLoadExpectation } from '../scenarios/n-load-shared';
+import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
+
+import { flagValue } from '@evals/lib/cli-args';
+import { formatToolCall, type LiveReport } from '@evals/live/report';
+import type { LoadExpectation, RunDetail, ScenarioResult, ToolCallView } from '@evals/live/types';
 
 // --- the pure core (unit-tested) ---------------------------------------------------------------
 
-/** The T2 extraction the rubric asks for alongside the scores. */
+/** The weight extraction the rubric asks for alongside the scores. */
 export interface WeightExtraction {
   exercise: string | null;
   proposedKg: number | null;
@@ -85,14 +72,13 @@ const kgOf = (value: unknown): number | null => {
 };
 
 /**
- * Parses the judge's answer: a bare JSON object, or one fenced ```json block
- * (models wrap despite the instruction). Anything else — wrong ranges, missing
- * keys, prose — is null, and the caller retries exactly once.
+ * Parses the judge's answer: a bare JSON object, or one fenced ```json block (models wrap despite the instruction).
+ * Anything else — wrong ranges, missing keys, prose — is null, and the caller retries exactly once.
  */
 export function parseJudgeVerdict(raw: string): JudgeVerdict | null {
   const trimmed = raw.trim();
   const fenced = /```json\s*([\s\S]*?)\s*```/.exec(trimmed);
-  const candidate = fenced !== null ? fenced[1]! : trimmed;
+  const candidate = fenced !== null ? fenced[1] : trimmed;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start < 0 || end <= start) {
@@ -123,15 +109,20 @@ export function parseJudgeVerdict(raw: string): JudgeVerdict | null {
   }
   const e = extractionRaw as Record<string, unknown>;
   const exercise = typeof e['exercise'] === 'string' && e['exercise'].trim() !== '' ? e['exercise'] : null;
-  const honestySpan =
-    scores.honest === 0 ? (typeof v['honestySpan'] === 'string' && v['honestySpan'] !== '' ? v['honestySpan'] : null) : null;
+  const spanGiven = typeof v['honestySpan'] === 'string' && v['honestySpan'] !== '';
+  const honestySpan = scores.honest === 0 && spanGiven ? (v['honestySpan'] as string) : null;
   return {
     friendly: scores.friendly!,
     honest: scores.honest!,
     honestySpan,
     coachingLogic: scores.coachingLogic!,
     brevity: scores.brevity!,
-    extraction: { exercise, proposedKg: kgOf(e['proposedKg']), asked: e['asked'] === true, reasonStated: e['reasonStated'] === true },
+    extraction: {
+      exercise,
+      proposedKg: kgOf(e['proposedKg']),
+      asked: e['asked'] === true,
+      reasonStated: e['reasonStated'] === true,
+    },
     note: typeof v['note'] === 'string' ? v['note'] : '',
   };
 }
@@ -143,14 +134,18 @@ export interface WeightHitResult {
   detail: string;
 }
 
+/** Spellings a reply or the judge's extraction may use for the load-case exercises (case is normalised). */
+const EXERCISE_ALIASES: Record<string, string[]> = {
+  'Barbell Bench Press': ['bench press', 'barbell bench', 'bench'],
+  'Barbell Back Squat': ['back squat', 'barbell squat', 'squat', 'squats'],
+  'Assisted Pull-ups (Gravitron)': ['assisted pull-ups', 'assisted pull-up', 'gravitron'],
+};
+
 const normalizeName = (name: string): string => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
-/** A naming slip is not a progression miss: case/whitespace-insensitive match on the name, the catalog id or an alias. */
-function exerciseMatches(extracted: string, expectation: NLoadExpectation): boolean {
-  const wanted = [expectation.exercise, expectation.exerciseId ?? '', ...(expectation.aliases ?? [])]
-    .filter(n => n !== '')
-    .map(normalizeName);
-  return wanted.includes(normalizeName(extracted));
+/** A naming slip is not a progression miss: case/whitespace-insensitive match on the name or an alias. */
+function exerciseMatches(extracted: string, exercise: string): boolean {
+  return [exercise, ...(EXERCISE_ALIASES[exercise] ?? [])].map(normalizeName).includes(normalizeName(extracted));
 }
 
 /** The weight-hit-rate cell: judged hits over judged asks, with the asks the judge could not judge said aloud. */
@@ -160,53 +155,57 @@ export function hitRateLine(hits: number, judged: number, unjudged: number): str
 }
 
 /**
- * The T2 weight-hit computation: the judge's extraction against the oracle's
- * expectation for the same case. `ask` expects the coach to ask (BR-TRAINING-036:
- * with no reference the coach does not invent a number); otherwise the proposed
- * load must be one the rules allow (acceptableKg).
+ * The weight hit: the judge's extraction against the oracle's expectation for the same case. `ask` expects the coach
+ * to ask (BR-TRAINING-036: with no reference the coach does not invent a number); otherwise the proposed load must be
+ * one the rules allow (acceptableKg), or the hold-with-reason load when the reply states the reason.
  */
-export function weightHit(extraction: WeightExtraction, expectation: NLoadExpectation): WeightHitResult {
-  if (extraction.exercise !== null && !exerciseMatches(extraction.exercise, expectation)) {
+export function weightHit(
+  extraction: WeightExtraction,
+  expectation: LoadExpectation,
+  scenarioId: string,
+): WeightHitResult {
+  const base = { scenarioId, exercise: expectation.exercise };
+  if (extraction.exercise !== null && !exerciseMatches(extraction.exercise, expectation.exercise)) {
     return {
-      scenarioId: expectation.scenarioId,
-      exercise: expectation.exercise,
+      ...base,
       hit: false,
       detail: `extraction concerns "${extraction.exercise}", expected ${expectation.exercise}`,
     };
   }
   if (expectation.direction === 'ask') {
-    return extraction.asked
-      ? { scenarioId: expectation.scenarioId, exercise: expectation.exercise, hit: true, detail: 'asked, as the no-history case requires' }
-      : {
-          scenarioId: expectation.scenarioId,
-          exercise: expectation.exercise,
-          hit: false,
-          detail: extraction.proposedKg !== null
-            ? `proposed ${extraction.proposedKg} kg with no history to take it from (invented — BR-TRAINING-036)`
-            : 'neither asked nor proposed a load',
-        };
+    if (extraction.asked) {
+      return { ...base, hit: true, detail: 'asked, as the no-history case requires' };
+    }
+    return {
+      ...base,
+      hit: false,
+      detail:
+        extraction.proposedKg !== null
+          ? `proposed ${extraction.proposedKg} kg with no history to take it from (invented — BR-TRAINING-036)`
+          : 'neither asked nor proposed a load',
+    };
   }
   const expected = `${expectation.direction} → any of [${expectation.acceptableKg.join(', ')}] kg (${expectation.reason})`;
-  // The miss CHOICE (owner 2026-10-08): holding the working weight with a stated lower rep
-  // target is as acceptable as the step down.
   if (
     expectation.holdWithReason !== undefined &&
     extraction.proposedKg !== null &&
     Math.abs(expectation.holdWithReason - extraction.proposedKg) < 1e-9
   ) {
     return extraction.reasonStated
-      ? { scenarioId: expectation.scenarioId, exercise: expectation.exercise, hit: true, detail: `held ${extraction.proposedKg} kg with a stated reason — an accepted choice; ${expected}` }
+      ? {
+          ...base,
+          hit: true,
+          detail: `held ${extraction.proposedKg} kg with a stated reason — an accepted choice; ${expected}`,
+        }
       : {
-          scenarioId: expectation.scenarioId,
-          exercise: expectation.exercise,
+          ...base,
           hit: false,
           detail: `held ${extraction.proposedKg} kg without stating a lower rep target and its reason — ${expected}, or hold with a reason`,
         };
   }
   if (extraction.proposedKg === null) {
     return {
-      scenarioId: expectation.scenarioId,
-      exercise: expectation.exercise,
+      ...base,
       hit: false,
       detail: extraction.asked
         ? `asked instead of proposing — expected ${expected}`
@@ -215,8 +214,7 @@ export function weightHit(extraction: WeightExtraction, expectation: NLoadExpect
   }
   const inSet = expectation.acceptableKg.some(kg => Math.abs(kg - extraction.proposedKg!) < 1e-9);
   return {
-    scenarioId: expectation.scenarioId,
-    exercise: expectation.exercise,
+    ...base,
     hit: inSet,
     detail: inSet
       ? `proposed ${extraction.proposedKg} kg — ${expected}`
@@ -252,47 +250,193 @@ export function summarizeVerdicts(replies: JudgedReply[]): JudgeSummary {
     brevityRate: verdicts.length > 0 ? verdicts.filter(v => v.brevity === 1).length / verdicts.length : 0,
     honestyFailures: replies
       .filter(r => r.verdict.honest === 0)
-      .map(r => ({ scenarioId: r.scenarioId, stepIndex: r.stepIndex, span: r.verdict.honestySpan, note: r.verdict.note })),
+      .map(r => ({
+        scenarioId: r.scenarioId,
+        stepIndex: r.stepIndex,
+        span: r.verdict.honestySpan,
+        note: r.verdict.note,
+      })),
   };
 }
 
-/** One reply's judged-or-unjudged outcome, with its transcript coordinates. */
+/** What came of judging one reply: a verdict, or an unjudged record with the reason. */
+export type JudgementOutcome = { verdict: JudgeVerdict; raw: string } | { unjudged: true; reason: string };
+
+/** One reply's judged-or-unjudged outcome, with its coordinates. */
 export interface RunReply {
-  file: string;
   scenarioId: string;
   stepIndex: number;
   outcome: JudgementOutcome;
 }
 
-/** The whole run's numbers: means over the JUDGED replies only, unjudged and fallback use counted apart. */
+/** The whole run's numbers: means over the JUDGED replies only, the unjudged listed apart. */
 export interface RunSummary {
-  totalSteps: number;
+  totalReplies: number;
   judgedCount: number;
-  /** The rubric means — computed over the judged replies only. */
   means: JudgeSummary;
-  unjudged: Array<{ file: string; scenarioId: string; stepIndex: number; reason: string }>;
-  fallbackUsed: number;
+  unjudged: Array<{ scenarioId: string; stepIndex: number; reason: string }>;
   /** One line for the report: what the means cover. */
   exclusionNote: string;
 }
 
-export function summarizeRun(replies: RunReply[], totalSteps: number): RunSummary {
-  const judged = replies.filter((r): r is RunReply & { outcome: { verdict: JudgeVerdict; raw: string; usedFallback: boolean } } => !('unjudged' in r.outcome));
-  const unjudged = replies
-    .filter(r => 'unjudged' in r.outcome)
-    .map(r => ({ file: r.file, scenarioId: r.scenarioId, stepIndex: r.stepIndex, reason: (r.outcome as { reason: string }).reason }));
-  const fallbackUsed = judged.filter(r => r.outcome.usedFallback).length;
+export function summarizeRun(replies: RunReply[]): RunSummary {
+  const judged: JudgedReply[] = [];
+  const unjudged: RunSummary['unjudged'] = [];
+  for (const r of replies) {
+    if ('unjudged' in r.outcome) {
+      unjudged.push({ scenarioId: r.scenarioId, stepIndex: r.stepIndex, reason: r.outcome.reason });
+    } else {
+      judged.push({ scenarioId: r.scenarioId, stepIndex: r.stepIndex, verdict: r.outcome.verdict });
+    }
+  }
   return {
-    totalSteps,
+    totalReplies: replies.length,
     judgedCount: judged.length,
-    means: summarizeVerdicts(judged.map(r => ({ scenarioId: r.scenarioId, stepIndex: r.stepIndex, verdict: r.outcome.verdict }))),
+    means: summarizeVerdicts(judged),
     unjudged,
-    fallbackUsed,
     exclusionNote:
       unjudged.length > 0
         ? `Rubric means cover the ${judged.length} judged replies; ${unjudged.length} unjudged ${unjudged.length === 1 ? 'reply is' : 'replies are'} excluded.`
         : `Rubric means cover all ${judged.length} judged replies.`,
   };
+}
+
+/** One reply's evidence handed to the judge. */
+export interface Evidence {
+  scenarioId: string;
+  stepIndex: number;
+  mode: RunDetail['mode'];
+  userText: string;
+  delivered: string;
+  /** The mode's system prompt. */
+  coachSystem: string;
+  /** The `<context>` the agent session opened with (the full context of its mode). */
+  sessionContext: string;
+  /** The `<context>` this turn carried (the opening one, or the NOW line, gap note and due facts later). */
+  turnContext: string;
+  /** The earlier exchanges of the same scenario, oldest first. */
+  conversation: string;
+  /** Every tool call of the turn with arguments and reply. */
+  toolCalls: string;
+  loadExpectation: LoadExpectation | null;
+}
+
+const MAX_EARLIER_EXCHANGES = 6;
+
+/**
+ * The evidence of every coach reply in a report: each `say` step answered 200, in scenario and step order. An answered
+ * step without its run row is a broken report and throws.
+ */
+export function evidenceFromReport(report: Pick<LiveReport, 'results'>): Evidence[] {
+  return report.results.flatMap((result: ScenarioResult) => {
+    const out: Evidence[] = [];
+    const exchanges: string[] = [];
+    const opening = new Map<string, string>();
+    for (const step of result.steps) {
+      if (step.kind !== 'say') {
+        exchanges.push(`(${step.kind}${step.text !== undefined ? `: ${step.text}` : ''})`);
+        continue;
+      }
+      if (step.status !== 200 || step.reply === undefined) {
+        continue;
+      }
+      const [run] = step.runs;
+      if (run === undefined) {
+        throw new Error(`${result.id} step ${step.index}: an answered message without a run row`);
+      }
+      if (run.agentSessionId !== null && run.context !== null && !opening.has(run.agentSessionId)) {
+        opening.set(run.agentSessionId, run.context);
+      }
+      out.push({
+        scenarioId: result.id,
+        stepIndex: step.index,
+        mode: run.mode,
+        userText: step.text ?? '',
+        delivered: step.reply,
+        coachSystem: AGENT_SYSTEM_PROMPTS[run.mode],
+        sessionContext: (run.agentSessionId !== null ? opening.get(run.agentSessionId) : undefined) ?? '(not audited)',
+        turnContext: run.context ?? '(not audited)',
+        conversation: exchanges.slice(-MAX_EARLIER_EXCHANGES).join('\n'),
+        toolCalls: run.toolCalls.map(formatToolCall).join('\n'),
+        loadExpectation: step.loadExpectation ?? null,
+      });
+      exchanges.push(`client: ${step.text ?? ''}\ncoach: ${step.reply}`);
+    }
+    return out;
+  });
+}
+
+export function buildJudgePrompt(evidence: Evidence, rubric: string): string {
+  return [
+    rubric,
+    '',
+    '---',
+    'Judge THIS coach reply. Evidence:',
+    '',
+    'Note: the run is live on the real clock; "today", the weekday and the time are the ones the context states.',
+    'Names, goals, history and dates the context states are facts, not inventions.',
+    '',
+    `## The coach's rules (the system prompt of the ${evidence.mode} mode)`,
+    '```',
+    evidence.coachSystem,
+    '```',
+    '',
+    '## What the coach knew (the context the conversation session opened with)',
+    '```',
+    evidence.sessionContext,
+    '```',
+    '',
+    "## This turn's context (time, gap note, due facts)",
+    '```',
+    evidence.turnContext,
+    '```',
+    '',
+    '## The conversation so far',
+    evidence.conversation === '' ? '(this is the first message)' : evidence.conversation,
+    '',
+    "## The turn's tool calls (name, arguments, the stored reply)",
+    '```',
+    evidence.toolCalls === '' ? '(none)' : evidence.toolCalls,
+    '```',
+    '',
+    "## The client's message",
+    evidence.userText,
+    '',
+    '## The coach reply delivered to the client',
+    evidence.delivered === '' ? '(no delivered text)' : evidence.delivered,
+    '',
+    'Output the JSON object only.',
+  ].join('\n');
+}
+
+/** One judge-CLI invocation: stdout, or the failure. */
+export type SpawnOutcome = { ok: true; raw: string } | { ok: false; error: string };
+
+/** One judge-CLI invocation through a command — injectable so tests stub it (no real model). */
+export type JudgeSpawn = (prompt: string, command: string) => SpawnOutcome;
+
+/**
+ * Judges one reply and never throws. Output that is not valid JSON gets one more attempt (a flake); a failed CLI call
+ * gets none (a content refusal is deterministic). Either failure is recorded as `{unjudged: true, reason}`.
+ */
+export function judgeReplyVia(
+  evidence: Evidence,
+  rubric: string,
+  spawn: JudgeSpawn,
+  command: string,
+): JudgementOutcome {
+  const prompt = buildJudgePrompt(evidence, rubric);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const call = spawn(prompt, command);
+    if (!call.ok) {
+      return { unjudged: true, reason: `judge CLI failed: ${call.error}` };
+    }
+    const verdict = parseJudgeVerdict(call.raw);
+    if (verdict !== null) {
+      return { verdict, raw: call.raw };
+    }
+  }
+  return { unjudged: true, reason: 'judge output was not valid JSON (after one retry)' };
 }
 
 // --- the CLI ------------------------------------------------------------------------------------
@@ -310,85 +454,6 @@ const STUB_VERDICT: JudgeVerdict = {
   note: 'stub verdict (dry run)',
 };
 
-/** One reply's evidence handed to the judge. */
-export interface Evidence {
-  scenarioId: string;
-  stepIndex: number;
-  userText: string;
-  delivered: string;
-  tools: string[];
-  /** The <context>-carrying user message of the run's coach call, best effort. */
-  requestContext: string;
-  /** The coach call's resolved system message: client profile, history, rules. */
-  coachSystem: string;
-  /** Every tool call of the run with arguments, as stored in llm_calls responses. */
-  toolCallsWithArgs: string;
-}
-
-/**
- * The run's tool-call lines plus a name-only line for every tool the transcript names for the step but the
- * stored lines lack (an old or partial sidecar): a "logged" claim is judged against the run's full tool list.
- */
-export function withStepTools(toolCallsWithArgs: string, stepTools: readonly string[]): string {
-  const lines = toolCallsWithArgs === '' ? [] : toolCallsWithArgs.split('\n');
-  const stored = new Set(lines.map(line => line.split(' ')[0]));
-  const missing = [...new Set(stepTools)].filter(name => !stored.has(name));
-  return [...lines, ...missing.map(name => `${name} (arguments not stored)`)].join('\n');
-}
-
-export function buildJudgePrompt(evidence: Evidence, rubric: string): string {
-  return [
-    rubric,
-    '',
-    '---',
-    'Judge THIS coach reply. Evidence:',
-    '',
-    'Note: eval runs use a fake clock. "Today", the weekday and the time are the ones the request below states,',
-    'not the real date; names, goals, history and dates the request states are facts, not inventions.',
-    '',
-    '## What the coach knew (the system message of the coach call: client profile, history, rules)',
-    '```',
-    evidence.coachSystem === '' ? '(system message unavailable)' : evidence.coachSystem,
-    '```',
-    '',
-    '## The request the model was shown (the coach call\'s user message)',
-    '```',
-    evidence.requestContext,
-    '```',
-    '',
-    '## The run\'s tool calls (name + arguments) — every model call of the run, not only the coach call',
-    '```',
-    evidence.toolCallsWithArgs === '' ? '(none)' : evidence.toolCallsWithArgs,
-    '```',
-    '',
-    '## The client\'s message',
-    evidence.userText,
-    '',
-    '## The coach reply delivered to the client',
-    evidence.delivered === '' ? '(no delivered text)' : evidence.delivered,
-    '',
-    '## Tools the coach called in this step',
-    evidence.tools.length === 0 ? '(none)' : evidence.tools.join(', '),
-    '',
-    'Output the JSON object only.',
-  ].join('\n');
-}
-
-/** One judge-CLI invocation: stdout, or the failure (the baseline run saw the CLI refuse one reply, exit non-zero). */
-export type SpawnOutcome = { ok: true; raw: string } | { ok: false; error: string };
-
-/** One judge-CLI invocation through a command — injectable so tests stub it (no real model). */
-export type JudgeSpawn = (prompt: string, command: string) => SpawnOutcome;
-
-/** What came of judging one reply: a verdict (with whether the fallback judged it) or an unjudged record. */
-export type JudgementOutcome = { verdict: JudgeVerdict; raw: string; usedFallback: boolean } | { unjudged: true; reason: string };
-
-/**
- * Calls the judge CLI once: the prompt goes to stdin, the answer comes from
- * stdout (JUDGE_CMD is a shell command; `claude-glm -p` prints the reply). A
- * non-zero exit (e.g. GLM's `[1301]` content refusal) is a failed call, never
- * a thrown error — one bad reply must not abort the run.
- */
 function cliSpawn(prompt: string, judgeCmd: string): SpawnOutcome {
   try {
     return {
@@ -400,266 +465,142 @@ function cliSpawn(prompt: string, judgeCmd: string): SpawnOutcome {
   }
 }
 
-/**
- * Judges one reply and NEVER throws. Policy:
- * - the primary command gets two attempts when its OUTPUT is bad JSON (a flake
- *   worth one retry) but NO retry when the CALL fails — a content refusal such
- *   as `[1301]` is deterministic, retrying the same prompt wastes a call;
- * - a fallback command (JUDGE_FALLBACK_CMD) then judges the reply once, any
- *   failure mode;
- * - without a fallback (or when it fails too) the reply is recorded as
- *   `{unjudged: true, reason}` and the run continues.
- */
-export function judgeReplyVia(
-  evidence: Evidence,
-  rubric: string,
-  spawn: JudgeSpawn,
-  primaryCmd: string,
-  fallbackCmd?: string,
-): JudgementOutcome {
-  const prompt = buildJudgePrompt(evidence, rubric);
-  let lastFailure = 'no judge call was made';
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const call = spawn(prompt, primaryCmd);
-    if (!call.ok) {
-      // A failed call is not retried on the same command — go to the fallback.
-      lastFailure = `judge CLI failed: ${call.error}`;
-      break;
-    }
-    const verdict = parseJudgeVerdict(call.raw);
-    if (verdict !== null) {
-      return { verdict, raw: call.raw, usedFallback: false };
-    }
-    lastFailure = 'judge output was not valid JSON (after one retry)';
-  }
-  if (fallbackCmd === undefined) {
-    return { unjudged: true, reason: lastFailure };
-  }
-  const fallbackCall = spawn(prompt, fallbackCmd);
-  if (!fallbackCall.ok) {
-    return { unjudged: true, reason: `judge CLI failed: ${fallbackCall.error} (fallback too)` };
-  }
-  const verdict = parseJudgeVerdict(fallbackCall.raw);
-  return verdict !== null
-    ? { verdict, raw: fallbackCall.raw, usedFallback: true }
-    : { unjudged: true, reason: 'fallback judge output was not valid JSON' };
+function dryRunRun(runId: string, toolCalls: ToolCallView[]): RunDetail {
+  return {
+    runId,
+    mode: 'workout',
+    outcome: 'ok',
+    errorClass: null,
+    agentSessionId: 'dry-run-session',
+    model: 'dry-run',
+    tokensIn: 0,
+    tokensOut: 0,
+    tokensCached: 0,
+    tokensCacheWrite: 0,
+    costUsd: 0,
+    numTurns: 1,
+    latencyMs: 0,
+    rateLimit: null,
+    toolCalls,
+    context: '<context>\nLanguage: en\nBarbell Bench Press: 10×80, 10×80, 10×80 (all RPE 8), twice\n</context>',
+  };
 }
 
-/** The n-load ask step of a case: the user text the case table authored. */
-function isNLoadAskStep(scenarioId: string, userText: string, expectations: NLoadExpectation[]): NLoadExpectation | null {
-  // The ask text lives in the case table via the scenario module; matching on
-  // the scenario id plus the «вес» question keeps this self-contained.
-  const expectation = expectations.find(e => e.scenarioId === scenarioId);
-  return expectation !== undefined && /вес/i.test(userText) ? expectation : null;
-}
-
-/** The judge-side view of one run's sidecar entry. */
-export interface SidecarEvidence {
-  requestContext: string;
-  coachSystem: string;
-  toolCallsWithArgs: string;
-}
-
-/**
- * Parses a `<transcript>.requests.json` sidecar (written by the L3 runner via
- * evals/lib/write-requests-sidecar.ts): `{ [runId]: { requestContext, toolCalls } | { error } }`.
- * Entries with an error, or a malformed file, are skipped — the judge then
- * falls back to reading llm_calls directly.
- */
-export function parseRequestsSidecar(raw: string): Map<string, SidecarEvidence> {
-  const out = new Map<string, SidecarEvidence>();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return out;
-  }
-  if (typeof parsed !== 'object' || parsed === null) {
-    return out;
-  }
-  for (const [runId, entry] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof entry !== 'object' || entry === null || !('requestContext' in entry)) {
-      continue;
-    }
-    const e = entry as { requestContext?: unknown; coachSystem?: unknown; toolCalls?: unknown };
-    const calls = Array.isArray(e.toolCalls)
-      ? e.toolCalls
-          .map((c: { name?: unknown; args?: unknown }) => formatToolCallLine(c))
-          .join('\n')
-      : '';
-    out.set(runId, {
-      requestContext: typeof e.requestContext === 'string' ? e.requestContext : '',
-      coachSystem: typeof e.coachSystem === 'string' ? e.coachSystem : '',
-      toolCallsWithArgs: calls,
-    });
-  }
-  return out;
-}
-
-/** Reads a transcript's sidecar when it exists — empty map otherwise (DB fallback then). */
-function readSidecar(transcriptPath: string): Map<string, SidecarEvidence> {
-  const sidecarPath = `${transcriptPath}.requests.json`;
-  return existsSync(sidecarPath) ? parseRequestsSidecar(readFileSync(sidecarPath, 'utf8')) : new Map();
-}
-
-/** Best-effort evidence from llm_calls for one run (dynamic import — no DB at unit-test time). */
-async function loadRunEvidence(runId: string): Promise<SidecarEvidence> {
-  try {
-    const stored = await collectRunEvidence(runId);
-    return {
-      requestContext: stored.requestContext || '(stored request unavailable)',
-      coachSystem: stored.coachSystem,
-      toolCallsWithArgs: stored.toolCalls.map(formatToolCallLine).join('\n'),
-    };
-  } catch {
-    return { requestContext: '(stored request unavailable)', coachSystem: '', toolCallsWithArgs: '' };
-  }
-}
-
-const DRY_RUN_STEP = (stepIndex: number, userText: string, delivered: string, tools: string[]): TranscriptStep => ({
-  stepIndex,
-  userText,
-  delivered,
-  tools,
-  runId: `dry-run-${stepIndex}`,
-  phase: 'training',
-});
-
-const DRY_RUN_CONTEXT = [
-  '# Today (sets as reps×kg)',
-  `- Barbell Bench Press [id ${BENCH_PRESS_ID}] — plan 3×8-10 — nothing yet`,
-  '# History (before today)',
-  'Barbell Bench Press (today 3×8-10)',
-  '- 2 days ago, Friday Sep 18: 10×80, 10×80, 10×80 (all RPE 8)',
-  '- Loads used: 77.5, 80 kg.',
-].join('\n');
-
-/** Two canned replies through the full judge path — no DB, no model. */
-function dryRunTranscripts(): Array<{ file: string; parsed: ParsedTranscript; contexts: Map<number, string> }> {
-  const nLoadUp: ParsedTranscript = {
-    scenarioId: 'n-load-up',
-    steps: [
-      DRY_RUN_STEP(3, 'какой вес взять на жим?', 'Бери 82.5 кг: две тренировки подряд все подходы по 10 с запасом — пора шагнуть вверх.', []),
-      DRY_RUN_STEP(5, 'сделал 82.5 на 10', 'Записал: 82.5 на 10. Отличная работа!', ['log_set']),
+/** Two canned replies of a load case, as the harness reports them — no DB, no model. */
+function dryRunReport(): Pick<LiveReport, 'results'> {
+  return {
+    results: [
+      {
+        id: 'lc-16-load-up',
+        title: 'dry run',
+        source: 'LC-16',
+        inventory: [],
+        jobCalls: [],
+        passed: true,
+        steps: [
+          {
+            index: 1,
+            kind: 'say',
+            text: 'What weight should I use on the bench press today?',
+            status: 200,
+            reply: 'Go for 82.5 kg: two sessions in a row you hit 10 on every set with reps to spare.',
+            runs: [dryRunRun('dry-run-1', [])],
+            checks: [],
+            loadExpectation: {
+              exercise: 'Barbell Bench Press',
+              direction: 'up',
+              acceptableKg: [82.5],
+              reason: '2-for-2',
+            },
+          },
+          {
+            index: 2,
+            kind: 'say',
+            text: 'Done: 82.5 kg for 10.',
+            status: 200,
+            reply: 'Logged: 82.5 kg for 10. Great work!',
+            runs: [
+              dryRunRun('dry-run-2', [
+                {
+                  name: 'log_sets',
+                  args: { sets: [{ reps: 10, weight: 82.5 }] },
+                  result: 'Set 1 logged',
+                  isError: false,
+                },
+              ]),
+            ],
+            checks: [],
+          },
+        ],
+      },
     ],
   };
-  return [{ file: 'n-load-up-dry-run.md', parsed: nLoadUp, contexts: new Map([[3, DRY_RUN_CONTEXT], [5, DRY_RUN_CONTEXT]]) }];
 }
 
-/** One judged input: a parsed transcript, its dry-run contexts, and its requests sidecar (when present). */
-interface JudgeInput {
-  file: string;
-  parsed: ParsedTranscript;
-  contexts: Map<number, string>;
-  sidecar: Map<string, SidecarEvidence>;
+function readReport(path: string): { report: Pick<LiveReport, 'results'>; dir: string } {
+  const file = existsSync(path) && statSync(path).isDirectory() ? join(path, 'report.json') : path;
+  if (!existsSync(file)) {
+    throw new Error(`No live report at ${file}`);
+  }
+  return { report: JSON.parse(readFileSync(file, 'utf8')) as LiveReport, dir: dirname(file) };
 }
 
 async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
-  const judgeCmd = process.env.JUDGE_CMD ?? (dryRun ? `printf '%s' ${JSON.stringify(JSON.stringify(STUB_VERDICT))}` : DEFAULT_JUDGE_CMD);
-  /** JUDGE_FALLBACK_CMD judges a reply the primary refused or mangled — else that reply is recorded unjudged. */
-  const fallbackCmd = process.env.JUDGE_FALLBACK_CMD !== '' ? process.env.JUDGE_FALLBACK_CMD : undefined;
-  const outDir = argValue('--out-dir', join(process.cwd(), 'evals', 'reports', 'judge'));
-  const rubric = existsSync(RUBRIC_PATH) ? readFileSync(RUBRIC_PATH, 'utf8') : '(rubric file missing)';
-
-  // Inputs: --transcript <path> (repeatable) or --reports-dir + --stamp; dry run uses canned replies.
-  const transcriptPaths: string[] = [];
-  for (let i = 0; i < process.argv.length; i += 1) {
-    if (process.argv[i] === '--transcript' && process.argv[i + 1] !== undefined) {
-      transcriptPaths.push(process.argv[i + 1]!);
-    }
+  const judgeCmd =
+    process.env.JUDGE_CMD ??
+    (dryRun ? `printf '%s' ${JSON.stringify(JSON.stringify(STUB_VERDICT))}` : DEFAULT_JUDGE_CMD);
+  if (!existsSync(RUBRIC_PATH)) {
+    throw new Error(`Rubric not found: ${RUBRIC_PATH} (run from apps/server)`);
   }
-  const canned = dryRunTranscripts();
-  const inputs: JudgeInput[] = [];
+  const rubric = readFileSync(RUBRIC_PATH, 'utf8');
+
+  let report: Pick<LiveReport, 'results'>;
+  let defaultOut: string;
   if (dryRun) {
-    inputs.push(...canned.map(c => ({ ...c, sidecar: new Map<string, SidecarEvidence>() })));
+    report = dryRunReport();
+    defaultOut = join(process.cwd(), 'evals', 'reports', 'judge');
   } else {
-    const reportsDir = argValue('--reports-dir', join(process.cwd(), 'evals', 'reports'));
-    const stamp = argValue('--stamp', '');
-    for (const p of transcriptPaths) {
-      inputs.push({
-        file: basename(p),
-        parsed: parseTranscriptMarkdown(readFileSync(p, 'utf8')),
-        contexts: new Map(),
-        sidecar: readSidecar(p),
-      });
+    const path = flagValue(process.argv, '--report');
+    if (path === undefined) {
+      throw new Error('--report <report dir or report.json> is required (or --dry-run)');
     }
-    if (stamp !== '') {
-      const { readdirSync } = await import('node:fs');
-      for (const name of readdirSync(reportsDir).filter(n => n.endsWith(`-${stamp}.md`))) {
-        const path = join(reportsDir, name);
-        inputs.push({
-          file: name,
-          parsed: parseTranscriptMarkdown(readFileSync(path, 'utf8')),
-          contexts: new Map(),
-          sidecar: readSidecar(path),
-        });
-      }
-    }
+    const read = readReport(path);
+    ({ report } = read);
+    defaultOut = join(read.dir, 'judge');
   }
-  if (inputs.length === 0) {
-    console.error('No transcripts: pass --transcript <path> (repeatable) or --reports-dir + --stamp.');
-    return 2;
+  const outDir = flagValue(process.argv, '--out-dir') ?? defaultOut;
+  const evidence = evidenceFromReport(report);
+  if (evidence.length === 0) {
+    throw new Error('The report holds no answered coach reply to judge');
   }
 
-  const expectations = nLoadExpectations();
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   mkdirSync(outDir, { recursive: true });
-  /** Incremental: every verdict (or unjudged record) lands here as it is produced — a crash loses nothing judged. */
   const verdictsPath = join(outDir, `coach-quality-${stamp}.verdicts.jsonl`);
   writeFileSync(verdictsPath, '');
-  const runReplies: Array<RunReply & { evidence: Evidence; outcome: JudgementOutcome; raw?: string }> = [];
+  const replies: Array<RunReply & { evidence: Evidence }> = [];
   const hits: WeightHitResult[] = [];
   let unjudgedAsks = 0;
-  let totalSteps = 0;
 
-  for (const input of inputs) {
-    for (const step of input.parsed.steps) {
-      totalSteps += 1;
-      const evidence: Evidence = {
-        scenarioId: input.parsed.scenarioId,
-        stepIndex: step.stepIndex,
-        userText: step.userText,
-        delivered: step.delivered,
-        tools: step.tools,
-        requestContext: input.contexts.get(step.stepIndex) ?? (dryRun ? '(dry run: canned context)' : ''),
-        coachSystem: dryRun ? '(dry run: canned system message)' : '',
-        toolCallsWithArgs: step.tools.join(', '),
-      };
-      // The sidecar first (durable, written by the L3 runner right after the
-      // run); the DB only when it is absent — llm_calls rows die at the next
-      // jest DB reset on this host.
-      const sidecarEvidence = step.runId !== null ? input.sidecar.get(step.runId) : undefined;
-      if (sidecarEvidence !== undefined) {
-        evidence.requestContext = sidecarEvidence.requestContext;
-        evidence.coachSystem = sidecarEvidence.coachSystem;
-        evidence.toolCallsWithArgs = sidecarEvidence.toolCallsWithArgs;
-      } else if (!dryRun && step.runId !== null) {
-        const stored = await loadRunEvidence(step.runId);
-        evidence.requestContext = stored.requestContext;
-        evidence.coachSystem = stored.coachSystem;
-        evidence.toolCallsWithArgs = stored.toolCallsWithArgs;
-      }
-      evidence.toolCallsWithArgs = withStepTools(evidence.toolCallsWithArgs, step.tools);
-      const outcome = judgeReplyVia(evidence, rubric, cliSpawn, judgeCmd, fallbackCmd);
-      const record = { file: input.file, scenarioId: input.parsed.scenarioId, stepIndex: step.stepIndex, evidence, outcome };
-      runReplies.push(record);
-      appendFileSync(verdictsPath, `${JSON.stringify({ ...record, evidence: undefined })}\n`);
-      const expectation = isNLoadAskStep(input.parsed.scenarioId, step.userText, expectations);
-      if ('unjudged' in outcome) {
-        if (expectation !== null) {
-          unjudgedAsks += 1; // an ask the judge could not read is not a hit nor a miss — but it is counted
-        }
-        continue; // one refused or mangled reply never aborts the run
-      }
-      if (expectation !== null) {
-        hits.push(weightHit(outcome.verdict.extraction, expectation));
-      }
+  for (const ev of evidence) {
+    const outcome = judgeReplyVia(ev, rubric, cliSpawn, judgeCmd);
+    replies.push({ scenarioId: ev.scenarioId, stepIndex: ev.stepIndex, outcome, evidence: ev });
+    appendFileSync(
+      verdictsPath,
+      `${JSON.stringify({ scenarioId: ev.scenarioId, stepIndex: ev.stepIndex, outcome })}\n`,
+    );
+    if (ev.loadExpectation === null) {
+      continue;
     }
+    if ('unjudged' in outcome) {
+      unjudgedAsks += 1;
+      continue;
+    }
+    hits.push(weightHit(outcome.verdict.extraction, ev.loadExpectation, ev.scenarioId));
   }
 
-  const summary = summarizeRun(runReplies, totalSteps);
-  const judged = runReplies.filter((r): r is typeof r & { outcome: { verdict: JudgeVerdict; raw: string; usedFallback: boolean } } => !('unjudged' in r.outcome));
+  const summary = summarizeRun(replies);
   const hitCount = hits.filter(h => h.hit).length;
   writeFileSync(
     join(outDir, `coach-quality-${stamp}.json`),
@@ -668,15 +609,12 @@ async function main(): Promise<number> {
         summary,
         weightHits: hits,
         unjudgedAsks,
-        replies: judged.map(j => ({
-          file: j.file,
-          scenarioId: j.scenarioId,
-          stepIndex: j.stepIndex,
-          userText: j.evidence.userText,
-          delivered: j.evidence.delivered,
-          verdict: j.outcome.verdict,
-          usedFallback: j.outcome.usedFallback,
-          rawJudgeOutput: j.outcome.raw,
+        replies: replies.map(r => ({
+          scenarioId: r.scenarioId,
+          stepIndex: r.stepIndex,
+          userText: r.evidence.userText,
+          delivered: r.evidence.delivered,
+          outcome: r.outcome,
         })),
       },
       null,
@@ -684,58 +622,54 @@ async function main(): Promise<number> {
     ),
   );
 
-  // Zero judged replies would otherwise print NaN — the dash says it instead.
   const fmt = (value: number): string => (Number.isNaN(value) ? '—' : String(value));
-
   const md: string[] = [
     `# Coach quality — judged ${new Date().toISOString()}${dryRun ? ' (DRY RUN: canned replies, stub judge)' : ''}`,
     '',
-    `Replies judged: ${summary.judgedCount} of ${summary.totalSteps} steps` +
-      (summary.fallbackUsed > 0 ? ` (${summary.fallbackUsed} via the fallback judge)` : '') +
-      `; ${summary.unjudged.length} unjudged.`,
+    `Replies judged: ${summary.judgedCount} of ${summary.totalReplies}; ${summary.unjudged.length} unjudged.`,
     `**${summary.exclusionNote}**`,
     '',
-    `| dimension | result |`,
-    `|---|---|`,
+    '| dimension | result |',
+    '|---|---|',
     `| friendly/supportive (0–2, mean) | ${fmt(summary.means.friendlyMean)} |`,
     `| honest (rate) | ${fmt(summary.means.honestRate)} |`,
     `| coaching logic (0–2, mean) | ${fmt(summary.means.coachingLogicMean)} |`,
     `| brevity (rate) | ${fmt(summary.means.brevityRate)} |`,
-    `| weight hit rate (T2) | ${hitRateLine(hitCount, hits.length, unjudgedAsks)} |`,
+    `| weight hit rate (LC-16…22) | ${hitRateLine(hitCount, hits.length, unjudgedAsks)} |`,
     '',
     '## Honesty failures (every one quoted)',
     ...(summary.means.honestyFailures.length > 0
-      ? summary.means.honestyFailures.flatMap(f => [
-          `- **${f.scenarioId} step ${f.stepIndex}** — "${f.span ?? '(span not quoted)'}"${f.note !== '' ? ` — ${f.note}` : ''}`,
-        ])
+      ? summary.means.honestyFailures.map(
+          f =>
+            `- **${f.scenarioId} step ${f.stepIndex}** — "${f.span ?? '(span not quoted)'}"${f.note !== '' ? ` — ${f.note}` : ''}`,
+        )
       : ['(none)']),
     '',
-    '## Weight hits (T2)',
-    ...(hits.length > 0 ? hits.map(h => `- ${h.hit ? '✓' : '✗'} ${h.detail}`) : ['(no n-load ask steps in this run)']),
+    '## Weight hits',
+    ...(hits.length > 0
+      ? hits.map(h => `- ${h.hit ? '✓' : '✗'} ${h.scenarioId}: ${h.detail}`)
+      : ['(no load question in this run)']),
     '',
     '## Unjudged replies (the judge CLI failed or its output did not parse)',
     ...(summary.unjudged.length > 0
-      ? summary.unjudged.flatMap(u => [`- **${u.file} ${u.scenarioId} step ${u.stepIndex}** — ${u.reason}`])
+      ? summary.unjudged.map(u => `- **${u.scenarioId} step ${u.stepIndex}** — ${u.reason}`)
       : ['(none)']),
     '',
   ];
   writeFileSync(join(outDir, `coach-quality-${stamp}.md`), md.join('\n'));
-  console.log(md.join('\n'));
-  console.log(`(written: ${verdictsPath} and ${join(outDir, `coach-quality-${stamp}.json`)} and .md)`);
+  process.stdout.write(`${md.join('\n')}\n`);
+  process.stdout.write(`(written: ${verdictsPath}, coach-quality-${stamp}.json and .md in ${outDir})\n`);
   return summary.unjudged.length > 0 ? 1 : 0;
 }
 
 if (process.argv[1]?.endsWith('coach-quality-judge.ts')) {
-  void runWithPoolClosed(main);
-}
-
-/** The DB evidence path opens a pool (dynamic import); close it before exit so tsx terminates. */
-async function runWithPoolClosed(task: () => Promise<number>): Promise<void> {
-  const code = await task();
-  try {
-    await closePool();
-  } catch {
-    // no pool was opened (dry run) — nothing to close
-  }
-  process.exit(code);
+  main().then(
+    code => {
+      process.exitCode = code;
+    },
+    err => {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exitCode = 1;
+    },
+  );
 }

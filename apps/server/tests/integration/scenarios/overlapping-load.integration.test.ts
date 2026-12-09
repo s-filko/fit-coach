@@ -13,18 +13,23 @@
  * exercises. `training.exercise_history` still anchors Bench Press on its own last performance
  * (D2), unbounded in time — here that anchor happens to be exactly 7 days old.
  *
- * Real training PhaseSpec.loadContext over real repositories; every context block of the phase is
- * rendered and joined — this is what the model sees. Dates are explicit; "now" is pinned, nothing
- * is relative to the clock.
+ * The agent's workout context over real repositories (`loadWorkoutContext`, rendered by `renderOpeningContext` —
+ * the graph's training PhaseSpec it replaced left in claude-runtime-r1 T13a): this is what the model sees. Dates are
+ * explicit; "now" is pinned, nothing is relative to the clock.
  */
-import { buildTrainingSpec, type TrainingData } from '@infra/ai/graph/phases/training.spec';
+import type { IUserFactsService } from '@domain/user/ports';
+
+import { loadWorkoutContext } from '@infra/agent/context/load-context';
+import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
+import { renderOpeningContext } from '@infra/ai/prompts/agent/context';
 import { db } from '@infra/db/drizzle';
 import { exerciseMuscleGroups, exercises } from '@infra/db/schema';
 import { relativeDay } from '@infra/ai/prompts/blocks/training-facts';
 
-import { buildRealTrainingService } from '../../helpers/training-service';
+import { namedWorkoutSeeder } from '../../helpers/seed-training';
+import { buildRealTrainingService, wallClock } from '../../helpers/training-service';
 import { createTestUserData } from '../../shared/test-factories';
-import { createSessionSeeder, datePattern } from './session-seed';
+import { datePattern } from './session-seed';
 
 /** Midday UTC keeps the calendar date identical in every plausible user timezone. */
 const NOW = new Date('2026-09-24T09:30:00.000Z');
@@ -42,17 +47,9 @@ describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R
     userRepo,
     exerciseRepo,
     sessionRepo,
-    sessionExerciseRepo,
-    sessionSetRepo,
-  } = buildRealTrainingService();
-  const spec = buildTrainingSpec({
-    trainingService,
-    workoutSessionRepo: sessionRepo,
-    exerciseRepository: exerciseRepo,
-    embeddingService: {},
-    userService: {},
-    userFacts: { getForPrompt: async () => [] },
-  } as never);
+  } = buildRealTrainingService({ now: wallClock });
+  /** The user has no facts: only the history and the today blocks are under test. */
+  const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;
   let todayId: string;
 
@@ -95,7 +92,8 @@ describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R
     }
 
     userId = (await userRepo.create(createTestUserData({ username: `overlap_load_repro_${Date.now()}` }))).id;
-    const seedSession = createSessionSeeder({ userId, exerciseIds, sessionExerciseRepo, sessionSetRepo });
+    await userRepo.updateProfileData(userId, { timezone: TIMEZONE });
+    const seedSession = namedWorkoutSeeder(userId, exerciseIds);
     // The exercise-history anchor: last completed Bench Press, exactly 7 days before NOW.
     await seedSession('completed', {
       key: 'upper_a',
@@ -109,33 +107,31 @@ describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R
       date: '2026-09-23',
       exercises: [{ name: 'Overhead Press', sets: Array.from({ length: 5 }, () => ({ reps: 6, weight: 55 })) }],
     });
-    // Today: upper_a in progress, Bench Press its current exercise.
+    // Today: upper_a in progress, Bench Press its current exercise (the last seeded exercise of an in-progress
+    // workout).
     todayId = await seedSession('in_progress', {
       key: 'upper_a',
       date: '2026-09-24',
       exercises: [{ name: 'Barbell Bench Press', sets: [] }],
     });
-    const [bench] = await sessionExerciseRepo.findBySessionId(todayId);
-    await sessionExerciseRepo.update(bench.id, { status: 'in_progress' });
   });
 
-  /** Everything the model sees in the training phase, via the phase's own context blocks. */
-  const loadAndRender = async (): Promise<{ data: TrainingData; context: string }> => {
-    const loaded = await spec.loadContext({ userId, user: null, activeSessionId: todayId, now: NOW }, {
-      trainingService,
-      workoutSessionRepo: sessionRepo,
-      exerciseRepository: exerciseRepo,
-      userFacts: { getForPrompt: async () => [] },
-    } as never);
-    if (!loaded.ok) {
-      throw new Error(`loadContext failed: ${loaded.reply}`);
+  /** Everything the model sees at the start of a workout: the opening context of the agent's workout mode. */
+  const loadAndRender = async (): Promise<{ data: TrainingFactsData; context: string }> => {
+    const session = await trainingService.getSessionDetails(todayId);
+    if (!session) {
+      throw new Error(`seeded workout ${todayId} not found`);
     }
-    const ctx = { now: NOW, timezone: TIMEZONE, user: null };
-    const context = spec.contextBlocks
-      .map(b => b.render(loaded.data as never, ctx, 0))
-      .filter(Boolean)
-      .join('\n');
-    return { data: loaded.data, context };
+    const data = await loadWorkoutContext(
+      { exerciseRepository: exerciseRepo, workoutSessionRepo: sessionRepo, userFacts: NO_FACTS },
+      { userId, session, now: NOW, coachReplied: false },
+    );
+    const user = await userRepo.getById(userId);
+    if (!user) {
+      throw new Error(`seeded user ${userId} not found`);
+    }
+    const context = renderOpeningContext({ mode: 'workout', data, user, now: NOW, gapMs: null, dueForReview: [] });
+    return { data, context };
   };
 
   it('control: the exercise-history anchor (Bench Press, 2026-09-17) is what the context shows', async () => {

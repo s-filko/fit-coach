@@ -2,12 +2,9 @@
  * RED tests for ADR-0011: TrainingService hardening.
  *
  * Phase 1: ensureCurrentExercise auto-complete on exercise switch.
- * Phase 2: deleteLastSets, updateLastSet methods.
  *
  * WHY RED:
  *   1.3 — ensureCurrentExercise does NOT close the previous exercise → assertions fail
- *   2.1 — deleteLastSets method does not exist → toHaveProperty fails
- *   2.2 — updateLastSet method does not exist → toHaveProperty fails
  */
 
 import type { SessionExercise, WorkoutSessionWithDetails } from '@domain/training/types';
@@ -241,42 +238,6 @@ describe('TrainingService.completeSession — closes in_progress exercises (BUG-
 });
 
 // ---------------------------------------------------------------------------
-// Phase 2.1: deleteLastSets
-// ---------------------------------------------------------------------------
-
-describe('TrainingService.deleteLastSets (ADR-0011 Fix 2.1)', () => {
-  it('should have deleteLastSets method', () => {
-    const { trainingService } = createMocks();
-
-    expect(trainingService).toHaveProperty('deleteLastSets');
-  });
-
-  it('should have deleteLastSets as a function', () => {
-    const { trainingService } = createMocks();
-
-    expect(typeof (trainingService as unknown as Record<string, unknown>)['deleteLastSets']).toBe('function');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Phase 2.2: updateLastSet
-// ---------------------------------------------------------------------------
-
-describe('TrainingService.updateLastSet (ADR-0011 Fix 2.2)', () => {
-  it('should have updateLastSet method', () => {
-    const { trainingService } = createMocks();
-
-    expect(trainingService).toHaveProperty('updateLastSet');
-  });
-
-  it('should have updateLastSet as a function', () => {
-    const { trainingService } = createMocks();
-
-    expect(typeof (trainingService as unknown as Record<string, unknown>)['updateLastSet']).toBe('function');
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Unknown exerciseId guard (2026-09-20: model invented a UUID for an off-plan treadmill warm-up)
 // ---------------------------------------------------------------------------
 
@@ -304,12 +265,26 @@ describe('TrainingService.ensureCurrentExercise — exerciseId must exist in the
     mockSessionRepo.findByIdWithDetails.mockResolvedValue(makeSession([current]));
     mockExerciseRepo.findById.mockResolvedValue(null);
 
+    // A plain fact (claude-runtime-r1 T13a, rule 3): which id, and where it was looked for — no instruction.
     await expect(trainingService.ensureCurrentExercise('session-1', { exerciseId: INVENTED_ID })).rejects.toThrow(
-      /Unknown exerciseId 780d096a.*not in the exercise catalog.*search_exercises.*exerciseName/s,
+      new Error(`Unknown exerciseId ${INVENTED_ID}: not in the exercise catalog, the workout or its plan.`),
     );
 
     expect(mockExerciseRepo.findById).toHaveBeenCalledWith(INVENTED_ID);
     // The in-progress exercise must NOT be auto-completed by a call that then fails
+    expect(mockSessionExerciseRepo.update).not.toHaveBeenCalled();
+    expect(mockSessionExerciseRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('a set with neither an exercise id nor a name is refused with the plain fact, and changes nothing', async () => {
+    const { trainingService, mockSessionRepo, mockSessionExerciseRepo } = createMocks();
+    const current = makeExerciseWithDetails({ id: 'se-A', status: 'in_progress', sets: [makeSessionSet()] });
+    mockSessionRepo.findByIdWithDetails.mockResolvedValue(makeSession([current]));
+
+    await expect(trainingService.ensureCurrentExercise('session-1', {})).rejects.toThrow(
+      new Error('A set needs an exerciseId or an exerciseName; neither was given.'),
+    );
+
     expect(mockSessionExerciseRepo.update).not.toHaveBeenCalled();
     expect(mockSessionExerciseRepo.create).not.toHaveBeenCalled();
   });

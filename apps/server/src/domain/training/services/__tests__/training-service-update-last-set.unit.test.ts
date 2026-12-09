@@ -16,11 +16,11 @@ const setup = (setData: SessionSet['setData']) => {
   return { trainingService, mockSessionSetRepo, mockExerciseRepo };
 };
 
-describe('TrainingService.updateLastSet — weight on a reps-only set', () => {
+describe('AC-CR1-3 — TrainingService.updateSet — weight on a reps-only set', () => {
   it('converts functional_reps to a strength set when a weight is given', async () => {
     const { trainingService, mockSessionSetRepo } = setup({ type: 'functional_reps', reps: 12 });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 59 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 59 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -31,7 +31,7 @@ describe('TrainingService.updateLastSet — weight on a reps-only set', () => {
   it('keeps functional_reps when only reps change', async () => {
     const { trainingService, mockSessionSetRepo } = setup({ type: 'functional_reps', reps: 12 });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { reps: 10 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { reps: 10 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -43,7 +43,7 @@ describe('TrainingService.updateLastSet — weight on a reps-only set', () => {
     const { trainingService, mockSessionSetRepo, mockExerciseRepo } = setup({ type: 'functional_reps', reps: 12 });
     mockExerciseRepo.findById.mockResolvedValue({ id: EX_ID, equipment: 'dumbbell' } as never);
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 10 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 10 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -56,11 +56,11 @@ describe('TrainingService.updateLastSet — weight on a reps-only set', () => {
 
 // AC-PTF-4 (plan-and-tool-fixes T4): an explicit weight of 0 means a bodyweight set —
 // the mirror of the D15 conversion above.
-describe('TrainingService.updateLastSet — weight 0 means a bodyweight set (AC-PTF-4)', () => {
+describe('TrainingService.updateSet — weight 0 means a bodyweight set (AC-PTF-4)', () => {
   it('converts a strength set to functional_reps with the same reps', async () => {
     const { trainingService, mockSessionSetRepo } = setup({ type: 'strength', reps: 8, weight: 10, weightUnit: 'kg' });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 0 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 0 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -71,7 +71,7 @@ describe('TrainingService.updateLastSet — weight 0 means a bodyweight set (AC-
   it('keeps functional_reps when weight 0 is given to a reps-only set', async () => {
     const { trainingService, mockSessionSetRepo, mockExerciseRepo } = setup({ type: 'functional_reps', reps: 12 });
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 0 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 0 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',

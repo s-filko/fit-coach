@@ -4,13 +4,47 @@
  * Judged for readability, not machine-parseability (owner, 2026-09-22): a person reconstructing
  * what happened reads this, not a script.
  */
-import type { RecordedRequestMessage, RecordLlmCallRequest, RecordLlmCallResponse } from '@infra/ai/llm-call-recorder';
-
 import type { LlmCallRecord, RunTranscript, TurnRecord } from './transcript-reader';
 
 export interface FormatOptions {
   /** Resolve and print the request/response payloads (large; off by default). */
   includePayloads: boolean;
+}
+
+/** One message of the stored request — a system message carries `contentHash`, never `content` (INV-LLM-008 dedup). */
+export interface RecordedRequestMessage {
+  role: string;
+  content?: unknown;
+  contentHash?: string;
+  tool_calls?: unknown;
+  tool_call_id?: string;
+}
+
+export interface RecordLlmCallRequest {
+  model: string;
+  messages: RecordedRequestMessage[];
+  temperature?: unknown;
+  tools?: unknown[];
+  reasoningEffort?: unknown;
+  maxTokens?: unknown;
+  responseFormat?: unknown;
+  topP?: unknown;
+  stop?: unknown;
+  toolChoice?: unknown;
+}
+
+export interface RecordLlmCallResponse {
+  text: string;
+  toolCalls?: unknown;
+  finishReason: string | null;
+  /** null means the provider did not report the field, never 0. */
+  usage: {
+    promptTokens: number | null;
+    completionTokens: number | null;
+    cacheReadTokens?: number | null;
+    reasoningTokens?: number | null;
+    cacheWriteTokens?: number | null;
+  } | null;
 }
 
 type RequestMessage = RecordedRequestMessage;
@@ -39,8 +73,6 @@ function formatTurnLine(t: TurnRecord): string {
     }
     case 'system_note':
       return `${prefix} SYSTEM_NOTE: ${t.content}`;
-    case 'summary':
-      return `${prefix} SUMMARY: ${t.content}`;
     default:
       return `${prefix} ${t.kind.toUpperCase()}: ${t.content}`;
   }
@@ -144,11 +176,14 @@ function formatRunHeader(rt: RunTranscript): string[] {
     return lines;
   }
   lines.push(
-    `  created: ${time(run.createdAt)}  phase: ${run.phaseIn} -> ${run.phaseOut ?? '(no transition)'}  ` +
+    `  created: ${time(run.createdAt)}  mode: ${run.mode}  ` +
       `model: ${run.model ?? '(none)'}  latency: ${run.latencyMs}ms`,
   );
   if (run.tokensIn !== null || run.tokensOut !== null) {
     lines.push(`  tokens: in=${run.tokensIn ?? '?'} out=${run.tokensOut ?? '?'}`);
+  }
+  if (run.costUsd !== null) {
+    lines.push(`  cost: $${run.costUsd.toFixed(4)}  turns: ${run.numTurns ?? '?'}`);
   }
   lines.push(
     run.outcome === 'ok'

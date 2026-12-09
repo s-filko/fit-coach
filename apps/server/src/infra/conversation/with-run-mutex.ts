@@ -2,17 +2,14 @@
  * `withRunMutex` (D-A, D-12, ADR-0013 §6/§11): a decorator around
  * `ConversationRunPort` that serialises `run`, `clearContext` and `compact` calls per
  * `userId` through the in-process keyed mutex (`keyed-mutex.ts`). Composed at
- * the composition root (`register-infra-services.ts`) — the adapter itself
- * (`conversation-run.adapter.ts`) is untouched and knows nothing about
+ * the composition root — the coach turn service itself knows nothing about
  * concurrency.
  *
- * `clearContext` shares the `run` mutex key because it deletes the
- * checkpointed thread (messages channel and episode state, D-F) — running it
- * concurrently with a `run` on the same thread is exactly the corruption the
- * mutex exists to prevent (master plan item 1 names only `graph.invoke`, but
- * the hazard is the thread, not the method).
+ * `clearContext` and `compact` share the `run` mutex key because each closes
+ * the user's open agent session — running one concurrently with a `run` that
+ * resumes that session is exactly the race the mutex exists to prevent.
  *
- * A waiter rejected by the mutex throws `ThreadBusyError` before the graph is
+ * A waiter rejected by the mutex throws `ThreadBusyError` before the runtime is
  * ever entered — no run row is written for it (D-D); the caller (the route)
  * maps it to HTTP 409 via `HTTP_STATUS_BY_CODE`.
  *
@@ -39,7 +36,7 @@ export function withRunMutex(port: ConversationRunPort, opts: WithRunMutexOption
     clearContext(userId: string): Promise<void> {
       return mutex.run(userId, () => port.clearContext(userId));
     },
-    // Same key as `run`: a compaction rewrites the checkpointed channel.
+    // Same key as `run`: `/compact` closes the agent session a turn resumes.
     compact(userId: string): Promise<CompactOutcome> {
       return mutex.run(userId, () => port.compact(userId));
     },

@@ -39,22 +39,18 @@ const api = axios.create({
     }
 });
 
-// D-H: internal userId cache per SENDER (Telegram `from.id`), in memory, no TTL. Populated on
-// /start (and kept fresh by every registerOrGetUser call); cleared on a chat 404 so the next
-// message re-upserts through the server instead of retrying against a stale id (self-healing —
-// the master plan's own wording). Keyed by the sender, never the chat: an identity must follow
-// the person who wrote the message, and a chat-keyed cache is only right while a chat has exactly
-// one sender (AC-RRP-4).
+// D-H: registered senders (Telegram `from.id`), in memory, no TTL. The server resolves the user
+// from the Telegram id itself (claude-runtime-r1 T8b), so every call sends `telegramId` and the
+// cache only records that the sender is registered in this process, with its profile language.
+// Cleared on a 404 (no user for this Telegram id), so the next message re-registers; the failed
+// message is not retried (AC-RRP-5, D31). Keyed by the sender, never the chat: an identity must
+// follow the person who wrote the message (AC-RRP-4).
 //
-// BUG-036 + owner language rule (R3): cached alongside the id is the PROFILE
-// language (`/api/bot/user`'s `data.languageCode`, additive) — the only
-// source of truth for the user's language after account creation. Telegram's
-// per-message `language_code` is never read again once a profile is known.
-interface CachedUser {
-    id: string;
-    languageCode: string | undefined;
-}
-const userIdBySenderId = new Map<number, CachedUser>();
+// BUG-036 + owner language rule (R3): the cached value is the PROFILE language
+// (`/api/bot/user`'s `data.languageCode`, null when unset) — the only source of
+// truth for the user's language after account creation. Telegram's per-message
+// `language_code` is never read again once a profile language is known.
+const profileLanguageBySenderId = new Map<number, string | null>();
 
 /**
  * The known language for a sender: the cached profile language if this
@@ -64,8 +60,8 @@ const userIdBySenderId = new Map<number, CachedUser>();
  */
 function knownLanguageCode(msg: TelegramBot.Message): string | undefined {
     const senderId = msg.from?.id;
-    const cached = senderId !== undefined ? userIdBySenderId.get(senderId) : undefined;
-    return cached?.languageCode ?? msg.from?.language_code;
+    const profileLanguage = senderId !== undefined ? profileLanguageBySenderId.get(senderId) : undefined;
+    return profileLanguage ?? msg.from?.language_code;
 }
 
 // The bot serves private chats only (owner decision 2026-09-21): a personal coach whose memory
@@ -183,13 +179,13 @@ async function handleVoiceMessage(bot: TelegramBot, msg: TelegramBot.Message, vo
 
     try {
         await withTypingIndicator(bot, chatId, async () => {
-            const user = await registerOrGetUser(msg);
+            const telegramId = await registerSender(msg);
             const audioBase64 = await downloadVoiceAsBase64(bot, voice.file_id);
 
             let transcript: string;
             try {
                 const sttResponse = await api.post('/api/bot/voice/transcribe', {
-                    userId: user.id,
+                    telegramId,
                     audioBase64,
                     mimeType: VOICE_MIME_TYPE,
                 });
@@ -199,7 +195,7 @@ async function handleVoiceMessage(bot: TelegramBot, msg: TelegramBot.Message, vo
                 }
                 transcript = text;
             } catch (sttError) {
-                // A stale cached userId is not an STT problem — let the outer
+                // An unknown sender is not an STT problem — let the outer
                 // handler do the self-healing (clear cache, errorTextFor).
                 if (isNotFound(sttError)) {
                     throw sttError;
@@ -214,7 +210,7 @@ async function handleVoiceMessage(bot: TelegramBot, msg: TelegramBot.Message, vo
                     bot,
                     msg,
                     chatId,
-                    user.id,
+                    telegramId,
                     transcript,
                     // D7: quote + reply (split over 4096, or quote only when the reply is empty).
                     async content => {
@@ -235,12 +231,12 @@ async function handleVoiceMessage(bot: TelegramBot, msg: TelegramBot.Message, vo
             }
         });
     } catch (error) {
-        // registerOrGetUser / download / a 404 re-thrown from above.
+        // registerSender / download / a 404 re-thrown from above.
         await reportFailure(bot, msg, chatId, error, 'voice message processing failed');
     }
 }
 
-/** True for an axios error whose response status is 404 (a stale cached userId). */
+/** True for an axios error whose response status is 404 (no user for this Telegram id). */
 function isNotFound(error: unknown): boolean {
     return axios.isAxiosError(error) && error.response?.status === 404;
 }
@@ -257,7 +253,7 @@ function conversationErrorCodeOf(error: unknown): string | undefined {
 /**
  * F4 (Task 4, B2): the one failure tail shared by chatAndReply's catch and
  * the outer catches of /start, the text path and the voice path — 404 clears
- * the cached id, the error is logged (with the axios status/responseData when
+ * the cached sender, the error is logged (with the axios status/responseData when
  * present) under the caller's label, and the user gets the localized
  * errorTextFor message — optionally preceded by `beforeErrorText` (the voice
  * quote, D8).
@@ -271,7 +267,7 @@ async function reportFailure(
     beforeErrorText?: () => Promise<void>,
 ): Promise<void> {
     if (isNotFound(error) && msg.from) {
-        userIdBySenderId.delete(msg.from.id);
+        profileLanguageBySenderId.delete(msg.from.id);
     }
     log.error({
         err: error,
@@ -289,7 +285,7 @@ async function reportFailure(
 
 /**
  * F1 (Task 4, B2): the one shared chat sequence — post /api/bot/chat,
- * validate data.content, and the failure tail (404 → clear the cached id,
+ * validate data.content, and the failure tail (404 → clear the cached sender,
  * log.error with axios status/responseData, errorTextFor). Used by the text
  * path, /start and the voice path; each passes its reply rendering in
  * `sendReply` and its log label. A Telegram failure inside `sendReply` or
@@ -300,7 +296,7 @@ async function chatAndReply(
     bot: TelegramBot,
     msg: TelegramBot.Message,
     chatId: number,
-    userId: string,
+    telegramId: number,
     message: string,
     sendReply: (content: string) => Promise<void>,
     logLabel: string,
@@ -308,10 +304,7 @@ async function chatAndReply(
 ): Promise<void> {
     let content: string;
     try {
-        const chatResponse = await api.post('/api/bot/chat', {
-            userId,
-            message,
-        });
+        const chatResponse = await api.post('/api/bot/chat', { telegramId, message });
         const aiResponse = chatResponse.data?.data?.content;
         if (typeof aiResponse !== 'string') {
             throw new Error('Invalid response from AI service');
@@ -324,37 +317,36 @@ async function chatAndReply(
     await sendReply(content);
 }
 
-async function registerOrGetUser(msg: TelegramBot.Message) {
+/**
+ * Registers the sender once per process (`/api/bot/user` upserts the account) and caches its profile
+ * language; returns the Telegram id every server call names the sender by.
+ */
+async function registerSender(msg: TelegramBot.Message): Promise<number> {
     if (!msg.from) {
         throw new Error('Cannot determine user information');
     }
-
-    const cached = userIdBySenderId.get(msg.from.id);
-    if (cached) {
-        return { id: cached.id, firstName: msg.from.first_name, username: msg.from.username, languageCode: cached.languageCode };
+    const telegramId = msg.from.id;
+    if (profileLanguageBySenderId.has(telegramId)) {
+        return telegramId;
     }
 
     const userResponse = await api.post('/api/bot/user', {
         provider: 'telegram',
-        providerUserId: String(msg.from.id),
+        providerUserId: String(telegramId),
         username: msg.from.username || undefined,
         firstName: msg.from.first_name || undefined,
         lastName: msg.from.last_name || undefined,
         languageCode: msg.from.language_code || undefined,
     });
 
-    const userId = userResponse.data?.data?.id;
-    if (!userId) {
-        throw new Error('Invalid response from server: missing data.id');
+    // BUG-036 + owner language rule (R3): the PROFILE language — on a first-ever message it
+    // equals Telegram's code (just seeded), and stays correct after the user switches it.
+    const languageCode: unknown = userResponse.data?.data?.languageCode;
+    if (languageCode !== null && typeof languageCode !== 'string') {
+        throw new Error('Invalid response from server: data.languageCode must be a string or null');
     }
-
-    // BUG-036 + owner language rule (R3): languageCode is the PROFILE
-    // language (additive on /api/bot/user) — on a first-ever message it
-    // equals Telegram's code (just seeded), but stays correct afterwards
-    // even after the user switches it with set_language.
-    const languageCode: string | undefined = userResponse.data?.data?.languageCode ?? undefined;
-    userIdBySenderId.set(msg.from.id, { id: userId, languageCode });
-    return { id: userId, firstName: msg.from.first_name, username: msg.from.username, languageCode };
+    profileLanguageBySenderId.set(telegramId, languageCode);
+    return telegramId;
 }
 
 export function registerBotHandlers(bot: TelegramBot) {
@@ -390,13 +382,13 @@ export function registerBotHandlers(bot: TelegramBot) {
             if (userText === '/clear_context') {
                 try {
                     await withTypingIndicator(bot, chatId, async () => {
-                        const user = await registerOrGetUser(msg);
-                        await api.post('/api/bot/chat/clear-context', { userId: user.id });
+                        const telegramId = await registerSender(msg);
+                        await api.post('/api/bot/chat/clear-context', { telegramId });
                     });
                     await bot.sendMessage(chatId, '🧹 Context cleared. Starting fresh!');
                 } catch (error) {
                     if (isNotFound(error)) {
-                        userIdBySenderId.delete(msg.from.id);
+                        profileLanguageBySenderId.delete(msg.from.id);
                     }
                     log.error({ err: error }, '/clear_context failed');
                     await bot.sendMessage(chatId, errorTextFor(conversationErrorCodeOf(error), knownLanguageCode(msg)));
@@ -407,8 +399,8 @@ export function registerBotHandlers(bot: TelegramBot) {
             if (userText === '/compact') {
                 try {
                     const outcome = await withTypingIndicator(bot, chatId, async () => {
-                        const user = await registerOrGetUser(msg);
-                        const res = await api.post('/api/bot/chat/compact', { userId: user.id });
+                        const telegramId = await registerSender(msg);
+                        const res = await api.post('/api/bot/chat/compact', { telegramId });
                         return (res.data?.data?.outcome as 'compacted' | 'nothing_to_compact' | undefined) ?? 'nothing_to_compact';
                     });
                     const isRu = knownLanguageCode(msg) === 'ru';
@@ -418,7 +410,7 @@ export function registerBotHandlers(bot: TelegramBot) {
                     await bot.sendMessage(chatId, reply);
                 } catch (error) {
                     if (isNotFound(error)) {
-                        userIdBySenderId.delete(msg.from.id);
+                        profileLanguageBySenderId.delete(msg.from.id);
                     }
                     log.error({ err: error }, '/compact failed');
                     await bot.sendMessage(chatId, errorTextFor(conversationErrorCodeOf(error), knownLanguageCode(msg)));
@@ -430,9 +422,9 @@ export function registerBotHandlers(bot: TelegramBot) {
                 try {
                     await withTypingIndicator(bot, chatId, async () => {
                         // Register user and get the personalized LLM greeting.
-                        const user = await registerOrGetUser(msg);
+                        const telegramId = await registerSender(msg);
 
-                        await chatAndReply(bot, msg, chatId, user.id, 'hi', async content => {
+                        await chatAndReply(bot, msg, chatId, telegramId, 'hi', async content => {
                             if (!content.trim()) {
                                 log.warn({ chatId, username: msg.from?.username }, 'LLM returned empty response on /start, suppressing');
                                 return;
@@ -456,10 +448,9 @@ export function registerBotHandlers(bot: TelegramBot) {
 
             try {
                 await withTypingIndicator(bot, chatId, async () => {
-                    // Ensure user exists to get userId
-                    const user = await registerOrGetUser(msg);
+                    const telegramId = await registerSender(msg);
 
-                    await chatAndReply(bot, msg, chatId, user.id, userText, async content => {
+                    await chatAndReply(bot, msg, chatId, telegramId, userText, async content => {
                         if (!content.trim()) {
                             log.warn({ chatId, username: msg.from?.username, userText }, 'LLM returned empty response, suppressing');
                             return;

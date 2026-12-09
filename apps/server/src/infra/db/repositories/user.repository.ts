@@ -104,7 +104,7 @@ function createUpdateData(updates: Partial<User>): Record<string, unknown> {
     'height',
     'weight',
     'fitnessGoal',
-    // BUG-036 + owner language rule (R3): the only writer is set_language,
+    // BUG-036 + owner language rule (R3): the only writer is save_profile's language field,
     // via userService.updateProfileData — Telegram never reaches this path
     // again after the user is created.
     'languageCode',

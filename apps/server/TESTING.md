@@ -71,7 +71,7 @@ describe('UserService', () => {
 - Integration: start via `buildServer()` and `fastify.inject`.  
 - E2E: run full app, preferably via `inject`.  
 - Aliases in Jest supported: `@app/*`, `@domain/*`, `@infra/*`, `@shared/*`, `@config/*`, `@main/*` (see `apps/server/jest.config.cjs`).  
-- Coverage в unit по умолчанию отключён; используйте `test:coverage*` скрипты для отчётов.  
+- Unit coverage is off by default; use the `test:coverage*` scripts for reports.  
 
 ---
 
@@ -194,24 +194,34 @@ it('should return unified error format', async () => {
 ---
 
 ## 11) Run Scripts
-```json
-{
-  "scripts": {
-    "test": "jest",
-    "test:unit": "jest src --testMatch=\"**/__tests__/**/*.unit.test.ts\"",
-    "test:integration": "RUN_DB_TESTS=1 jest --testMatch=\"**/tests/integration/**/*.integration.test.ts\"",
-    "test:e2e": "RUN_E2E=1 jest tests/e2e",
-    "test:coverage": "jest --coverage"
-  }
-}
-```
+From `apps/server` (full list in `package.json`):
+
+| Script | What it runs |
+|---|---|
+| `npm run test:unit` | Unit suites (`**/__tests__/**/*.unit.test.ts`, `tests/unit/**`), no database |
+| `npm run test:scenarios` | DB-backed scenarios (`tests/integration/scenarios/**`, incl. the agent runtime under `scenarios/agent/`) |
+| `npm run test:integration` | Every DB-backed integration suite (`tests/integration/**`, scenarios included) |
+| `npm run test:e2e` | E2E suites (`RUN_E2E=1`) |
+| `npm run test:coverage*` | The same with coverage |
 
 ### Integration DB Setup
-- Для интеграционных тестов требуется поднятая БД (Postgres):
-  - `docker compose up -d db`
-  - `RUN_DB_TESTS=1 npm run test:integration`
-- Общий тестовый setup выполняет инициализацию схемы БД только при `RUN_DB_TESTS=1` (см. `src/app/test/setup.ts`).  
-- Teardown закрывает пул к БД только при `RUN_DB_TESTS=1` (см. `src/app/test/teardown.ts`).
+- Integration tests need a running Postgres:
+  - `docker compose up -d db` (from the repo root)
+  - `npm run test:integration` (sets `RUN_DB_TESTS=1`; `DB_NAME` in `.env.test` must end in `_test`)
+- The shared test setup resets the schema and applies every `drizzle/*.sql` migration only with `RUN_DB_TESTS=1`
+  (see `src/app/test/setup.ts`); with `RUN_DB_TESTS=1` the same file closes each test file's
+  `@infra/db/drizzle` pool in `afterAll` (the pool lives in that file's module registry, so there is no global teardown).
+- A suite that needs a database of its own (a migration or a cross-database copy) creates and drops a throwaway
+  database whose name ends in `_test` (e.g. `tests/integration/database/runtime-cleanup-migration.integration.test.ts`).
+
+### The agent runtime in tests
+- No suite talks to a model. Jest maps `@anthropic-ai/claude-agent-sdk` to `tests/helpers/claude-agent-sdk.stub.ts`
+  (the real package is ESM-only); it provides only the MCP builders (`tool`, `createSdkMcpServer`).
+- Coach turns are driven through the real `CoachTurnService` with a scripted `query` (an async generator of SDK
+  messages) — see `tests/integration/scenarios/agent/coach-turn-harness.ts` and `scripted-query.integration.test.ts`.
+  Assertions are on the DB end state and the reply, never on internals.
+- Runs with the real model (local server, test DB, the personal subscription token) are the live harness of
+  claude-runtime-r1 T10a/T10b, not part of these suites.
 
 ---
 
@@ -508,99 +518,64 @@ describe('POST /api/bot/chat – integration', () => {
 ## 16.5) E2E Test Example (User Journey)
 ```ts
 // All comments in code are in English
-describe('User Registration Journey - E2E', () => {
+// Bot routes name the sender by Telegram id (docs/API_SPEC.md § 2.1, § 3.1); no internal user id
+// crosses the API. Every /api/bot/* call carries X-Api-Key.
+describe('Bot user journey - E2E', () => {
   let app: ReturnType<typeof buildServer>;
+  const headers = { 'x-api-key': process.env.BOT_API_KEY! };
 
   beforeAll(async () => {
     app = buildServer();
     await app.ready();
-    // Optionally: Seed initial data if needed
   });
 
   afterAll(async () => {
     await app.close();
-    // Clean up any created data
   });
 
-  it('should allow user to complete full registration flow', async () => {
-    // Step 1: User provides basic info
-    const basicInfo = {
-      provider: 'telegram',
-      providerUserId: `e2e_${Date.now()}`
-    };
+  it('should register a sender and answer its chat message', async () => {
+    const telegramId = Date.now();
 
+    // Step 1: the bot upserts the sender; the answer is the profile language only
     let res = await app.inject({
       method: 'POST',
-      url: '/api/auth/register',
-      payload: basicInfo
+      url: '/api/bot/user',
+      headers,
+      payload: { provider: 'telegram', providerUserId: String(telegramId), languageCode: 'en' }
     });
     expect(res.statusCode).toBe(200);
-    const user = res.json();
+    expect(res.json()).toEqual({ data: { languageCode: 'en' } });
 
-    // Step 2: User updates profile
-    res = await app.inject({
-      method: 'PUT',
-      url: `/api/bot/users/${user.id}/profile`,
-      payload: {
-        age: 25,
-        gender: 'female',
-        height: 165,
-        weight: 60,
-        fitnessLevel: 'intermediate',
-        fitnessGoal: 'lose weight'
-      }
-    });
-    expect(res.statusCode).toBe(200);
-
-    // Step 3: Verify profile is complete
-    res = await app.inject({
-      method: 'GET',
-      url: `/api/bot/users/${user.id}/profile`
-    });
-    expect(res.statusCode).toBe(200);
-    const profile = res.json();
-    expect(profile.profileStatus).toBe('complete');
-
-    // Step 4: User can now use chat feature
+    // Step 2: the sender chats, named by its Telegram id
     res = await app.inject({
       method: 'POST',
       url: '/api/bot/chat',
-      payload: {
-        userId: user.id,
-        message: 'Hello, I want to start my fitness journey!'
-      }
+      headers,
+      payload: { telegramId, message: 'Hello, I want to start my fitness journey!' }
     });
     expect(res.statusCode).toBe(200);
+    expect(res.json().data.content).toEqual(expect.any(String));
   });
 
-  it('should handle incomplete profile gracefully', async () => {
-    // Similar test but with incomplete profile
-    const basicInfo = {
-      provider: 'telegram',
-      providerUserId: `e2e_incomplete_${Date.now()}`
-    };
-
-    let res = await app.inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      payload: basicInfo
-    });
-    expect(res.statusCode).toBe(200);
-    const user = res.json();
-
-    // Try to chat without complete profile
-    res = await app.inject({
+  it('should answer 404 USER_NOT_FOUND for an unregistered sender', async () => {
+    const res = await app.inject({
       method: 'POST',
       url: '/api/bot/chat',
-      payload: {
-        userId: user.id,
-        message: 'Hello!'
-      }
+      headers,
+      payload: { telegramId: Date.now(), message: 'Hello!' }
     });
-    expect(res.statusCode).toBe(200);
-    const response = res.json();
-    // Should guide user to complete profile
-    expect(response.message).toContain('profile');
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: { code: 'USER_NOT_FOUND' } });
+  });
+
+  it('should reject a body that names the user by internal id', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bot/chat',
+      headers,
+      payload: { userId: 'some-uuid', message: 'Hello!' }
+    });
+    expect(res.statusCode).toBe(400);
   });
 });
 ```
@@ -725,7 +700,7 @@ The server must already be running (`lsof -i :3000` to check).
 ### Prerequisites
 - Dev server running on port 3000
 - API key: value of `BOT_API_KEY` from `apps/server/.env` (default: `dev-key`)
-- A valid `userId` from the `users` table
+- A Telegram id registered in `user_accounts` (`provider_user_id`); the bot routes name the sender by `telegramId`
 
 ### 19.1) Health Check (no auth required)
 ```bash
@@ -738,7 +713,7 @@ curl -s http://localhost:3000/health
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d '{"userId": "<USER_ID>", "message": "привет"}'
+  -d '{"telegramId": <TELEGRAM_ID>, "message": "hi"}'
 # Expected 200: {"data":{"content":"...", "timestamp":"..."}}
 # Verify: response is a greeting, not a stale answer from previous context.
 ```
@@ -748,7 +723,7 @@ curl -s -X POST http://localhost:3000/api/bot/chat \
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d '{"userId": "<USER_ID>", "message": "как дела?"}'
+  -d '{"telegramId": <TELEGRAM_ID>, "message": "how are you?"}'
 # Expected 200: response references the previous greeting and maintains context.
 ```
 
@@ -757,7 +732,7 @@ curl -s -X POST http://localhost:3000/api/bot/chat \
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: dev-key" \
-  -d '{"userId": "<REG_USER_ID>", "message": "привет"}'
+  -d '{"telegramId": <REG_TELEGRAM_ID>, "message": "hi"}'
 # Expected 200: bot starts collecting profile data (asks for age, gender, etc.)
 ```
 
@@ -766,13 +741,13 @@ curl -s -X POST http://localhost:3000/api/bot/chat \
 # Missing key — expect 401
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
-  -d '{"userId": "any", "message": "test"}'
+  -d '{"telegramId": 1, "message": "test"}'
 
 # Wrong key — expect 403
 curl -s -X POST http://localhost:3000/api/bot/chat \
   -H "Content-Type: application/json" \
   -H "X-Api-Key: wrong-key" \
-  -d '{"userId": "any", "message": "test"}'
+  -d '{"telegramId": 1, "message": "test"}'
 ```
 
 ### 19.6) Mini App — Profile (initData auth)
@@ -795,14 +770,12 @@ tail -n 50 logs/server.log | cat
 ```
 
 ### What to Watch For
-- **Stale context**: Bot responds to an old question instead of the current message.
-  This was caused by broken message alternation in `conversation_turns` (consecutive
-  same-role rows). Fixed by applying `mergeMessageRuns` from `@langchain/core/messages`
-  in all subgraphs before `model.invoke`.
-- **Phase leaking**: Bot references data from a different phase (e.g., training data
-  shown during chat). Check that `getMessagesForPrompt` filters correctly.
-- **Slow responses**: Typical LLM response time is 2-8 seconds. Anything > 15 seconds
-  suggests a timeout or retry loop.
+- **Stale context**: the coach answers an old question instead of the current message. Check the turn with
+  `npm run print-transcript` (the run's rows in stream order, its `llm_calls` rows and the run header with mode and
+  cost).
+- **Wrong mode**: the run header's `mode` does not match the user's state (a workout in progress must be `workout`).
+- **Slow responses**: a turn with several tool calls can take tens of seconds; the run row's `latency_ms` and
+  `num_turns` show where it went.
 
 ---
 

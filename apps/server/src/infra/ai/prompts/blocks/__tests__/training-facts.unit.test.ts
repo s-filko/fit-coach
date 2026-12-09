@@ -258,7 +258,7 @@ const DATA: TrainingFactsData = {
 };
 
 describe('TRAINING_TODAY_V1 (# Today)', () => {
-  const text = TRAINING_TODAY_V1.render(DATA, CTX, 0) ?? '';
+  const text = TRAINING_TODAY_V1.render(DATA, CTX) ?? '';
 
   it('has id training.today and renders the exact header, previous workout, plan and sets', () => {
     expect(TRAINING_TODAY_V1.id).toBe('training.today');
@@ -281,7 +281,6 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
     const named = TRAINING_TODAY_V1.render(
       { ...DATA, history: [history(ID.curl, 'Seated Leg Curl', '3×15', [])] },
       CTX,
-      0,
     );
     expect(named).toContain(`- Seated Leg Curl [id ${ID.curl}] — plan 3×15 — nothing yet`);
   });
@@ -293,7 +292,6 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
       TRAINING_TODAY_V1.render(
         { ...DATA, history: [history(ID.curl, 'Seated Leg Curl', '3×15', [], null, weightMode)] },
         CTX,
-        0,
       ) ?? '';
 
     expect(render('optional')).toContain(
@@ -306,13 +304,13 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
 
   it('states the place only when stated', () => {
     expect(text).not.toContain('Place');
-    const placed = TRAINING_TODAY_V1.render({ ...DATA, session: makeSession({ place: 'Hotel gym' }) }, CTX, 0);
+    const placed = TRAINING_TODAY_V1.render({ ...DATA, session: makeSession({ place: 'Hotel gym' }) }, CTX);
     expect(placed?.split('\n')[1]).toBe('Place: Hotel gym.');
   });
 
   it('says "No plan for this session." and lists ad-hoc exercises when there is no plan', () => {
     const adhoc = makeSession({ sessionPlanJson: null });
-    const out = TRAINING_TODAY_V1.render({ ...DATA, session: adhoc, lastWorkout: null }, CTX, 0) ?? '';
+    const out = TRAINING_TODAY_V1.render({ ...DATA, session: adhoc, lastWorkout: null }, CTX) ?? '';
     expect(out).toContain('No plan for this session.');
     expect(out).toContain('Sets so far:');
     expect(out).not.toContain('Previous workout');
@@ -322,7 +320,7 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
   it('adds one fact line for a stale session (retro-logging), nothing otherwise', () => {
     expect(text).not.toContain('No activity');
     const stale = makeSession({ lastActivityAt: new Date('2026-10-01T07:55:00.000Z') }); // 3 h before NOW
-    const out = TRAINING_TODAY_V1.render({ ...DATA, session: stale }, CTX, 0) ?? '';
+    const out = TRAINING_TODAY_V1.render({ ...DATA, session: stale }, CTX) ?? '';
     expect(out).toContain("No activity for 3 h; a set logged now is dated to the session's last activity.");
   });
 
@@ -332,7 +330,7 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
     session.exercises[0]?.sets.push(
       set({ type: 'strength', reps: 10, weight: 100, weightUnit: 'kg' }, { createdAt: future }),
     );
-    const out = TRAINING_TODAY_V1.render({ ...DATA, session }, CTX, 0) ?? '';
+    const out = TRAINING_TODAY_V1.render({ ...DATA, session }, CTX) ?? '';
     expect(out).not.toMatch(/-\d+\s*min|\(-\d|min ago|Session started/);
   });
 
@@ -343,11 +341,11 @@ describe('TRAINING_TODAY_V1 (# Today)', () => {
 });
 
 describe('TRAINING_HISTORY_V1 (# History)', () => {
-  const text = TRAINING_HISTORY_V1.render(DATA, CTX, 0) ?? '';
+  const text = TRAINING_HISTORY_V1.render(DATA, CTX) ?? '';
 
   it('has id training.history; absent (null) with no exercises', () => {
     expect(TRAINING_HISTORY_V1.id).toBe('training.history');
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [] }, CTX, 0)).toBeNull();
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [] }, CTX)).toBeNull();
   });
 
   it('renders the leg press entry: dated lines, RPE rules, trend', () => {
@@ -386,7 +384,7 @@ describe('TRAINING_HISTORY_V1 (# History)', () => {
   });
 
   it('says "no earlier record" when there is no performance', () => {
-    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [history(ID.curl, 'Leg Curl', '3×15', [])] }, CTX, 0);
+    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [history(ID.curl, 'Leg Curl', '3×15', [])] }, CTX);
     expect(out).toContain('Leg Curl (today 3×15)\n- no earlier record');
   });
 
@@ -398,7 +396,7 @@ describe('TRAINING_HISTORY_V1 (# History)', () => {
       [performance(ID.plank, 'Plank', '2026-09-21', hold([45]))],
       evening('2026-09-29'),
     );
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [skipped] }, CTX, 0)).toContain(
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [skipped] }, CTX)).toContain(
       'Plank (today 2×45)\n- skipped Tuesday Sep 29 (planned, not done)\n- 10 days ago, Monday Sep 21: 45 s',
     );
     const older = history(
@@ -408,7 +406,7 @@ describe('TRAINING_HISTORY_V1 (# History)', () => {
       [performance(ID.plank, 'Plank', '2026-09-29', hold([45]))],
       evening('2026-09-21'),
     );
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [older] }, CTX, 0)).not.toContain('skipped');
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [older] }, CTX)).not.toContain('skipped');
   });
 
   it('carries no recommendation, verdict, reason or target wording', () => {
@@ -425,7 +423,7 @@ describe('RPE rules', () => {
         sessionExercise: sessionExercise(ID.press, 'X', sets),
       },
     ]);
-    const lines = (TRAINING_HISTORY_V1.render({ ...DATA, history: [h] }, CTX, 0) ?? '').split('\n');
+    const lines = (TRAINING_HISTORY_V1.render({ ...DATA, history: [h] }, CTX) ?? '').split('\n');
     return lines.find(l => l.startsWith('- 4 days ago')) ?? '';
   };
 
@@ -675,12 +673,12 @@ describe('Habit and loads used', () => {
         { label: 'bike', minMinutes: 8, maxMinutes: 8 },
       ],
     };
-    const out = TRAINING_HISTORY_V1.render({ ...DATA, warmupHabit: habit }, CTX, 0) ?? '';
+    const out = TRAINING_HISTORY_V1.render({ ...DATA, warmupHabit: habit }, CTX) ?? '';
     expect(out.split('\n\n').slice(0, 2)).toEqual([
       '# History (before today)',
       'Habit: a cardio warm-up (treadmill 10–15 min, bike 8 min) before 9 of the last 10 workouts.',
     ]);
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [], warmupHabit: habit }, CTX, 0)).toContain('Habit:');
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [], warmupHabit: habit }, CTX)).toContain('Habit:');
   });
 
   it('collectLoadsUsed: distinct kg loads ascending with the last day each was used', () => {
@@ -725,12 +723,12 @@ describe('Habit and loads used', () => {
       performance(ID.press, 'X', '2026-01-12', strength([[10, 100]])),
       performance(ID.press, 'X', '2025-11-18', strength([[10, 60]])),
     ]);
-    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [h] }, CTX, 0) ?? '';
+    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [h] }, CTX) ?? '';
     expect(out).toContain('- Loads used: 80, 90 kg; 100 kg last on Jan 12 2026; 60 kg last on Nov 18 2025.');
   });
 
   it('no Loads used line for holds', () => {
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[1] as ExerciseHistory] }, CTX, 0)).not.toContain(
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[1] as ExerciseHistory] }, CTX)).not.toContain(
       'Loads used',
     );
   });
@@ -747,13 +745,13 @@ describe('Today: planning warnings and notes', () => {
         exercises: plan.exercises.map(e => (e.exerciseId === ID.ext ? { ...e, notes: 'keep it light' } : e)),
       },
     });
-    const out = TRAINING_TODAY_V1.render({ ...DATA, session }, CTX, 0) ?? '';
+    const out = TRAINING_TODAY_V1.render({ ...DATA, session }, CTX) ?? '';
     expect(out).toContain('Planning warnings: slept badly; lower back is sore.');
     expect(out).toContain(`- Leg Extension [id ${ID.ext}] — plan 3×15 — planning note: keep it light — nothing yet`);
   });
 
   it('prints nothing extra when the plan has none', () => {
-    const out = TRAINING_TODAY_V1.render(DATA, CTX, 0) ?? '';
+    const out = TRAINING_TODAY_V1.render(DATA, CTX) ?? '';
     expect(out).not.toMatch(/Planning (warnings|note)/);
   });
 });
@@ -769,7 +767,7 @@ describe('Today: check-in (D12) and reported today (D13)', () => {
       ...over,
     }) as UserFact;
   const render = (over: Partial<TrainingFactsData>): string =>
-    TRAINING_TODAY_V1.render({ ...DATA, ...over }, CTX, 0) ?? '';
+    TRAINING_TODAY_V1.render({ ...DATA, ...over }, CTX) ?? '';
   const CHECK = 'Check-in: ask how the lower back is today — not asked yet today.';
 
   it('first turn with a constraint: one line per constrained muscle group, in plain words', () => {
@@ -832,21 +830,21 @@ describe('History: the habit line replaces the cardio warm-up block', () => {
   const bikeFirst = [HISTORY[2]!, HISTORY[0]!];
 
   it('drops the first exercise history when its kind is in the habit', () => {
-    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: bikeFirst, warmupHabit: habit }, CTX, 0) ?? '';
+    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: bikeFirst, warmupHabit: habit }, CTX) ?? '';
     expect(out).toContain('Habit:');
     expect(out).not.toContain('Cycling');
     expect(out).toContain('45° Leg Press');
   });
 
   it('keeps it without a habit, or when the cardio is not first', () => {
-    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: bikeFirst, warmupHabit: null }, CTX, 0)).toContain('Cycling');
+    expect(TRAINING_HISTORY_V1.render({ ...DATA, history: bikeFirst, warmupHabit: null }, CTX)).toContain('Cycling');
     expect(
-      TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[0]!, HISTORY[2]!], warmupHabit: habit }, CTX, 0),
+      TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[0]!, HISTORY[2]!], warmupHabit: habit }, CTX),
     ).toContain('Cycling');
   });
 
   it('with only the warm-up exercise today, the block is just the habit line', () => {
-    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[2]!], warmupHabit: habit }, CTX, 0);
+    const out = TRAINING_HISTORY_V1.render({ ...DATA, history: [HISTORY[2]!], warmupHabit: habit }, CTX);
     expect(out).toBe(
       '# History (before today)\n\nHabit: a cardio warm-up (bike 8 min) before 9 of the last 10 workouts.',
     );

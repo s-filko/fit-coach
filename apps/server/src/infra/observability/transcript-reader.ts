@@ -1,7 +1,7 @@
 /**
  * Read-only fetches for `print-transcript` — the one command that reconstructs a run or a
  * session from the durable record this plan built (conversation_runs/conversation_turns from Tasks
- * 1–3, llm_calls/prompt_blobs from Tasks 4–6). No writes; INV-LLM-001 is unaffected (this never
+ * 1–3, llm_calls/prompt_blobs from Tasks 4–6). No writes; INV-CONV-009 is unaffected (this never
  * builds a prompt, it prints one that already happened).
  */
 import { and, asc, eq, gte, lte } from 'drizzle-orm';
@@ -14,8 +14,11 @@ export interface RunSummary {
   runId: string;
   userId: string;
   createdAt: Date;
-  phaseIn: string;
-  phaseOut: string | null;
+  mode: string;
+  agentSessionId: string | null;
+  /** The runtime-reported cost of the turn in USD; null for a failed turn. */
+  costUsd: number | null;
+  numTurns: number | null;
   model: string | null;
   outcome: string;
   errorClass: string | null;
@@ -58,8 +61,8 @@ export interface RunTranscript {
 }
 
 /**
- * The 12-field `conversation_runs` row → `RunSummary` projection — one place, used by both the
- * single-run and the windowed fetch below. Two copies of a 12-field projection drift field by
+ * The `conversation_runs` row → `RunSummary` projection — one place, used by both the
+ * single-run and the windowed fetch below. Two copies of the projection drift field by
  * field; `loadTurnsAndCalls` above is shared for the same reason.
  */
 function toRunSummary(runRow: typeof conversationRuns.$inferSelect): RunSummary {
@@ -67,8 +70,10 @@ function toRunSummary(runRow: typeof conversationRuns.$inferSelect): RunSummary 
     runId: runRow.runId,
     userId: runRow.userId,
     createdAt: runRow.createdAt,
-    phaseIn: runRow.phaseIn,
-    phaseOut: runRow.phaseOut,
+    mode: runRow.mode,
+    agentSessionId: runRow.agentSessionId,
+    costUsd: runRow.costUsd === null ? null : Number(runRow.costUsd),
+    numTurns: runRow.numTurns,
     model: runRow.model,
     outcome: runRow.outcome,
     errorClass: runRow.errorClass,
@@ -133,13 +138,12 @@ function transcriptTimestamp(rt: Pick<RunTranscript, 'run' | 'turns'>): Date {
 
 /**
  * Every run of `userId` active in `[since, until]`, oldest first — including a run whose
- * `conversation_runs` row was never written (`commit.node.ts:99-131`
- * swallows a `recordRun` failure, and a process killed before that point reaches neither path;
- * INV-LLM-009 still guarantees the inbound message was persisted, keyed by `run_id`, before the graph
- * ran). Such a run is discovered from `conversation_turns` instead — the only one of the three
- * tables carrying `user_id` directly — and windowed by ITS OWN `created_at`, since there is no run
- * row to window by. `RunTranscript.run` is `null` for exactly this case; `--run` already returns it
- * that way, this just makes `--session`/`--user` find it too.
+ * `conversation_runs` row was never written (a failed turn whose own run-row write failed too — logged,
+ * not rethrown — or a process killed mid-turn; INV-LLM-009 still guarantees the inbound message was
+ * persisted, keyed by `run_id`, before the runtime ran). Such a run is discovered from
+ * `conversation_turns` instead — the only one of the three tables carrying `user_id` directly — and
+ * windowed by ITS OWN `created_at`, since there is no run row to window by. `RunTranscript.run` is `null`
+ * for exactly this case; `--run` already returns it that way, this just makes `--session`/`--user` find it too.
  */
 export async function fetchRunsForUserWindow(userId: string, since: Date, until: Date): Promise<RunTranscript[]> {
   const runRows = await db

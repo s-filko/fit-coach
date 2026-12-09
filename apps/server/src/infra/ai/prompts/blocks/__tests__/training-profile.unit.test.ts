@@ -76,18 +76,23 @@ const FACTS: UserFact[] = [
   fact('coaching_preference', 'Speaks Russian'),
 ];
 
+/** No fact is due for review: stated explicitly, the renderer has no default (orchestrator 2026-12-06). */
+const NONE_DUE: ReadonlySet<string> = new Set();
+
 describe('renderTrainingProfile', () => {
   it('starts with the user line, omitting unknown parts', () => {
     expect(
-      renderTrainingProfile(USER, [fact('equipment', 'Home gym')])
+      renderTrainingProfile(USER, [fact('equipment', 'Home gym')], NONE_DUE)
         .split('\n')
         .slice(0, 2),
     ).toEqual(['# Profile', '- Alex, intermediate']);
-    expect(renderTrainingProfile({ id: 'u2', firstName: 'Sam', weight: 70 }, []).split('\n')[1]).toBe('- Sam');
+    expect(renderTrainingProfile({ id: 'u2', firstName: 'Sam', weight: 70 }, [], NONE_DUE).split('\n')[1]).toBe(
+      '- Sam',
+    );
   });
 
   it('collapses facts on one (category, muscleGroup) to the latest one; ties go to more confirmations', () => {
-    const text = renderTrainingProfile(USER, FACTS);
+    const text = renderTrainingProfile(USER, FACTS, NONE_DUE);
     const lowerBack = text.split('\n').filter(l => l.includes('Lower back'));
     expect(lowerBack).toEqual(['- Lower back: avoid heavy axial loading']);
 
@@ -95,26 +100,34 @@ describe('renderTrainingProfile', () => {
       fact('physical_constraint', 'Knee: old wording', { muscleGroup: 'quads', confirmations: 1 }),
       fact('physical_constraint', 'Knee: confirmed wording', { muscleGroup: 'quads', confirmations: 4 }),
     ];
-    expect(renderTrainingProfile(USER, tie)).toContain('- Knee: confirmed wording');
-    expect(renderTrainingProfile(USER, tie)).not.toContain('old wording');
+    expect(renderTrainingProfile(USER, tie, NONE_DUE)).toContain('- Knee: confirmed wording');
+    expect(renderTrainingProfile(USER, tie, NONE_DUE)).not.toContain('old wording');
   });
 
   it('drops break facts', () => {
-    expect(renderTrainingProfile(USER, FACTS)).not.toContain('Pause after a trip');
+    expect(renderTrainingProfile(USER, FACTS, NONE_DUE)).not.toContain('Pause after a trip');
   });
 
   it("shows a progression scheme as the client's words (the description when none), never its machine shape", () => {
-    const text = renderTrainingProfile(USER, FACTS);
+    const text = renderTrainingProfile(USER, FACTS, NONE_DUE);
     expect(text).toContain('- Progression preference: wants to progress by reps');
     expect(text).not.toContain('double_progression');
-    const bare = renderTrainingProfile(USER, [fact('progression_scheme', 'progression_scheme id=linear_progression')]);
+    const bare = renderTrainingProfile(
+      USER,
+      [fact('progression_scheme', 'progression_scheme id=linear_progression')],
+      NONE_DUE,
+    );
     expect(bare).toContain('- Progression preference: Fixed sets and reps every workout.');
-    const malformed = renderTrainingProfile(USER, [fact('progression_scheme', 'progression_scheme id=unknown_one')]);
+    const malformed = renderTrainingProfile(
+      USER,
+      [fact('progression_scheme', 'progression_scheme id=unknown_one')],
+      NONE_DUE,
+    );
     expect(malformed).not.toContain('unknown_one');
   });
 
   it('puts physical constraints first, then keeps the incoming order', () => {
-    const lines = renderTrainingProfile(USER, FACTS).split('\n').slice(2);
+    const lines = renderTrainingProfile(USER, FACTS, NONE_DUE).split('\n').slice(2);
     expect(lines).toEqual([
       '- Lower back: avoid heavy axial loading',
       '- Prefers machines and cables',
@@ -128,7 +141,7 @@ describe('renderTrainingProfile', () => {
   });
 
   it('prints no confirmation counts, dates or category headings', () => {
-    const text = renderTrainingProfile(USER, FACTS);
+    const text = renderTrainingProfile(USER, FACTS, NONE_DUE);
     expect(text).not.toMatch(/confirmed|×|\d{4}-\d{2}-\d{2}|updated|physical_constraint|coaching_preference/i);
   });
 
@@ -137,12 +150,12 @@ describe('renderTrainingProfile', () => {
       durability: 'long_term',
       phaseNote: 'in a cast three weeks ago',
     });
-    expect(renderTrainingProfile(USER, [f])).toContain('- Wrist injury (in a cast three weeks ago)');
+    expect(renderTrainingProfile(USER, [f], NONE_DUE)).toContain('- Wrist injury (in a cast three weeks ago)');
   });
 
   it('shows neither the registration goal nor body metrics (i0 replay profile)', () => {
     for (const facts of [[], FACTS]) {
-      const text = renderTrainingProfile(USER, facts);
+      const text = renderTrainingProfile(USER, facts, NONE_DUE);
       expect(text).not.toContain('Goal at registration');
       expect(text).not.toContain('3 sessions a week');
       expect(text).not.toMatch(/180 cm|80 kg|34/);
@@ -150,6 +163,39 @@ describe('renderTrainingProfile', () => {
   });
 
   it('says so when nothing is known', () => {
-    expect(renderTrainingProfile(null, [])).toBe('# Profile\n- No profile data yet.');
+    expect(renderTrainingProfile(null, [], NONE_DUE)).toBe('# Profile\n- No profile data yet.');
+  });
+});
+
+/**
+ * BR-CONV-026 (prompt fix 2026-12-06): in the workout `# Profile` a fact due for review carries, inside its
+ * parentheses after the phase note, when the client stated it and that it may no longer apply. `dueIds` is required.
+ */
+describe('BR-CONV-026 — renderTrainingProfile marks a fact due for review as unconfirmed', () => {
+  const STATUS = 'stated 2026-09-20, not confirmed since; it may no longer apply';
+
+  it('after the phase note of a due long-term fact, in the same parentheses', () => {
+    const knee = fact('physical_constraint', 'Left knee pain', {
+      durability: 'long_term',
+      phaseNote: 'brace on for squats',
+    });
+    expect(renderTrainingProfile(USER, [knee], new Set([knee.id]))).toContain(
+      `- Left knee pain (brace on for squats; ${STATUS})`,
+    );
+  });
+
+  it('a due fact without a phase note gets the status alone in parentheses; a fact not due is unchanged', () => {
+    const calf = fact('physical_constraint', 'Left calf tight after running');
+    const gym = fact('equipment', 'Home gym');
+    const lines = renderTrainingProfile(USER, [calf, gym], new Set([calf.id])).split('\n');
+    expect(lines).toContain(`- Left calf tight after running (${STATUS})`);
+    expect(lines).toContain('- Home gym');
+    expect(lines.filter(l => l.includes('not confirmed since'))).toHaveLength(1);
+  });
+
+  it('dueIds is required: a call without it does not compile', () => {
+    // @ts-expect-error -- the caller states which facts are due; there is no "none due" default.
+    const render = (): string => renderTrainingProfile(USER, []);
+    expect(typeof render).toBe('function');
   });
 });

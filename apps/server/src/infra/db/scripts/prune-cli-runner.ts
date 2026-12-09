@@ -1,8 +1,7 @@
 /**
- * The one CLI shape behind both pruning scripts (BR-LLM-005 checkpoints, BR-LLM-011 payloads):
- * same flag parsing, same statement loop, same `.catch`/`.finally` shape, so the two cannot drift
- * into answering `--apply` or `--days` differently. Each caller supplies only what differs (the
- * statement builder, the default window, and how a result's row count and its log line read).
+ * The CLI shape of the pruning script (BR-LLM-011 payloads): flag parsing, the statement loop and the
+ * `.catch`/`.finally` shape. The caller supplies the statement builder, the default window, and how a
+ * result's row count and its log line read.
  */
 import type { QueryResult } from 'pg';
 

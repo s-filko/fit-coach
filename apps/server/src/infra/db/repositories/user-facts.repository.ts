@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 
 import type {
   FactCategory,
@@ -10,7 +10,15 @@ import type {
   UserFact,
 } from '@domain/user/ports';
 import { computeFactKey } from '@domain/user/services/fact-key';
-import { closureMoment, isActiveForPrompt, resolveLifecycle } from '@domain/user/services/fact-lifecycle';
+import {
+  ASK_ONCE_WINDOW_MS,
+  closureMoment,
+  expiryAction,
+  isActiveForPrompt,
+  resolveLifecycle,
+  reviewScheduleOnConfirm,
+  SupersedeTargetRefusal,
+} from '@domain/user/services/fact-lifecycle';
 
 import { db } from '@infra/db/drizzle';
 import { userFacts } from '@infra/db/schema';
@@ -28,6 +36,7 @@ function toUserFact(row: typeof userFacts.$inferSelect): UserFact {
     durability: row.durability,
     expiresAt: row.expiresAt,
     reviewAfter: row.reviewAfter,
+    reviewIntervalDays: row.reviewIntervalDays,
     phaseNote: row.phaseNote,
     phaseAt: row.phaseAt,
     onExpiry: row.onExpiry,
@@ -38,6 +47,7 @@ function toUserFact(row: typeof userFacts.$inferSelect): UserFact {
     supersedesId: row.supersedesId,
     context: row.context,
     evidence: row.evidence,
+    reviewAskedAt: row.reviewAskedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -58,12 +68,23 @@ function visibleAt(now: Date) {
 }
 
 /**
- * The SQL twin of `isExpired`: an ACTIVE short fact whose TTL is up at the
- * caller's `now` (<=) — the exact complement of the expiry clause in
- * {@link visibleAt}. Kept next to it so the two cannot drift.
+ * The rows whose expiry may be due at `now`: an ACTIVE short fact whose TTL is up (<=), or an ACTIVE long-term fact
+ * whose review was raised. A superset only: which of them is expired is decided by the domain's `expiryAction`, the
+ * one definition, so this SQL cannot drift from it.
  */
-function expiredAt(now: Date) {
-  return and(eq(userFacts.status, 'active'), eq(userFacts.durability, 'short'), lte(userFacts.expiresAt, now));
+function expiryCandidatesAt(now: Date) {
+  return and(
+    eq(userFacts.status, 'active'),
+    or(
+      and(eq(userFacts.durability, 'short'), lte(userFacts.expiresAt, now)),
+      and(eq(userFacts.durability, 'long_term'), isNotNull(userFacts.reviewAskedAt)),
+    ),
+  );
+}
+
+/** Expired at `now` by the domain rule, with the ask window of the expiry pass. */
+function isExpiredRow(fact: UserFact, now: Date): boolean {
+  return expiryAction(fact, now, ASK_ONCE_WINDOW_MS) !== null;
 }
 
 /** Postgres unique-violation (the partial unique index) — matched by code, never message text. */
@@ -103,19 +124,46 @@ export class UserFactsRepository implements IUserFactsService {
     const rows = await db
       .select()
       .from(userFacts)
-      .where(and(eq(userFacts.userId, userId), expiredAt(now)))
+      .where(and(eq(userFacts.userId, userId), expiryCandidatesAt(now)))
       .orderBy(asc(userFacts.expiresAt));
-    return rows.map(toUserFact);
+    return rows.map(toUserFact).filter(fact => isExpiredRow(fact, now));
   }
 
   async archiveExpired(userId: string, factId: string, now: Date): Promise<boolean> {
-    const rows = await db
-      .update(userFacts)
-      .set({ status: 'archived', archivedAt: now, archivedReason: 'expired', updatedAt: now })
-      // The guard lives in the write: a fact re-stated since (TTL renewed) or already archived is not touched.
-      .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), expiredAt(now)))
-      .returning({ id: userFacts.id });
-    return rows.length > 0;
+    return db.transaction(async tx => {
+      // The guard lives in the write: the row is locked and re-checked, so a fact re-stated since (TTL renewed, review
+      // confirmed) or already archived is not touched.
+      const [row] = await tx
+        .select()
+        .from(userFacts)
+        .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), expiryCandidatesAt(now)))
+        .for('update');
+      if (row === undefined || !isExpiredRow(toUserFact(row), now)) {
+        return false;
+      }
+      await tx
+        .update(userFacts)
+        .set({ status: 'archived', archivedAt: now, archivedReason: 'expired', updatedAt: now })
+        .where(eq(userFacts.id, factId));
+      return true;
+    });
+  }
+
+  async markReviewAsked(userId: string, factIds: string[], now: Date): Promise<void> {
+    if (factIds.length === 0) {
+      return;
+    }
+    const mine = and(eq(userFacts.userId, userId), inArray(userFacts.id, factIds), eq(userFacts.status, 'active'));
+    await db.transaction(async tx => {
+      await tx
+        .update(userFacts)
+        .set({ status: 'archived', archivedAt: now, archivedReason: 'expired', updatedAt: now })
+        .where(and(mine, eq(userFacts.durability, 'short'), eq(userFacts.onExpiry, 'ask_once')));
+      await tx
+        .update(userFacts)
+        .set({ reviewAskedAt: now, updatedAt: now })
+        .where(and(mine, eq(userFacts.durability, 'long_term')));
+    });
   }
 
   async getConstraints(userId: string, now: Date): Promise<UserFact[]> {
@@ -151,6 +199,17 @@ export class UserFactsRepository implements IUserFactsService {
     now: Date,
     sourceTurnId?: string,
   ): Promise<RememberFactOutcome> {
+    // claude-runtime-r1 live finding (2026-12-06): the link names only a CLOSED fact of this user. Checked once,
+    // before any write and on every branch below — an active target would leave two active rows for one subject.
+    if (input.supersedesFactId !== undefined) {
+      const target = await this.rowById(userId, input.supersedesFactId);
+      if (target === null) {
+        throw new SupersedeTargetRefusal('not_found', input.supersedesFactId);
+      }
+      if (target.status === 'active') {
+        throw new SupersedeTargetRefusal('active', input.supersedesFactId);
+      }
+    }
     const factKey = computeFactKey(input.fact);
     // A correction references the row by id (the corrected text normalises to a
     // NEW key); without an id, the key lookup is the dedupe.
@@ -183,6 +242,7 @@ export class UserFactsRepository implements IUserFactsService {
       durability: lifecycle.durability,
       expiresAt: lifecycle.expiresAt,
       reviewAfter: lifecycle.reviewAfter,
+      reviewIntervalDays: lifecycle.reviewIntervalDays,
       onExpiry: lifecycle.onExpiry,
       phaseNote: input.phaseNote ?? null,
       phaseAt: input.phaseNote != null ? now : null,
@@ -203,6 +263,8 @@ export class UserFactsRepository implements IUserFactsService {
           context: input.context ?? row.context,
           evidence: input.evidence ?? row.evidence,
           ...lifecycleValues,
+          // D40: the correction confirms the fact — a long-term result takes the domain's confirmation schedule.
+          ...reviewScheduleOnConfirm(row, now, input),
           updatedAt: now,
         })
         .where(eq(userFacts.id, row.id))
@@ -305,7 +367,7 @@ export class UserFactsRepository implements IUserFactsService {
       return existing;
     }
     // AC-FL-3/AC-FL-4: the closure is stamped WHEN THE RETRACTION WAS STATED —
-    // the episode clock on the summariser path, `now` in live conversation —
+    // the quoted user line's time on the facts-job path, `now` in live conversation —
     // so the stale-evidence guard compares against the right moment. `now`
     // stays the clock for updatedAt.
     const closureAt = input.evidenceAt ?? now;
@@ -316,7 +378,7 @@ export class UserFactsRepository implements IUserFactsService {
         archivedAt: now,
         archivedReason: 'user_closed',
         closedByUserAt: closureAt,
-        // The summariser's rationale is "how we learned this" — the retraction.
+        // The operation's rationale is "how we learned this" — the retraction.
         ...(input.reason != null ? { context: input.reason } : {}),
         updatedAt: now,
       })
@@ -326,14 +388,29 @@ export class UserFactsRepository implements IUserFactsService {
   }
 
   async confirmFact(userId: string, factId: string, now: Date): Promise<boolean> {
-    const rows = await db
-      .update(userFacts)
-      .set({ confirmations: sql`${userFacts.confirmations} + 1`, updatedAt: now })
-      // D-C: only the counter and timestamp move — the text is never rewritten.
+    // The row is read under a lock so the one active check below holds until the write.
+    return db.transaction(async tx => {
+      const [row] = await tx
+        .select()
+        .from(userFacts)
+        .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId)))
+        .for('update');
       // Active rows only: a closed fact is never confirmed back to life.
-      .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), eq(userFacts.status, 'active')))
-      .returning({ id: userFacts.id });
-    return rows.length > 0;
+      if (row === undefined || row.status !== 'active') {
+        return false;
+      }
+      await tx
+        .update(userFacts)
+        .set({
+          confirmations: row.confirmations + 1,
+          updatedAt: now,
+          // D40: a long-term fact's review date moves by its stored interval (null for short/permanent = unchanged).
+          ...reviewScheduleOnConfirm(row, now),
+        })
+        // D-C: the counter, timestamp and review date move — the text is never rewritten.
+        .where(eq(userFacts.id, row.id));
+      return true;
+    });
   }
 
   async supersedeFact(
@@ -365,6 +442,9 @@ export class UserFactsRepository implements IUserFactsService {
       explicit: input.explicitPermanent,
       confirmations: 1, // a superseding statement starts its own history
     });
+    // D40: the rewrite confirms the old fact — a long-term result takes the domain's confirmation schedule. Decided
+    // before any write: a long-term row without a stored interval throws with nothing archived.
+    const schedule = reviewScheduleOnConfirm(existing, now, input);
 
     // The old row is archived with its text and history intact — only its
     // status/reason move; the new row below carries the corrected statement.
@@ -395,6 +475,8 @@ export class UserFactsRepository implements IUserFactsService {
         durability: lifecycle.durability,
         expiresAt: lifecycle.expiresAt,
         reviewAfter: lifecycle.reviewAfter,
+        reviewIntervalDays: lifecycle.reviewIntervalDays,
+        ...schedule,
         onExpiry: lifecycle.onExpiry,
         phaseNote: input.phaseNote ?? null,
         phaseAt: input.phaseNote != null ? now : null,

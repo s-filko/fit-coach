@@ -1,443 +1,67 @@
-# FEAT-0006: Registration Data Collection (Unified JSON Mode)
+# FEAT-0006: Registration Data Collection
 
-**Status**: ✅ Implemented
-**Version**: 2.0 (Refactored with unified JSON mode LLM approach)
-
-## Overview
-
-Registration collects essential user profile data through conversational AI using a single unified LLM call with JSON mode. The system dynamically generates prompts based on missing fields, extracts structured data, and provides natural language responses in a single API round-trip.
+> Rewritten 2026-12-06 to the Claude Agent SDK runtime (ADR-0014). The JSON-mode `RegistrationService` / `PromptService`
+> / `LLMService` design this file used to describe was deleted; it is in git history only. Retired 2026-12-06 and not
+> reused: this file's AC-0033 (values stored as English enums and metric integers — superseded by AC-1428; FEAT-0007's
+> AC-0033, a planned criterion, is a separate definition and stays). The extended registration of FEAT-0007 is
+> specified but not implemented.
 
 ## User Story
 
-As a new user, I want to complete registration through natural conversation in my language, so that the AI coach can create a personalized fitness plan for me.
+As a new user, I want to complete registration through a natural conversation in my language, so that the coach can
+build a training plan for me.
 
-## Key Changes from v1.0
+## Behaviour
 
-### What Changed
-
-- **Single LLM call** with JSON mode instead of multiple parsing steps
-- **Removed services**: ProfileParserService, data-transformers, messages.ts, registration.config.ts
-- **Centralized validation**: All field validators in `registration.validation.ts`
-- **Dynamic prompts**: PromptService generates context-aware system prompts
-- **Incremental extraction**: Fields extracted and saved as they appear in conversation
-
-### Current Implementation
-
-- `RegistrationService.processUserMessage()` - single entry point
-- JSON response schema: `{extracted_data, response, is_confirmed}`
-- Zod-based validation with centralized field validators
-- Conversation context integration (sliding window, phase transitions)
-
-## Technical Architecture
-
-### Flow Diagram
-
-```
-User Message → RegistrationService.processUserMessage()
-                ↓
-                Load conversation context (phase='registration')
-                ↓
-                PromptService.buildUnifiedRegistrationPrompt(user)
-                ↓
-                LLMService.generateWithSystemPrompt(messages, prompt, {jsonMode: true})
-                ↓
-                Parse JSON: {extracted_data, response, is_confirmed}
-                ↓
-                Validate fields with Zod validators
-                ↓
-                Merge into user profile
-                ↓
-                Check completeness (all 6 fields + confirmation)
-                ↓
-                Save conversation turn
-                ↓
-                Return {updatedUser, response, isComplete, parsedData}
-```
-
-### Components
-
-#### RegistrationService
-
-**Location**: `apps/server/src/domain/user/services/registration.service.ts`
-
-**Interface**:
-
-```typescript
-interface IRegistrationService {
-  processUserMessage(
-    user: User,
-    message: string,
-    historyMessages: ChatMsg[],
-  ): Promise<{
-    updatedUser: User;
-    response: string;
-    isComplete: boolean;
-    parsedData?: RegistrationData;
-  }>;
-}
-```
-
-**Responsibilities**:
-
-- Build context-aware system prompt with PromptService
-- Call LLM with JSON mode enabled
-- Parse and validate JSON response
-- Merge extracted fields into user profile
-- Determine registration completion status
-
-#### PromptService
-
-**Location**: `apps/server/src/domain/user/services/prompt.service.ts`
-
-**Method**: `buildUnifiedRegistrationPrompt(user: User): string`
-
-**Responsibilities**:
-
-- Generate dynamic system prompt based on:
-  - Already collected fields
-  - Missing required fields
-  - User's language preference
-- Include validation rules and expected formats
-- Provide examples for field extraction
-
-#### LLMService
-
-**Location**: `apps/server/src/infra/ai/llm.service.ts`
-
-**Method**:
-
-```typescript
-generateWithSystemPrompt(
-  messages: ChatMsg[],
-  systemPrompt: string,
-  options?: { jsonMode?: boolean }
-): Promise<string>
-```
-
-**Features**:
-
-- OpenAI-compatible API abstraction
-- JSON mode support (structured output)
-- Debug mode with request/response history
-- Metrics tracking
-
-#### Validation
-
-**Location**: `apps/server/src/domain/user/services/registration.validation.ts`
-
-**Validators**:
-
-```typescript
-export const fieldValidators = {
-  age: z.number().int().min(10).max(100),
-  gender: z.enum(["male", "female"]),
-  height: z.number().int().min(120).max(220), // cm
-  weight: z.number().int().min(30).max(200), // kg
-  fitnessLevel: z.enum(["beginner", "intermediate", "advanced"]),
-  fitnessGoal: z.string().min(1).max(100),
-};
-```
-
-**Schema**: `registrationLLMResponseSchema`
-
-```typescript
-{
-  extracted_data: {
-    age?: number | null,
-    gender?: 'male' | 'female' | null,
-    height?: number | null,  // cm
-    weight?: number | null,  // kg
-    fitnessLevel?: 'beginner' | 'intermediate' | 'advanced' | null,
-    fitnessGoal?: string | null
-  },
-  response: string,
-  is_confirmed: boolean
-}
-```
-
-### Data Flow
-
-1. **User message arrives** at `/api/chat`
-2. **Route handler** checks `profileStatus === 'registration'`
-3. **Load conversation context** with sliding window (default 20 turns)
-4. **Call RegistrationService** with user, message, and history
-5. **Generate prompt** dynamically based on missing fields
-6. **LLM responds** with JSON containing extracted data + user-facing response
-7. **Validate** extracted fields with Zod schemas
-8. **Merge** valid fields into user object (last-write-wins)
-9. **Check completeness**: all 6 fields present + explicit confirmation
-10. **Save** conversation turn (user message + assistant response)
-11. **Phase transition** if complete: `registration` → `chat` with system note
-12. **Return** response to user
-
-## Registration Fields
-
-### Required Fields (6)
-
-| Field        | Type   | Validation                                 | Notes                                       |
-| ------------ | ------ | ------------------------------------------ | ------------------------------------------- |
-| age          | number | 10-100                                     | Calculated from dateOfBirth in full version |
-| gender       | enum   | 'male' \| 'female'                         | Normalized to English                       |
-| height       | number | 120-220 cm                                 | Metric units only                           |
-| weight       | number | 30-200 kg                                  | Metric units only                           |
-| fitnessLevel | enum   | 'beginner' \| 'intermediate' \| 'advanced' | Experience level                            |
-| fitnessGoal  | string | 1-100 chars                                | User's training objective                   |
-
-### Completion Criteria
-
-- All 6 fields must be present AND
-- User provides explicit confirmation (`is_confirmed: true`)
-
-## Domain Rules
-
-### Invariants
-
-- **INV-USER-001**: User uniqueness by (provider, providerUserId)
-- **INV-USER-002**: ProfileStatus starts as 'registration' on user creation
-- **INV-USER-003**: Registration fields required before status can change to 'complete'
-
-### Business Rules
-
-- **BR-USER-005**: Never re-ask already captured fields
-- **BR-USER-008**: Extract missing fields opportunistically across conversation
-- **BR-USER-009**: Clarify ambiguous values before persisting
-- **BR-USER-010**: Registration data persists incrementally (resume after restart)
-- **BR-USER-012**: Last-write-wins during registration
-- **BR-USER-016**: Normalize to English enums and metric units
-
-## API Integration
-
-### Endpoint
-
-`POST /api/chat`
-
-### Request
-
-```json
-{
-  "userId": "uuid",
-  "message": "I'm 25 years old, male, 180cm tall"
-}
-```
-
-### Response (during registration)
-
-```json
-{
-  "data": {
-    "content": "Great! I've noted your age, gender, and height. Now, what's your current weight and fitness level?",
-    "timestamp": "2025-01-15T10:30:00.000Z"
-  }
-}
-```
-
-### Response (registration complete)
-
-```json
-{
-  "data": {
-    "content": "Perfect! Your profile is complete. Let's start building your fitness plan!",
-    "timestamp": "2025-01-15T10:35:00.000Z",
-    "registrationComplete": true
-  }
-}
-```
-
-## Conversation Context Integration
-
-### Phase Management
-
-- **Phase**: `'registration'`
-- **Context**: Loaded by (userId, phase)
-- **Sliding window**: Default 20 most recent turns
-- **Transition**: `registration` → `chat` with system note when complete
-
-### Turn Storage
-
-Each interaction saves:
-
-```typescript
-{
-  userId: string,
-  phase: 'registration',
-  turns: [
-    { role: 'user', content: string, timestamp: Date },
-    { role: 'assistant', content: string, timestamp: Date }
-  ]
-}
-```
+- While `profileStatus` is not `complete`, every turn runs in **onboarding mode** [BR-CONV-019] with the onboarding
+  prompt (`infra/ai/prompts/agent/onboarding.ts`), a `<context>` listing what is already collected and what is still
+  missing (and the name when known), and the tools `save_profile`, `complete_registration`, `manage_fact`,
+  `list_facts` [INV-CONV-008].
+- Required fields: age, gender, height, weight, fitnessLevel, fitnessGoal (`REQUIRED_FIELDS`); validation and ranges
+  per INV-USER-012. `save_profile` stores every valid field in one write and names each invalid one with its hint.
+- When nothing is missing the coach shows a confirmation summary and, after the user confirms, calls
+  `complete_registration`, which sets `profileStatus='complete'` — refused, naming the missing fields, while one is
+  missing [INV-USER-011]. The next turn runs in coach mode; the onboarding session closes on the mode change
+  [BR-CONV-020].
 
 ## Scenarios
 
 ### S-0025: No Re-asking Captured Fields
-
-**Given**: Age already captured
-**When**: User mentions age again
-**Then**: Bot acknowledges but doesn't re-ask age [BR-USER-005]
+**Given** age already stored **When** the user mentions age again **Then** the coach acknowledges it and does not ask for age again [BR-USER-005][BR-USER-031]
 
 ### S-0026: Batch Field Extraction
+**Given** the user states several fields at once **When** processed **Then** all valid fields are stored by one `save_profile` call and only the missing ones are asked [BR-USER-010][BR-USER-031]
 
-**Given**: User provides multiple fields at once
-**When**: Parsed
-**Then**: All recognized fields stored, only missing ones requested [BR-USER-005]
-
-### S-0029: Incomplete Data Prevents Transition
-
-**Given**: Not all required fields present
-**When**: At confirmation step
-**Then**: Bot asks for missing data, doesn't set profileStatus='complete' [INV-USER-003]
+### S-0029: Incomplete Data Prevents Completion
+**Given** a required field is missing **When** `complete_registration` is called **Then** it is refused naming the missing fields and `profileStatus` stays `registration` [INV-USER-011]
 
 ### S-0030: Explicit Confirmation Required
+**Given** all required fields are stored and the user confirms the summary **When** `complete_registration` runs **Then** `profileStatus='complete'` and the next turn runs in coach mode [INV-USER-011][BR-CONV-019]
 
-**Given**: User sends confirmation ("yes", "confirm")
-**When**: All required fields present
-**Then**: profileStatus='complete', phase transitions to 'chat'
-
-### S-0034: Cross-conversation Extraction
-
-**Given**: Registration in any phase
-**When**: Message contains missing profile fields
-**Then**: System extracts and persists immediately, doesn't re-ask [BR-USER-008]
+### S-0034: Extraction in Every Mode
+**Given** any mode **When** a message states a profile field **Then** the coach stores it with `save_profile` and does not ask for it again [BR-USER-031]
 
 ### S-0036: Durability After Restart
-
-**Given**: Server restart during registration
-**When**: User continues
-**Then**: Previously captured fields remain, flow resumes correctly [BR-USER-010]
+**Given** a server restart during registration **When** the user continues **Then** the stored fields remain and the `<context>` of the next onboarding session lists them as collected [BR-USER-010]
 
 ### S-0037: Last-Write-Wins
-
-**Given**: User changes previously provided data
-**When**: New value detected
-**Then**: Latest value overrides prior one, bot acknowledges update [BR-USER-012]
+**Given** the user changes a stored value **When** the new value is valid **Then** it overrides the old one and the reply states what was saved [BR-USER-012]
 
 ## Acceptance Criteria
 
-- **AC-0018**: Registration never regresses to earlier prompts unless user explicitly edits
-- **AC-0019**: Each captured field is idempotent; re-mentioning doesn't reset flow
-- **AC-0023**: Continuous extraction across conversation; any missing field captured once
-- **AC-0024**: Ambiguous inputs trigger single concise clarification
-- **AC-0025**: Registration progress is durable; restarts preserve captured fields
-- **AC-0033**: Inputs in any language/units accepted; stored as English enums and metric integers
+- **AC-0018**: Registration never regresses to earlier questions unless the user edits a value
+- **AC-0019**: Re-mentioning a stored field does not reset the flow
+- **AC-0023**: Missing fields are captured whenever they appear, in any mode, once
+- **AC-0024**: An ambiguous input triggers one concise clarification before anything is stored [BR-USER-009][BR-AI-005]
+- **AC-0025**: Registration progress is durable; a restart preserves stored fields
+- **AC-1428**: Input in any language and wording is accepted; gender and fitnessLevel are stored as English enums, height in cm and weight in kg (one decimal), age as an integer, fitnessGoal in the user's own words [INV-USER-012]
 
-## Testing
+## API Mapping
 
-### Unit Tests
+- POST /api/bot/chat (onboarding mode) → `save_profile` / `complete_registration` (`infra/agent/tools/profile-tools.ts`, `infra/agent/ops/profile.op.ts`) → `IUserService.updateProfileData`
 
-**Location**: `apps/server/src/domain/user/services/__tests__/registration.service.unit.test.ts`
+## Domain Rules Reference
 
-**Coverage**:
-
-- JSON parsing and validation
-- Field extraction logic
-- Completion detection
-- Error handling
-
-### Integration Tests
-
-**Location**: `tests/integration/registration.integration.test.ts`
-
-**Coverage**:
-
-- Full registration flow end-to-end
-- Multi-turn conversations
-- Field persistence
-- Phase transitions
-- Conversation context integration
-
-## Migration Notes
-
-### Removed Components
-
-- ❌ `profile-parser.service.ts` - Multi-step parsing logic
-- ❌ `data-transformers.ts` - Field transformation utilities
-- ❌ `messages.ts` - Static message templates
-- ❌ `registration.config.ts` - Old configuration approach
-
-### Current Components
-
-- ✅ `registration.service.ts` - Unified registration service
-- ✅ `prompt.service.ts` - Dynamic prompt generation
-- ✅ `registration.validation.ts` - Centralized Zod validators
-- ✅ `llm.service.ts` - OpenAI-compatible LLM service with JSON mode
-
-## Configuration
-
-### Environment Variables
-
-```bash
-LLM_API_KEY=<api-key>          # Required
-LLM_MODEL=gpt-4-turbo          # Required
-LLM_API_URL=<custom-url>       # Optional (defaults to OpenAI)
-LLM_TEMPERATURE=0.7            # Required (0-2)
-LLM_DEBUG=true                 # Optional (enables debug mode)
-```
-
-### DI Registration
-
-**Location**: `apps/server/src/main/register-infra-services.ts`
-
-**Order**:
-
-1. ConversationContextService
-2. UserRepository
-3. UserService
-4. PromptService
-5. LLMService
-6. **RegistrationService** ← depends on PromptService + LLMService
-7. ChatService
-
-## Debug Support
-
-### Debug Endpoints (Development Only)
-
-- `GET /api/debug/llm` - View request/response history and metrics
-- `POST /api/debug/llm/clear` - Clear debug history
-
-### Metrics Tracked
-
-- Total requests
-- Total errors
-- Total tokens used
-- Average response time
-- Error rate
-
-## Future Enhancements
-
-### Planned (Post-MVP)
-
-- Extended profile fields (healthRestrictions, trainingLocation, equipment, availability)
-- Onboarding phase for optional extended questions
-- Multi-language prompt templates
-- Advanced validation with field dependencies
-- Progress indicators for users
-
-### Not Planned
-
-- Multiple confirmation steps (single confirmation at end)
-- Step-by-step wizard UI (conversational only)
-- Profile editing during registration (last-write-wins)
-
-## References
-
-- **Domain Spec**: `docs/domain/user.spec.md`
-- **API Spec**: `docs/API_SPEC.md`
-- **Architecture**: `docs/ARCHITECTURE.md`
-- **ADR-0004**: User profile and context storage model
-- **ADR-0005**: Conversation context with sliding window
-- **FEAT-0003**: AI Chat implementation
-- **FEAT-0009**: Conversation context architecture
-
-## Implementation Checklist
-
-- [x] Remove old ProfileParserService and related code
-- [x] Implement RegistrationService with JSON mode
-- [x] Create PromptService for dynamic prompt generation
-- [x] Centralize validation in registration.validation.ts
-- [x] Integrate with ConversationContextService
-- [x] Update routes to handle phase transitions
-- [x] Add debug endpoints for development
-- [x] Write unit tests for new services
-- [x] Write integration tests for full flow
-- [x] Update API documentation
-- [x] Update architecture documentation
+- BR-USER-005 (defined in this file): never re-ask already captured fields
+- `docs/domain/user.spec.md`: INV-USER-001, INV-USER-010..012, BR-USER-009, BR-USER-010, BR-USER-012, BR-USER-031
+- `docs/domain/conversation.spec.md`: BR-CONV-019, BR-CONV-020, INV-CONV-008

@@ -1,4 +1,10 @@
-import { ActiveSessionExistsError, ExerciseNotFoundError, WeightRequiredError } from '@domain/training/errors';
+import {
+  ActiveSessionExistsError,
+  ExerciseNotFoundError,
+  SessionNotPlanningError,
+  SetNotFoundError,
+  WeightRequiredError,
+} from '@domain/training/errors';
 import { isValidExerciseId } from '@domain/training/plan-exercise-id';
 import type {
   AutoCompletedExercise,
@@ -12,15 +18,14 @@ import type {
   ITrainingService,
   IWorkoutPlanRepository,
   IWorkoutSessionRepository,
+  SetUpdates,
   UpdateSetResult,
 } from '@domain/training/ports';
 import { isLateStart, resolveCompletion, SESSION_TIMEOUT_MS } from '@domain/training/session-timing';
 import type {
   CreateSessionDto,
-  CreateSessionExerciseDto,
   CreateSessionSetDto,
   Exercise,
-  SessionExercise,
   SessionRecommendation,
   SessionSet,
   SetData,
@@ -66,7 +71,9 @@ export class TrainingService implements ITrainingService {
     private sessionExerciseRepo: ISessionExerciseRepository,
     private sessionSetRepo: ISessionSetRepository,
     private userRepo: UserRepository,
-    private embeddingService?: IEmbeddingService,
+    private embeddingService: IEmbeddingService | undefined,
+    /** The app clock (INV-TRAINING-007): every domain timestamp this service decides comes from it. */
+    private readonly now: () => Date,
   ) {}
 
   async getActivePlan(userId: string): Promise<WorkoutPlan | null> {
@@ -97,8 +104,9 @@ export class TrainingService implements ITrainingService {
       await this.assertNoActiveSession(userId);
     }
 
-    // 3. Create new session
-    const session = await this.sessionRepo.create(userId, dto);
+    // 3. Create new session; INV-TRAINING-007: created and (unless planning) started at one reading of the clock.
+    const now = this.now();
+    const session = await this.sessionRepo.create(userId, dto, now);
 
     // 4. If status is 'planning', keep it in planning. Otherwise, start immediately.
     if (dto.status === 'planning') {
@@ -107,7 +115,7 @@ export class TrainingService implements ITrainingService {
 
     return this.sessionRepo.update(session.id, {
       status: 'in_progress',
-      startedAt: new Date(),
+      startedAt: now,
     });
   }
 
@@ -117,7 +125,7 @@ export class TrainingService implements ITrainingService {
       throw new Error('Session not found');
     }
     if (session.status !== 'planning') {
-      throw new Error(`Cannot begin session in '${session.status}' status`);
+      throw new SessionNotPlanningError(session.status);
     }
 
     // INV-TRAINING-002: one in_progress session per user. The partial unique index is the guarantee
@@ -125,27 +133,24 @@ export class TrainingService implements ITrainingService {
     // this check gives the ordinary case its readable refusal.
     await this.assertNoActiveSession(session.userId, sessionId);
 
+    // D30: beginning is activity. One begin time from the app clock (INV-TRAINING-007) for both columns, or a workout
+    // prepared more than the timeout before it is begun would be auto-closed as stale on the next turn.
+    const now = this.now();
     return this.sessionRepo.update(sessionId, {
       status: 'in_progress',
-      startedAt: new Date(),
+      startedAt: now,
+      lastActivityAt: now,
     });
   }
 
-  async addExerciseToSession(sessionId: string, dto: CreateSessionExerciseDto): Promise<SessionExercise> {
-    // Update session activity
-    await this.sessionRepo.updateActivity(sessionId);
-
-    // Create exercise
-    return this.sessionExerciseRepo.create(sessionId, dto);
-  }
-
+  /** Stores one set on a session exercise; not on the port — `logSetWithContext` is the entry point. */
   async logSet(exerciseId: string, dto: CreateSessionSetDto): Promise<SessionSet> {
     const exercise = await this.sessionExerciseRepo.findById(exerciseId);
     if (!exercise) {
       throw new Error('Session exercise not found');
     }
 
-    await this.sessionRepo.updateActivity(exercise.sessionId);
+    await this.sessionRepo.updateActivity(exercise.sessionId, this.now());
 
     const set = await this.sessionSetRepo.create(exerciseId, dto);
 
@@ -192,7 +197,7 @@ export class TrainingService implements ITrainingService {
     if (!exerciseId) {
       // We cannot guess which exercise the user is doing — only a name (off-plan exercise) is acceptable.
       if (!opts?.exerciseName) {
-        throw new Error('exerciseId is required to log a set. AI must identify the exercise being performed.');
+        throw new Error('A set needs an exerciseId or an exerciseName; neither was given.');
       }
       exerciseId = await this.resolveExerciseIdByName(opts.exerciseName);
       resolvedFromCatalog = true;
@@ -206,11 +211,7 @@ export class TrainingService implements ITrainingService {
       session.exercises.some(ex => ex.exerciseId === exerciseId) ||
       (session.sessionPlanJson?.exercises.some(ex => ex.exerciseId === exerciseId) ?? false);
     if (!resolvedFromCatalog && !knownToSession && !(await this.exerciseRepo.findById(exerciseId))) {
-      throw new Error(
-        `Unknown exerciseId ${exerciseId}: it is not in the exercise catalog. ` +
-          'Call search_exercises and copy the ID verbatim from the results, ' +
-          'or pass exerciseName instead. Never invent an id.',
-      );
+      throw new Error(`Unknown exerciseId ${exerciseId}: not in the exercise catalog, the workout or its plan.`);
     }
 
     // Auto-complete current in_progress exercise if switching to a different one. A finished
@@ -250,7 +251,7 @@ export class TrainingService implements ITrainingService {
     const createdStatus = opts?.finishedSession ? 'completed' : 'in_progress';
     await this.sessionExerciseRepo.update(created.id, { status: createdStatus });
     if (!opts?.skipActivityUpdate && !opts?.finishedSession) {
-      await this.sessionRepo.updateActivity(sessionId);
+      await this.sessionRepo.updateActivity(sessionId, this.now());
     }
     return { exercise: { ...created, status: createdStatus }, autoCompleted };
   }
@@ -265,18 +266,9 @@ export class TrainingService implements ITrainingService {
     await this.reconcilePlanItems(session);
 
     // BUG-043: completion never precedes the start, duration never negative.
-    const resolved = resolveCompletion(session.startedAt, completedAt ?? new Date());
+    const resolved = resolveCompletion(session.startedAt, completedAt ?? this.now());
 
     return this.sessionRepo.complete(sessionId, resolved.completedAt, durationMinutes ?? resolved.durationMinutes ?? 0);
-  }
-
-  async skipSession(sessionId: string): Promise<WorkoutSession> {
-    const session = await this.sessionRepo.findById(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    return this.sessionRepo.update(sessionId, { status: 'skipped' });
   }
 
   /**
@@ -307,29 +299,8 @@ export class TrainingService implements ITrainingService {
     return planning ?? null;
   }
 
-  async getTrainingHistory(userId: string, limit = 10): Promise<WorkoutSessionWithDetails[]> {
-    return this.sessionRepo.findRecentByUserIdWithDetails(userId, limit);
-  }
-
   async getSessionDetails(sessionId: string): Promise<WorkoutSessionWithDetails | null> {
     return this.sessionRepo.findByIdWithDetails(sessionId);
-  }
-
-  async completeCurrentExercise(sessionId: string): Promise<AutoCompletedExercise> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const currentExercise = session.exercises.find(ex => ex.status === 'in_progress');
-    if (!currentExercise) {
-      throw new Error('No exercise currently in progress');
-    }
-
-    await this.sessionExerciseRepo.update(currentExercise.id, { status: 'completed' });
-    await this.sessionRepo.updateActivity(sessionId);
-
-    return buildExerciseSummary(currentExercise);
   }
 
   async logSetWithContext(
@@ -363,8 +334,9 @@ export class TrainingService implements ITrainingService {
     // workout really began — re-anchor `startedAt` there. Read BEFORE ensureCurrentExercise bumps activity.
     if (!skipActivityUpdate) {
       const before = await this.sessionRepo.findByIdWithDetails(sessionId);
-      if (before?.startedAt && isLateStart(before, new Date())) {
-        await this.sessionRepo.update(sessionId, { startedAt: new Date() });
+      const now = this.now();
+      if (before?.startedAt && isLateStart(before, now)) {
+        await this.sessionRepo.update(sessionId, { startedAt: now });
       }
     }
 
@@ -421,7 +393,7 @@ export class TrainingService implements ITrainingService {
   /**
    * Shapes `setData` by the exercise's catalog row, read once by the caller. set-kind plan Task 1 (D5): a dumbbell
    * exercise's strength set gets `perHand` — true by default, false when the caller said the weight is a total; every
-   * other equipment leaves it untouched (no `perHand` key). plan-fixes item 2: `log_set` sends every duration as
+   * other equipment leaves it untouched (no `perHand` key). plan-fixes item 2: `log_sets` sends every duration as
    * `cardio_duration`, so a duration on an isometric exercise (Plank, Side Plank) is re-keyed to an `isometric` set.
    * AC-PTF-7: `optional` without a weight is a bodyweight set, `none` never stores a weight.
    */
@@ -446,99 +418,22 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * ADR-0011 Phase 2 Fix 2.1 — Delete the last N sets for a given exercise.
-   *
-   * Finds the most-recently-logged sets (ordered by setNumber DESC) and deletes them.
-   * Default count = 1. Returns details of what was deleted so the tool can surface a
-   * human-readable confirmation to the LLM.
+   * claude-runtime-r1 T3 (AC-CR1-3, D4): update the set `setNumber` of an exercise in the given session with the
+   * correction rules below. The set is looked up only inside `sessionId`, so a set of any other session is unreachable.
    */
-  async deleteLastSets(sessionId: string, exerciseId: string, count = 1): Promise<DeletedSetsResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    const setsToDelete = sessionExercise.sets
-      .slice()
-      .sort((a, b) => b.setNumber - a.setNumber)
-      .slice(0, count);
-
-    if (setsToDelete.length === 0) {
-      throw new Error(`No sets found for exercise ${exerciseId} in session ${sessionId}`);
-    }
-
-    for (const s of setsToDelete) {
-      await this.sessionSetRepo.deleteById(s.id);
-    }
-
-    return {
-      exerciseId,
-      deletedSets: setsToDelete.map(s => ({
-        setNumber: s.setNumber,
-        setData: s.setData,
-        rpe: s.rpe,
-      })),
-    };
-  }
-
-  /**
-   * ADR-0011 Phase 2 Fix 2.2 — Update the last logged set for a given exercise.
-   *
-   * Merges the provided field updates into the existing setData. Returns a before/after
-   * diff so the LLM can describe what was changed.
-   */
-  async updateLastSet(
+  async updateSet(
     sessionId: string,
     exerciseId: string,
-    updates: {
-      rpe?: number;
-      feedback?: string;
-      weight?: number;
-      reps?: number;
-      durationSeconds?: number;
-      distanceKm?: number;
-      inclinePct?: number;
-      setKind?: SetKind;
-    },
-    opts?: { setNumber?: number },
+    setNumber: number,
+    updates: SetUpdates,
   ): Promise<UpdateSetResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    // AC-SSA-5: `edit_last_workout` may name the set; without a number it is the last one.
-    const lastSet =
-      opts?.setNumber != null
-        ? sessionExercise.sets.find(s => s.setNumber === opts.setNumber)
-        : sessionExercise.sets.reduce<(typeof sessionExercise.sets)[0] | null>(
-            (max, s) => (s.setNumber > (max?.setNumber ?? -Infinity) ? s : max),
-            null,
-          );
-
-    if (!lastSet) {
-      throw new Error(
-        opts?.setNumber != null
-          ? `Set ${opts.setNumber} not found for exercise ${exerciseId} in session ${sessionId}`
-          : `No sets found for exercise ${exerciseId} in session ${sessionId}`,
-      );
-    }
+    const { sessionExercise, set } = await this.findSessionSet(sessionId, exerciseId, setNumber);
 
     const before = {
-      setData: lastSet.setData,
-      rpe: lastSet.rpe,
-      userFeedback: lastSet.userFeedback,
-      setKind: lastSet.setKind,
+      setData: set.setData,
+      rpe: set.rpe,
+      userFeedback: set.userFeedback,
+      setKind: set.setKind,
     };
 
     // D15: a reps-only set given a weight is a weighted set (functional_reps cannot carry one), with the same
@@ -547,15 +442,15 @@ export class TrainingService implements ITrainingService {
     // AC-PTF-7: on a `none` exercise (cardio, no equipment) a weight is not stored at all.
     const weight = sessionExercise.exercise.weightMode === 'none' ? undefined : updates.weight;
     const weightless = weight === 0;
-    let baseSetData: SessionSet['setData'] = lastSet.setData;
-    if (weight != null && !weightless && lastSet.setData.type === 'functional_reps') {
+    let baseSetData: SessionSet['setData'] = set.setData;
+    if (weight != null && !weightless && set.setData.type === 'functional_reps') {
       baseSetData = this.shapeSetData(await this.exerciseRepo.findById(exerciseId), {
         type: 'strength',
-        reps: lastSet.setData.reps,
+        reps: set.setData.reps,
         weightUnit: 'kg',
       });
-    } else if (weightless && lastSet.setData.type === 'strength') {
-      baseSetData = { type: 'functional_reps', reps: lastSet.setData.reps };
+    } else if (weightless && set.setData.type === 'strength') {
+      baseSetData = { type: 'functional_reps', reps: set.setData.reps };
     }
 
     const updatedSetData: SessionSet['setData'] = {
@@ -567,7 +462,7 @@ export class TrainingService implements ITrainingService {
       ...(updates.inclinePct != null ? { inclinePct: updates.inclinePct } : {}),
     };
 
-    const updatedSet = await this.sessionSetRepo.update(lastSet.id, {
+    const updatedSet = await this.sessionSetRepo.update(set.id, {
       setData: updatedSetData,
       ...(updates.rpe != null ? { rpe: updates.rpe } : {}),
       ...(updates.feedback != null ? { userFeedback: updates.feedback } : {}),
@@ -576,7 +471,7 @@ export class TrainingService implements ITrainingService {
 
     return {
       exerciseId,
-      setNumber: lastSet.setNumber,
+      setNumber: set.setNumber,
       before,
       after: {
         setData: updatedSet.setData,
@@ -588,24 +483,10 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * AC-SSA-5 — delete one numbered set of an exercise (`edit_last_workout`); the sibling of
-   * `deleteLastSets`, which deletes from the end.
+   * AC-SSA-5 — delete one numbered set of an exercise (`delete_set`).
    */
   async deleteSet(sessionId: string, exerciseId: string, setNumber: number): Promise<DeletedSetsResult> {
-    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
-    if (!session) {
-      throw new Error('Session not found');
-    }
-
-    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
-    if (!sessionExercise) {
-      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
-    }
-
-    const target = sessionExercise.sets.find(s => s.setNumber === setNumber);
-    if (!target) {
-      throw new Error(`Set ${setNumber} not found for exercise ${exerciseId} in session ${sessionId}`);
-    }
+    const { session, sessionExercise, set: target } = await this.findSessionSet(sessionId, exerciseId, setNumber);
 
     await this.sessionSetRepo.deleteById(target.id);
 
@@ -620,13 +501,32 @@ export class TrainingService implements ITrainingService {
     };
   }
 
-  /** AC-SSA-5: the user's most recent `completed` session (any close reason), with details. */
-  async getLastFinishedSession(userId: string): Promise<WorkoutSessionWithDetails | null> {
-    const last = await this.sessionRepo.findLastCompletedByUserId(userId);
-    return last ? this.sessionRepo.findByIdWithDetails(last.id) : null;
-  }
-
   // --- Private helpers ---
+
+  /** The set `setNumber` of an exercise, looked up only inside `sessionId`; each missing level throws. */
+  private async findSessionSet(
+    sessionId: string,
+    exerciseId: string,
+    setNumber: number,
+  ): Promise<{
+    session: WorkoutSessionWithDetails;
+    sessionExercise: WorkoutSessionWithDetails['exercises'][number];
+    set: SessionSet;
+  }> {
+    const session = await this.sessionRepo.findByIdWithDetails(sessionId);
+    if (!session) {
+      throw new Error('Session not found');
+    }
+    const sessionExercise = session.exercises.find(ex => ex.exerciseId === exerciseId);
+    if (!sessionExercise) {
+      throw new Error(`Exercise ${exerciseId} not found in session ${sessionId}`);
+    }
+    const set = sessionExercise.sets.find(s => s.setNumber === setNumber);
+    if (!set) {
+      throw new SetNotFoundError(sessionId, exerciseId, setNumber);
+    }
+    return { session, sessionExercise, set };
+  }
 
   /**
    * INV-TRAINING-002, the one place the refusal is written: stale sessions are auto-closed first, then
@@ -674,21 +574,18 @@ export class TrainingService implements ITrainingService {
   }
 
   /**
-   * INV-TRAINING-005 (BUG-053): the timeout auto-close, exposed on the port for `prepare` —
-   * at most one in_progress session exists per user (INV-TRAINING-002), so this closes the one
-   * stale session the caller verified: status 'completed', `auto_close_reason = 'timeout'`,
+   * INV-TRAINING-005 (BUG-053): the timeout auto-close, run by `startSession`, `getActiveSession` and the
+   * active-session check — at most one in_progress session exists per user (INV-TRAINING-002), so this closes the one
+   * stale session: status 'completed', `auto_close_reason = 'timeout'`,
    * `completed_at` = the last activity (INV-TRAINING-006), after the same finish reconciliation
    * `completeSession` runs (set-kind plan Task 2, D7).
    */
-  async autoCloseTimedOutSessions(userId: string): Promise<void> {
-    const cutoffTime = new Date(Date.now() - SESSION_TIMEOUT_MS);
+  private async autoCloseTimedOutSessions(userId: string): Promise<void> {
+    const cutoffTime = new Date(this.now().getTime() - SESSION_TIMEOUT_MS);
     // set-kind plan Task 2 (D7): a timed-out session reconciles through the SAME path as an
     // explicit finish — reconcile before the repo marks the sessions completed.
-    const timedOut = await this.sessionRepo.findTimedOut(cutoffTime);
+    const timedOut = await this.sessionRepo.findTimedOut(userId, cutoffTime);
     for (const session of timedOut) {
-      if (session.userId !== userId) {
-        continue;
-      }
       const details = await this.sessionRepo.findByIdWithDetails(session.id);
       if (details) {
         await this.reconcilePlanItems(details);

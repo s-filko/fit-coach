@@ -1,5 +1,7 @@
 ADR-0005 Conversation Context (Session)
 
+> **Partly superseded by ADR-0014 (2026-12-06).** The conversation context abstraction (`IConversationContextService`), the `(userId, phase)` identity, the sliding window and the BR-CONV-001..007 rules cited here are retired; the model's memory is the agent session (INV-CONV-009). The append-only `conversation_turns` table stays, as the transcript of record (INV-CONV-006).
+
 Context
 
 Each /api/chat call currently sends only the current user message to the LLM with no prior dialogue. The AI coach cannot maintain a coherent multi-turn conversation, cannot reference earlier answers, and loses context between messages. A conversation context mechanism is needed that is universal (usable at any phase), controllable (reset, summarize, phase transition), and scoped by situation (userId + phase).

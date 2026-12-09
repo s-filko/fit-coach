@@ -25,7 +25,7 @@ override is written down below, with its reason. Defaults adopted as-is need no 
 
 | Layer | Owner | Contents | Lifetime |
 |---|---|---|---|
-| Durable specs | Repo docs system (`docs/`) | ADRs, domain specs, feature specs (FEAT-####), API_SPEC, `LLM_CORE_REFACTOR_PLAN.md`, `PROMPT_EVAL_FRAMEWORK.md`; IDs INV/BR/S/AC | Long-lived, versioned, the law |
+| Durable specs | Repo docs system (`docs/`) | ADRs, domain specs, feature specs (FEAT-####), API_SPEC, `PROMPT_EVAL_FRAMEWORK.md`; IDs INV/BR/S/AC (`LLM_CORE_REFACTOR_PLAN.md` is superseded by ADR-0014 and kept as history) | Long-lived, versioned, the law |
 | Process artifacts | Superpowers | `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` (brainstorm output, per `superpowers:brainstorming`), `docs/superpowers/plans/<task-slug>.md` (implementation plans) | Working documents, edited in place |
 
 `docs/superpowers/**` is a recognized process-artifact area: files there are working
@@ -68,9 +68,8 @@ idea
 1. **Durable content never lives only in `docs/superpowers/`.** A design doc may draft it,
    but anything that survives the change (a business rule, an endpoint, an invariant)
    lands in the durable layer with an ID. Design doc links to it, not vice versa.
-2. **Plans carry traceability.** Each task in a superpowers plan cites the AC-#### (or
-   plan-phase criterion, e.g. `AC-13xx` from `LLM_CORE_REFACTOR_PLAN.md`) it satisfies
-   and the command that verifies it. A task without a verification path is not done.
+2. **Plans carry traceability.** Each task in a superpowers plan cites the AC-#### (or a
+   plan-scoped criterion, e.g. `AC-CR1-*`) it satisfies and the command that verifies it. A task without a verification path is not done.
 3. **Escalation, never silent edits.** If execution reveals a durable spec is wrong, the
    agent stops and surfaces the conflict to the owner. Durable specs change through the
    owner, in the open, with IDs preserved. Owner delegation (2026-09-16): *obvious* errors
@@ -84,9 +83,10 @@ idea
 4. **TDD conventions.** Tests follow `apps/server/TESTING.md`; `describe/it` names keep
    BR/AC references per CONTRIBUTING_AI. Superpowers red-green-refactor discipline
    applies inside those conventions.
-5. **Refactor work uses phase criteria.** For `LLM_CORE_REFACTOR_PLAN.md` phases (P0–P7),
-   the plan's `AC-13xx` are the acceptance criteria; a superpowers plan for a phase cites
-   them per task instead of inventing new ACs.
+5. **Refactor work uses phase criteria.** A multi-phase initiative defines its acceptance
+   criteria once and each phase's plan cites them per task instead of inventing new ACs.
+   (`LLM_CORE_REFACTOR_PLAN.md` and its `AC-13xx` are superseded by ADR-0014; they are
+   historical and are not cited by new work.)
 6. **Language.** Everything in `docs/` (including `docs/superpowers/`) is English-only.
 7. **Review precedes close-out.** `Status: done` is not set until the `close-out-review` phase
    records `- Review: <date> | clean | <zones>` in the plan. All four zones block,
@@ -134,8 +134,8 @@ and `STATE.md` are the cross-session truth that survives. Close-out settles both
 2. **Update STATE.md on every status change** (event-driven, like a commit), not at
    end of session. Hand-written sections carry only facts the generator cannot derive.
 3. **Run `node scripts/state.mjs --check` before finishing** a task / closing a PR.
-4. **Statuses never live in durable specs.** `LLM_CORE_REFACTOR_PLAN.md` and other
-   durable docs stay forward-looking; phase progress surfaces only in `STATE.md`.
+4. **Statuses never live in durable specs.** Durable docs stay forward-looking; phase
+   progress surfaces only in `STATE.md`.
 5. The AUTO block in `STATE.md` (between the markers) is never hand-edited.
 
 ## Task lifecycle & sequencing
@@ -154,8 +154,8 @@ and `STATE.md` are the cross-session truth that survives. Close-out settles both
 ### Sequencing
 
 Three scoping levels:
-1. **Initiative** — phases with Scope / Not in scope / Depends on / AC-13xx
-   (`LLM_CORE_REFACTOR_PLAN.md`). Each phase leaves `dev` deployable; one phase is
+1. **Initiative** — phases with Scope / Not in scope / Depends on / acceptance criteria
+   (the superseded `LLM_CORE_REFACTOR_PLAN.md` was the model). Each phase leaves `dev` deployable; one phase is
    never merged inside another phase's PR.
 2. **Task** — a plan is the unit of "pick up → finish → deliver": ideally
    **one plan = one PR**, bounded by the ACs its tasks cite. A task without a
@@ -212,7 +212,7 @@ immediately rewritten from phase-level to the concrete slug sequence.
 - **A task with zero checks is a planning failure**: redesign or split it, don't
   execute it.
 - Each check names how it is verified: an automated test, the prompt-eval fleet
-  (`RUN_LLM_EVALS=1 npm run evals`), a deterministic command (`grep`/SQL/curl), or
+  (the live harness, `npm run evals` from `apps/server`), a deterministic command (`grep`/SQL/curl), or
   manual observation on dev. The method vocabulary is worked out in practice and
   codified here after the first real plan.
 - Close-out is a final checklist pass: every check is closed **with its result**

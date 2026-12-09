@@ -1,8 +1,7 @@
 import { FastifyInstance, FastifyPluginOptions } from 'fastify';
 
 /**
- * Health and debug endpoints plugin
- * Provides basic health checks and debug information
+ * Health endpoint plugin
  */
 export async function healthPlugin(fastify: FastifyInstance, options: FastifyPluginOptions): Promise<void> {
   fastify.get('/health', async () => ({
@@ -13,11 +12,6 @@ export async function healthPlugin(fastify: FastifyInstance, options: FastifyPlu
     env: process.env.NODE_ENV ?? 'unknown',
     uptime: Math.floor(process.uptime()),
   }));
-
-  // Debug endpoint (redirects to debug page)
-  fastify.get('/debug', async (request, reply) => {
-    return reply.redirect('/public/llm-debug.html');
-  });
 
   // Use options parameter to avoid unused variable warning
   if (options) {

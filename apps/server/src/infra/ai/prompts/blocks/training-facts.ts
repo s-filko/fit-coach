@@ -23,8 +23,8 @@ import { calendarDaysAgo, formatInUserTz } from '@shared/date-utils';
 import { formatBodyweightShort } from './set-format';
 import type { ContextBlock, ContextBlockCtx } from './types';
 
-export const TRAINING_TODAY_HEADER = '# Today (sets as reps×kg)';
-export const TRAINING_HISTORY_HEADER = '# History (before today)';
+const TRAINING_TODAY_HEADER = '# Today (sets as reps×kg)';
+const TRAINING_HISTORY_HEADER = '# History (before today)';
 
 /** One of today's exercises with its last performances (newest first, today excluded) — the History block's unit. */
 export interface ExerciseHistory {

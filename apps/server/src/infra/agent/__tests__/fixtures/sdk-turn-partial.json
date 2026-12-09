@@ -1,0 +1,1031 @@
+[
+ {
+  "type": "system",
+  "subtype": "init",
+  "cwd": "/srv/coach-agent/workdir",
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "tools": [
+   "mcp__coach__log_sets"
+  ],
+  "mcp_servers": [
+   {
+    "name": "coach",
+    "status": "connected",
+    "source": "sdk"
+   }
+  ],
+  "model": "claude-sonnet-5-5",
+  "permissionMode": "dontAsk",
+  "slash_commands": [
+   "deep-research",
+   "design",
+   "design-sync",
+   "dataviz",
+   "update-config",
+   "verify",
+   "debug",
+   "code-review",
+   "simplify",
+   "batch",
+   "fewer-permission-prompts",
+   "doctor",
+   "loop",
+   "schedule",
+   "claude-api",
+   "workflow-authoring",
+   "run",
+   "run-skill-generator",
+   "plugin-authoring",
+   "advisor",
+   "agents",
+   "auto-mode-setup",
+   "autocompact",
+   "clear",
+   "color",
+   "compact",
+   "config",
+   "output-style",
+   "context",
+   "effort",
+   "fast",
+   "focus",
+   "heapdump",
+   "init",
+   "mcp",
+   "import",
+   "model",
+   "__remote-workflow",
+   "workflow-launch-exec",
+   "reload-plugins",
+   "reload-skills",
+   "rename",
+   "ultrareview",
+   "security-review",
+   "usage",
+   "insights",
+   "recap",
+   "skill-doctor",
+   "goal",
+   "design-consent",
+   "design-revoke",
+   "list-agents",
+   "team-onboarding"
+  ],
+  "terminal_slash_commands": [
+   "doctor",
+   "color",
+   "focus",
+   "reload-plugins"
+  ],
+  "apiKeySource": "none",
+  "claude_code_version": "2.1.337",
+  "output_style": "default",
+  "agents": [
+   "claude",
+   "Explore",
+   "general-purpose",
+   "Plan",
+   "statusline-setup"
+  ],
+  "skills": [
+   "deep-research",
+   "design",
+   "design-sync",
+   "dataviz",
+   "update-config",
+   "verify",
+   "debug",
+   "code-review",
+   "simplify",
+   "batch",
+   "fewer-permission-prompts",
+   "doctor",
+   "loop",
+   "schedule",
+   "claude-api",
+   "workflow-authoring",
+   "run",
+   "run-skill-generator",
+   "plugin-authoring"
+  ],
+  "plugins": [
+   {
+    "name": "cc-plugin-agents-md",
+    "path": "builtin",
+    "source": "cc-plugin-agents-md@builtin"
+   },
+   {
+    "name": "cc-plugin-telemetry",
+    "path": "builtin",
+    "source": "cc-plugin-telemetry@builtin"
+   },
+   {
+    "name": "cc-plugin-privacy",
+    "path": "builtin",
+    "source": "cc-plugin-privacy@builtin"
+   },
+   {
+    "name": "cc-plugin-plugin-authoring",
+    "path": "builtin",
+    "source": "cc-plugin-plugin-authoring@builtin"
+   },
+   {
+    "name": "cc-plugin-verbs",
+    "path": "builtin",
+    "source": "cc-plugin-verbs@builtin"
+   }
+  ],
+  "capabilities": [
+   "interrupt_receipt_v1",
+   "interrupt_cancel_queued_v1",
+   "interrupt_send_now_v1",
+   "interrupt_requeue_taken_v1",
+   "msg_lifecycle_v1",
+   "request_marker_lists_v1",
+   "ask_user_question_unanswered_v1",
+   "lifecycle_wakeup_source_v1",
+   "sdk_mcp_tools_list_changed",
+   "sdk_mcp_manifests",
+   "mcp_read_resource_v1",
+   "mcp_tool_ui_meta_v1",
+   "ui_surface_v1",
+   "mcp_call_result_not_for_model_v1",
+   "mcp_call_soft_error_result_v1",
+   "mcp_call_check_permissions_v1",
+   "voice_call_talk_line_v1",
+   "withdrawn_files_note_v2",
+   "withdrawn_tools_v1",
+   "file_attachments_keep_existing_v1",
+   "ui_pane_widget_v1",
+   "reload_plugins_refuse_if_busy_v1",
+   "get_usage_detached_v1",
+   "lifecycle_idle_v1",
+   "comment_images_v1"
+  ],
+  "analytics_disabled": false,
+  "product_feedback_disabled": false,
+  "served_by_anthropic": true,
+  "uuid": "f8d3402f-aa4e-4ef5-93c6-e14fd238437c",
+  "sandbox_enabled": false,
+  "original_cwd": "/srv/coach-agent/workdir",
+  "additional_directories": [],
+  "messaging_socket_path": "/srv/coach-agent/agent.sock",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "per_turn_effort_active": true,
+  "ultrathink_available": false,
+  "ultrathink_typed_raises": false,
+  "view_mode": "default",
+  "written_at": "2026-12-05T19:58:46.457Z"
+ },
+ {
+  "type": "system",
+  "subtype": "status",
+  "status": "requesting",
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "uuid": "8cc15bd7-4ed4-46d3-a92d-768aae2a02b6",
+  "written_at": "2026-12-05T19:58:46.460Z"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_start",
+   "message": {
+    "model": "claude-sonnet-5-5",
+    "id": "msg_011ChjAsgVhkPaj5jdpAXjAX",
+    "type": "message",
+    "role": "assistant",
+    "content": [],
+    "container": null,
+    "stop_reason": null,
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 406,
+     "cache_read_input_tokens": 671,
+     "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 406
+     },
+     "output_tokens": 24,
+     "service_tier": "standard",
+     "inference_geo": "global",
+     "speed": "standard"
+    },
+    "input_transformations": [],
+    "diagnostics": null,
+    "context_management": null
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "0a5a36a5-fd5e-46d9-902d-e26ad40ea583",
+  "ttft_ms": 1034,
+  "thinking_display": "updates",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_start",
+   "index": 0,
+   "content_block": {
+    "type": "tool_use",
+    "id": "toolu_014bM2BkapJd2dx6Ltwkfkh9",
+    "name": "mcp__coach__log_sets",
+    "input": {},
+    "caller": {
+     "type": "direct"
+    }
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "0057afc5-0441-4df0-8b0f-dc63e56c155a",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": ""
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "754efa60-4383-4c9d-8930-f513093504f4",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "{\"sets\": [{\"ex"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "963cd590-c00f-4ce3-a9f7-4b8e1dafb58e",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "ercise\":\"Bench press"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "3481ea76-83bd-4ff9-8470-bc91f5e63272",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "\",\"weight\":80,\"re"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "f236edf7-7820-4bdb-b4a0-15137c6515a0",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "ps\":8},{\"exerc"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "566fb377-ad19-43c4-bf3d-bba2bfc598a2",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "ise\":\"Bench press\",\""
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "048bc219-a5df-4b2e-b44d-6da11eb6c2ca",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "weight\":85,\"reps"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "4d477a97-f956-4cd7-8196-bf692a304019",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "\":6}]"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "36dbab01-f91d-4eda-8b63-baea13ccabb6",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "input_json_delta",
+    "partial_json": "}"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "c41c36ea-d768-4f48-b083-70af1be7b0be",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "model": "claude-sonnet-5-5",
+   "id": "msg_011ChjAsgVhkPaj5jdpAXjAX",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_014bM2BkapJd2dx6Ltwkfkh9",
+     "name": "mcp__coach__log_sets",
+     "input": {
+      "sets": [
+       {
+        "exercise": "Bench press",
+        "weight": 80,
+        "reps": 8
+       },
+       {
+        "exercise": "Bench press",
+        "weight": 85,
+        "reps": 6
+       }
+      ]
+     },
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 406,
+    "cache_read_input_tokens": 671,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 406
+    },
+    "output_tokens": 24,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "input_transformations": [],
+   "diagnostics": null,
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "uuid": "6bfa468e-af48-440f-a589-81aa19e9b7fd",
+  "timestamp": "2026-12-05T19:58:47.901Z",
+  "request_id": "req_011ChjAsgN28SJmj9gXCRzaS",
+  "wire_tool_inputs": {
+   "toolu_014bM2BkapJd2dx6Ltwkfkh9": {
+    "sets": [
+     {
+      "exercise": "Bench press",
+      "weight": 80,
+      "reps": 8
+     },
+     {
+      "exercise": "Bench press",
+      "weight": 85,
+      "reps": 6
+     }
+    ]
+   }
+  },
+  "tool_use_meta": [
+   {
+    "id": "toolu_014bM2BkapJd2dx6Ltwkfkh9",
+    "display_name": "Log Sets",
+    "server_display_name": "coach",
+    "tool_name": "log_sets"
+   }
+  ]
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_stop",
+   "index": 0
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "578ab6c3-3445-4b1c-865a-e86722c33c9d",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_delta",
+   "delta": {
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "stop_details": null,
+    "container": null
+   },
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 406,
+    "cache_read_input_tokens": 671,
+    "output_tokens": 103,
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 103,
+      "cache_read_input_tokens": 671,
+      "cache_creation_input_tokens": 406,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 406
+      },
+      "type": "message"
+     }
+    ]
+   },
+   "context_management": {
+    "applied_edits": []
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "e2a39f81-7655-45a0-8bc6-0b825cb0ed3d",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_stop"
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "96cbd73d-c125-45d1-b057-e35e8dc5962f",
+  "api_message_id": "msg_011ChjAsgVhkPaj5jdpAXjAX"
+ },
+ {
+  "type": "rate_limit_event",
+  "rate_limit_info": {
+   "status": "allowed",
+   "resetsAt": 1796514600,
+   "rateLimitType": "five_hour",
+   "overageStatus": "rejected",
+   "overageDisabledReason": "out_of_credits",
+   "isUsingOverage": false,
+   "unifiedWindows": {
+    "five_hour": {
+     "utilization": 0.01,
+     "resetsAt": 1796514600,
+     "status": "allowed"
+    },
+    "seven_day": {
+     "utilization": 0.01,
+     "resetsAt": 1797040800,
+     "status": "allowed"
+    }
+   }
+  },
+  "uuid": "a35b3a63-d547-4690-b5be-e89ae9574a45",
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "written_at": "2026-12-05T19:58:47.925Z"
+ },
+ {
+  "type": "user",
+  "message": {
+   "role": "user",
+   "content": [
+    {
+     "tool_use_id": "toolu_014bM2BkapJd2dx6Ltwkfkh9",
+     "type": "tool_result",
+     "content": [
+      {
+       "type": "text",
+       "text": "# Today\nSet 1: 8 reps @ 80 kg — Bench press\nSet 2: 6 reps @ 85 kg — Bench press"
+      }
+     ]
+    }
+   ]
+  },
+  "parent_tool_use_id": null,
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "uuid": "4e2cd510-0b3e-4141-a766-c4213470abaf",
+  "timestamp": "2026-12-05T19:58:47.929Z",
+  "tool_use_result": [
+   {
+    "type": "text",
+    "text": "# Today\nSet 1: 8 reps @ 80 kg — Bench press\nSet 2: 6 reps @ 85 kg — Bench press"
+   }
+  ],
+  "tool_result_meta": [
+   {
+    "id": "toolu_014bM2BkapJd2dx6Ltwkfkh9",
+    "permission_decision": {
+     "decision": "accept",
+     "source": "config",
+     "reason_type": "rule"
+    }
+   }
+  ]
+ },
+ {
+  "type": "system",
+  "subtype": "status",
+  "status": "requesting",
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "uuid": "68b22736-6345-4506-ae8c-65353350da20",
+  "written_at": "2026-12-05T19:58:47.935Z"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_start",
+   "message": {
+    "model": "claude-sonnet-5-5",
+    "id": "msg_011ChjAsmyc4EpJBo4JuEHSM",
+    "type": "message",
+    "role": "assistant",
+    "content": [],
+    "container": null,
+    "stop_reason": null,
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+     "input_tokens": 2,
+     "cache_creation_input_tokens": 164,
+     "cache_read_input_tokens": 1077,
+     "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 164
+     },
+     "output_tokens": 32,
+     "service_tier": "standard",
+     "inference_geo": "global",
+     "speed": "standard"
+    },
+    "input_transformations": [],
+    "diagnostics": null,
+    "context_management": null
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "3f5e9fa1-5ae4-4ad6-8aa6-20d5a2302f35",
+  "ttft_ms": 1045,
+  "thinking_display": "updates",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_start",
+   "index": 0,
+   "content_block": {
+    "type": "text",
+    "text": ""
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "dff7ba45-fbab-43c1-9183-df05b6ee3cda",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "I"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "adba1482-cf63-4fdb-8e98-b31374e033d2",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": " log"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "1347b413-7232-48af-8567-b21b3f96c0a7",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "ged both b"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "4ee0c662-5ac1-4c3a-955e-69fe110dfc01",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "ench press"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "9e2ad4d0-a472-4d14-a844-1e7d4d1e8689",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": " sets:\n- 80 "
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "42ae9d32-1a2d-45ef-ba59-06daacef1fd0",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "kg × 8"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "7861755f-52d3-4b1f-9965-134799927b8b",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "\n- 85 kg × "
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "492c2547-18c1-494f-99c2-9bacbe13f7ff",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_delta",
+   "index": 0,
+   "delta": {
+    "type": "text_delta",
+    "text": "6"
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "bfd27e9d-6ca7-47a2-9ade-222f444259a6",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "assistant",
+  "message": {
+   "model": "claude-sonnet-5-5",
+   "id": "msg_011ChjAsmyc4EpJBo4JuEHSM",
+   "type": "message",
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "I logged both bench press sets:\n- 80 kg × 8\n- 85 kg × 6"
+    }
+   ],
+   "container": null,
+   "stop_reason": null,
+   "stop_sequence": null,
+   "stop_details": null,
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 164,
+    "cache_read_input_tokens": 1077,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 0,
+     "ephemeral_1h_input_tokens": 164
+    },
+    "output_tokens": 32,
+    "service_tier": "standard",
+    "inference_geo": "global",
+    "speed": "standard"
+   },
+   "input_transformations": [],
+   "diagnostics": null,
+   "context_management": null
+  },
+  "parent_tool_use_id": null,
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "uuid": "7c463f0b-0fb4-44a2-97a4-d10d8edeb4c5",
+  "timestamp": "2026-12-05T19:58:48.994Z",
+  "request_id": "req_011ChjAsmqft7kz9HjVdqT2W"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "content_block_stop",
+   "index": 0
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "32a86d1d-a0d3-4a27-8a21-788122bf6a60",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_delta",
+   "delta": {
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "container": null
+   },
+   "usage": {
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 164,
+    "cache_read_input_tokens": 1077,
+    "output_tokens": 32,
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 32,
+      "cache_read_input_tokens": 1077,
+      "cache_creation_input_tokens": 164,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 0,
+       "ephemeral_1h_input_tokens": 164
+      },
+      "type": "message"
+     }
+    ]
+   },
+   "context_management": {
+    "applied_edits": []
+   }
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "8c0b2181-544e-4c52-af28-ad501044d50b",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "type": "stream_event",
+  "event": {
+   "type": "message_stop"
+  },
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "parent_tool_use_id": null,
+  "uuid": "657a0578-2b4d-4ffe-95f6-8e5eb40bb77b",
+  "api_message_id": "msg_011ChjAsmyc4EpJBo4JuEHSM"
+ },
+ {
+  "duration_api_ms": 3175,
+  "stop_reason": "end_turn",
+  "session_id": "a62a1f98-2f78-4131-b420-cae7b4bd406d",
+  "total_cost_usd": 0.0039389,
+  "usage": {
+   "input_tokens": 4,
+   "cache_creation_input_tokens": 570,
+   "cache_read_input_tokens": 1748,
+   "output_tokens": 135,
+   "output_tokens_details": {
+    "thinking_tokens": 0
+   },
+   "server_tool_use": {
+    "web_search_requests": 0,
+    "web_fetch_requests": 0
+   },
+   "service_tier": "standard",
+   "cache_creation": {
+    "ephemeral_1h_input_tokens": 570,
+    "ephemeral_5m_input_tokens": 0
+   },
+   "inference_geo": "global",
+   "iterations": [
+    {
+     "input_tokens": 2,
+     "output_tokens": 32,
+     "cache_read_input_tokens": 1077,
+     "cache_creation_input_tokens": 164,
+     "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 164
+     },
+     "type": "message"
+    }
+   ],
+   "speed": "standard",
+   "fallback_credit": null
+  },
+  "modelUsage": {
+   "claude-haiku-5-5": {
+    "inputTokens": 1191,
+    "outputTokens": 14,
+    "cacheReadInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "webSearchRequests": 0,
+    "costUSD": 0.0001261,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 0,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 0,
+    "canonicalModel": "claude-haiku-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   },
+   "claude-sonnet-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 135,
+    "cacheReadInputTokens": 1748,
+    "cacheCreationInputTokens": 570,
+    "webSearchRequests": 0,
+    "costUSD": 0.0038128000000000003,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 0,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 570,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+   "spawned": 0,
+   "requested": {
+    "background": 0,
+    "foreground": 0,
+    "unset": 0
+   },
+   "started_in_background": 0,
+   "max_depth": 0,
+   "spawned_by_subagents": 0,
+   "completed": 0,
+   "failed": 0,
+   "killed": {
+    "parent": 0,
+    "user": 0,
+    "system": 0
+   },
+   "refused": {
+    "depth_limit": 0,
+    "concurrency_limit": 0,
+    "budget": 0
+   },
+   "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 2,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "I logged both bench press sets:\n- 80 kg × 8\n- 85 kg × 6",
+  "ttft_ms": 1772,
+  "type": "result",
+  "duration_ms": 2876,
+  "uuid": "df2e170c-5791-4d12-94d1-1d045c3797b6",
+  "begun_message_ids": [
+   "msg_011ChjAsgVhkPaj5jdpAXjAX",
+   "msg_011ChjAsmyc4EpJBo4JuEHSM"
+  ],
+  "ttft_stream_ms": 1374,
+  "time_to_request_ms": 338,
+  "first_content_frame_ms": 1378,
+  "queued_turn_count": 0,
+  "result_index": 0,
+  "model_usage_since_last_result": {
+   "claude-haiku-5-5": {
+    "inputTokens": 1191,
+    "outputTokens": 14,
+    "cacheReadInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "webSearchRequests": 0,
+    "costUSD": 0.0001261,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 0,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 0,
+    "canonicalModel": "claude-haiku-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   },
+   "claude-sonnet-5-5": {
+    "inputTokens": 4,
+    "outputTokens": 135,
+    "cacheReadInputTokens": 1748,
+    "cacheCreationInputTokens": 570,
+    "webSearchRequests": 0,
+    "costUSD": 0.0038128000000000003,
+    "contextWindow": 1000000,
+    "maxOutputTokens": 128000,
+    "thinkingTokens": 0,
+    "cacheCreationEphemeral5mInputTokens": 0,
+    "cacheCreationEphemeral1hInputTokens": 570,
+    "canonicalModel": "claude-sonnet-5-5",
+    "provider": "firstParty",
+    "costBasis": "list"
+   }
+  },
+  "written_at": "2026-12-05T19:58:49.008Z"
+ }
+]

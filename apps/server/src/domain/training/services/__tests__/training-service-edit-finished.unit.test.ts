@@ -1,8 +1,7 @@
 /**
- * The service side of `edit_last_workout` (stale-session-autoclose plan T5 / AC-SSA-5): the
- * user's most recent FINISHED workout is read, and the existing set operations work on it
- * without changing the session or its exercise statuses — `getLastFinishedSession`,
- * `logSetWithContext` with `finishedSession`, `updateLastSet` with a `setNumber`, `deleteSet`.
+ * Set operations on a FINISHED workout (stale-session-autoclose plan T5 / AC-SSA-5): they work on it
+ * without changing the session or its exercise statuses — `logSetWithContext` with `finishedSession`,
+ * `updateSet`, `deleteSet`.
  */
 import { WeightRequiredError } from '@domain/training/errors';
 
@@ -31,29 +30,6 @@ const finishedSession = () =>
     completedAt: new Date('2026-10-04T11:32:00.000Z'),
     lastActivityAt: new Date('2026-10-04T11:31:00.000Z'),
   }) as ReturnType<typeof makeSession>;
-
-describe('TrainingService.getLastFinishedSession (AC-SSA-5)', () => {
-  it('returns the details of the most recent completed session', async () => {
-    const { trainingService, mockSessionRepo } = createMocks();
-    const finished = finishedSession();
-    mockSessionRepo.findLastCompletedByUserId.mockResolvedValue(finished);
-    mockSessionRepo.findByIdWithDetails.mockResolvedValue(finished);
-
-    const result = await trainingService.getLastFinishedSession('user-1');
-
-    expect(mockSessionRepo.findLastCompletedByUserId).toHaveBeenCalledWith('user-1');
-    expect(mockSessionRepo.findByIdWithDetails).toHaveBeenCalledWith('session-1');
-    expect(result).toBe(finished);
-  });
-
-  it('returns null when the user has no completed session', async () => {
-    const { trainingService, mockSessionRepo } = createMocks();
-    mockSessionRepo.findLastCompletedByUserId.mockResolvedValue(null);
-
-    expect(await trainingService.getLastFinishedSession('user-1')).toBeNull();
-    expect(mockSessionRepo.findByIdWithDetails).not.toHaveBeenCalled();
-  });
-});
 
 describe('TrainingService.logSetWithContext — finishedSession (AC-SSA-5)', () => {
   it('adds the set to the existing exercise without touching exercise statuses or session activity', async () => {
@@ -187,14 +163,14 @@ describe('merge with plan-and-tool-fixes — the weight rule (AC-PTF-7) applies 
     );
   });
 
-  it('update: an explicit weight 0 on a named set makes it a bodyweight set (same rule as update_last_set)', async () => {
+  it('update: an explicit weight 0 on a named set makes it a bodyweight set (the same rule as for any set)', async () => {
     const { trainingService, mockSessionRepo, mockSessionSetRepo } = createMocks();
     const session = finishedSession();
     mockSessionRepo.findByIdWithDetails.mockResolvedValue(session);
     const first = session.exercises[0]!.sets[0]!;
     mockSessionSetRepo.update.mockImplementation(async (_id, patch) => ({ ...first, ...patch }) as never);
 
-    await trainingService.updateLastSet('session-1', EX_ID, { weight: 0 }, { setNumber: 1 });
+    await trainingService.updateSet('session-1', EX_ID, 1, { weight: 0 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -203,15 +179,15 @@ describe('merge with plan-and-tool-fixes — the weight rule (AC-PTF-7) applies 
   });
 });
 
-describe('TrainingService.updateLastSet — setNumber (AC-SSA-5)', () => {
-  it('updates the named set instead of the last one', async () => {
+describe('TrainingService.updateSet — a set of a finished workout (AC-SSA-5)', () => {
+  it('updates the named set, not the last one', async () => {
     const { trainingService, mockSessionRepo, mockSessionSetRepo } = createMocks();
     const session = finishedSession();
     mockSessionRepo.findByIdWithDetails.mockResolvedValue(session);
     const first = session.exercises[0]!.sets[0]!;
     mockSessionSetRepo.update.mockImplementation(async (_id, patch) => ({ ...first, ...patch }) as never);
 
-    const result = await trainingService.updateLastSet('session-1', EX_ID, { reps: 12 }, { setNumber: 1 });
+    const result = await trainingService.updateSet('session-1', EX_ID, 1, { reps: 12 });
 
     expect(mockSessionSetRepo.update).toHaveBeenCalledWith(
       'set-1',
@@ -224,9 +200,7 @@ describe('TrainingService.updateLastSet — setNumber (AC-SSA-5)', () => {
     const { trainingService, mockSessionRepo, mockSessionSetRepo } = createMocks();
     mockSessionRepo.findByIdWithDetails.mockResolvedValue(finishedSession());
 
-    await expect(trainingService.updateLastSet('session-1', EX_ID, { reps: 12 }, { setNumber: 5 })).rejects.toThrow(
-      /set 5/i,
-    );
+    await expect(trainingService.updateSet('session-1', EX_ID, 5, { reps: 12 })).rejects.toThrow(/set 5/i);
     expect(mockSessionSetRepo.update).not.toHaveBeenCalled();
   });
 });

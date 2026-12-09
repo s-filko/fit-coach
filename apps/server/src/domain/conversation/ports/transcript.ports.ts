@@ -1,34 +1,36 @@
-import type { ConversationPhase } from '../phases';
+import type { CoachMode } from '../mode';
 
 /**
  * TranscriptPort (ADR-0013 §11, D-G): the append-only projection of every
- * message into `conversation_turns`. Its only reads belong to the legacy
- * import (`SummaryPort.latestLegacySummary`) — the prompt never reads this
- * port (INV-LLM-001).
+ * message into `conversation_turns`. No coach turn prompt is built from it
+ * (INV-CONV-009).
  */
 export const TRANSCRIPT_PORT_TOKEN = Symbol('TranscriptPort');
 
-/**
- * LangChain-free domain union: one graph message as the transcript sees it.
- * The `BaseMessage` → `TranscriptMessage` mapping lives in infra (commit node).
- */
+/** Domain union: one message of a coach turn as the transcript sees it (mapped from the runtime's events in infra). */
 export type TranscriptMessage =
   | { kind: 'human'; text: string }
   | { kind: 'ai'; text: string; toolCalls?: Array<{ id: string; name: string; args: unknown }> }
+  /** A tool call on its own (the agent runtime: a call is not nested in a text message). */
+  | { kind: 'tool_call'; id: string; name: string; args: unknown }
   | { kind: 'tool_result'; toolCallId: string; text: string; status: 'ok' | 'error' };
 
-export interface AppendRunMessagesInput {
+/** What labels a transcript row: the coach mode of the turn and the run clock of its rows (INV-CONV-010). */
+export type TranscriptLabel = { mode: CoachMode; at: Date };
+
+export type AppendRunMessagesInput = {
   userId: string;
   runId: string;
-  phase: ConversationPhase;
-  /** The episode the run belongs to (D-O: the runId that started the episode). */
-  episodeId: string;
   messages: TranscriptMessage[];
-}
+} & TranscriptLabel;
+
+export type AppendSystemNoteInput = { userId: string; text: string } & TranscriptLabel;
 
 export interface TranscriptPort {
-  /** Appends one row per message (plus one per tool call — D-K). Failure must not fail the reply (BR-CONV-007). */
+  /** Appends one row per message (plus one per tool call — D-K). A failure is thrown to the caller. */
   appendRunMessages(input: AppendRunMessagesInput): Promise<void>;
   /** Out-of-band note (clear-context, future app writes) — no run id. */
-  appendSystemNote(input: { userId: string; phase: ConversationPhase; text: string }): Promise<void>;
+  appendSystemNote(input: AppendSystemNoteInput): Promise<void>;
+  /** When the user's latest message was stored (any run, failed ones included); null when there is none. */
+  lastHumanTurnAt(userId: string): Promise<Date | null>;
 }

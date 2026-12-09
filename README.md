@@ -5,7 +5,7 @@ AI-powered personal fitness coach with conversational interface via Telegram.
 ## 📚 Documentation
 
 ### Start Here
-- [Architecture](ARCHITECTURE.md) — System design, tech stack, layering rules
+- [Architecture](docs/ARCHITECTURE.md) — System design, tech stack, layering rules
 - [API Specification](docs/API_SPEC.md) — REST API contracts
 - [Contributing (AI)](docs/CONTRIBUTING_AI.md) — Guide for AI assistants
 
@@ -38,9 +38,9 @@ AI-powered personal fitness coach with conversational interface via Telegram.
 # Install dependencies
 npm install
 
-# Setup database (PostgreSQL via Docker)
-docker-compose up -d
-cd apps/server && npm run db:migrate
+# Setup database (PostgreSQL via Docker; run from the repo root)
+docker compose up -d db
+cd apps/server && npm run db:local:migrate
 
 # Configure environment
 # Create apps/server/.env with required variables (see docs/DB_SETUP.md)
@@ -57,7 +57,7 @@ cd apps/bot && npm run serve-bot
 ```
 fit_coach/
 ├── apps/
-│   ├── server/        # Backend (Fastify, Drizzle ORM, LangChain)
+│   ├── server/        # Backend (Fastify, Drizzle ORM, Claude Agent SDK)
 │   └── bot/           # Telegram bot client
 ├── packages/
 │   └── shared/        # Shared types
@@ -83,7 +83,7 @@ RUN_DB_TESTS=1 npm run test:integration
 
 - **Backend**: Node.js, TypeScript, Fastify
 - **Database**: PostgreSQL with Drizzle ORM
-- **AI**: LangChain with OpenAI-compatible APIs
+- **AI**: Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) with in-process MCP tools; Google AI Studio for speech-to-text
 - **Testing**: Jest (Unit, Integration, E2E)
 - **Architecture**: Layered (app → domain → infra) with DI
 

@@ -32,6 +32,17 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
+# --- Check the agent runtime keys (ADR-0014) before anything changes ---
+# The server does not boot without them; checking here keeps a missing key from surfacing only after the backup,
+# the image rebuild and the migrations have run. Values are never printed.
+for KEY in CLAUDE_CODE_OAUTH_TOKEN COACH_AGENT_CONFIG_DIR; do
+  # Present with a non-empty value: KEY=value, KEY="value" or KEY='value' (an empty pair of quotes is missing).
+  if ! grep -Eq "^${KEY}=(\"[^\"]+\"|'[^']+'|[^\"'[:space:]].*)$" "$ENV_FILE"; then
+    echo "ERROR: ${KEY} is missing or empty in ${ENV_FILE} (see apps/server/.env.example) — deploy aborted, nothing changed"
+    exit 1
+  fi
+done
+
 # --- Pull latest code ---
 echo "==> Pulling branch: ${BRANCH}"
 git fetch origin "$BRANCH"
@@ -44,7 +55,7 @@ export DB_USER DB_PASSWORD DB_NAME
 eval "$(grep -E '^(DB_USER|DB_PASSWORD|DB_NAME)=' "$ENV_FILE")"
 
 # --- Create data directory ---
-mkdir -p "data/${DEPLOY_ENV}/postgres"
+mkdir -p "data/${DEPLOY_ENV}/postgres" "data/${DEPLOY_ENV}/coach-agent"
 
 # --- Backup database (if running) ---
 if docker compose -f "$COMPOSE_FILE" -p "$PROJECT" ps db --status running -q 2>/dev/null | grep -q .; then

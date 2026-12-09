@@ -1,5 +1,7 @@
 # ADR-0008: Centralized Logging with Grafana + Loki
 
+> **Note (2026-12-06):** `LLMService`, its in-memory request history and `GET /api/debug/llm` named below no longer exist (deleted with the LangChain layer, ADR-0014). Model calls are recorded in `llm_calls` (INV-LLM-008, restated in ADR-0014); the logging decisions of this ADR stand.
+
 ## Status: PROPOSED
 
 ## Date: 2026-02-15

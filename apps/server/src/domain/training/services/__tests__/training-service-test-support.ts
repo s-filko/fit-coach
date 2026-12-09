@@ -97,7 +97,11 @@ export const makeSession = (exercises: SessionExerciseWithDetails[] = []): Worko
 // Common mock setup
 // ---------------------------------------------------------------------------
 
-export function createMocks() {
+/**
+ * The mocked-repository TrainingService. `now` is its clock (INV-TRAINING-007): every domain timestamp it writes comes
+ * from it. The wall clock is passed explicitly where a suite builds its fixtures with `new Date()`.
+ */
+export function createMocks(opts: { now: () => Date } = { now: () => new Date() }) {
   const mockSessionSetRepo = {
     create: jest.fn(),
     findById: jest.fn(),
@@ -121,7 +125,6 @@ export function createMocks() {
     findRecentByUserId: jest.fn(),
     findRecentByUserIdWithDetails: jest.fn(),
     findActiveByUserId: jest.fn(),
-    findLastCompletedByUserId: jest.fn(),
     update: jest.fn(),
     complete: jest.fn(),
     findTimedOut: jest.fn(),
@@ -142,6 +145,7 @@ export function createMocks() {
     mockSessionSetRepo,
     mockUserRepo,
     mockLlmService,
+    opts.now,
   );
 
   return {

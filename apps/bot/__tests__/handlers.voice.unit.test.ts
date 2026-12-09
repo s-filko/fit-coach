@@ -108,7 +108,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('voice → download, transcribe, chat with the transcript, reply = quote + coach reply', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u1' } }))                                 // /api/bot/user
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))                // /api/bot/user
             .mockResolvedValueOnce(flush({ data: { text: 'сделай 5 подходов' } }))                 // /voice/transcribe
             .mockResolvedValueOnce(flush({ data: { content: 'Отлично, начинаем!' } }));            // /chat
 
@@ -116,12 +116,12 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
         expect(bot.getFileStream).toHaveBeenCalledWith('FID123');
         expect(mockPost).toHaveBeenCalledWith('/api/bot/voice/transcribe', {
-            userId: 'u1',
+            telegramId: nextSenderId,
             audioBase64: AUDIO_BASE64,
             mimeType: 'audio/ogg',
         });
         // D5: the transcript goes to /chat unchanged
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { userId: 'u1', message: 'сделай 5 подходов' });
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { telegramId: nextSenderId, message: 'сделай 5 подходов' });
         expect(bot.sendMessage).toHaveBeenCalledWith(
             nextSenderId,
             '<blockquote>🎤 сделай 5 подходов</blockquote>\n\nОтлично, начинаем!',
@@ -158,7 +158,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('422 NO_SPEECH: sends the notice, chat is NOT called', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u2' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockRejectedValueOnce(axiosError(422, { error: { code: 'NO_SPEECH' } }));
 
         await emitAndSettle(voiceMessage());
@@ -170,7 +170,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('503 STT_UNAVAILABLE: sends the notice, chat is NOT called', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u3' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockRejectedValueOnce(axiosError(503, { error: { code: 'STT_UNAVAILABLE' } }));
 
         await emitAndSettle(voiceMessage());
@@ -181,7 +181,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('network failure on the transcribe call counts as STT_UNAVAILABLE, chat is NOT called', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u4' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockRejectedValueOnce(new Error('ECONNRESET'));
 
         await emitAndSettle(voiceMessage());
@@ -192,7 +192,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('chat error after a successful transcription: quote first, then the standard error text (D8)', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u5' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'привет' } }))
             .mockRejectedValueOnce(axiosError(409, { error: { code: 'THREAD_BUSY' } }));
 
@@ -209,7 +209,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('A10 (Task 4): a Telegram send failure after a successful chat is not a chat error', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u5b' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'привет' } }))
             .mockResolvedValueOnce(flush({ data: { content: 'ответ тренера' } }));
         // The reply send itself fails — Telegram is unreachable, not the chat.
@@ -229,13 +229,13 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('empty coach reply: only the quote is sent, chat was called with the transcript', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u6' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'привет' } }))
             .mockResolvedValueOnce(flush({ data: { content: '   ' } }));
 
         await emitAndSettle(voiceMessage());
 
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { userId: 'u6', message: 'привет' });
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { telegramId: nextSenderId, message: 'привет' });
         expect(bot.sendMessage).toHaveBeenCalledTimes(1);
         expect(bot.sendMessage).toHaveBeenCalledWith(nextSenderId, '<blockquote>🎤 привет</blockquote>', htmlOptions);
     });
@@ -243,7 +243,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
     it('composed message over 4096 chars: the quote goes first, the coach reply separately', async () => {
         const longReply = 'й'.repeat(4100);
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u7' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'привет' } }))
             .mockResolvedValueOnce(flush({ data: { content: longReply } }));
 
@@ -256,7 +256,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('transcript with HTML-special characters is escaped in the quote', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u8' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: '<b>&</b>' } }))
             .mockResolvedValueOnce(flush({ data: { content: 'ок' } }));
 
@@ -272,7 +272,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
     it('long transcript uses an expandable quote and cuts the display at 3500 chars', async () => {
         const longTranscript = 'х'.repeat(800);
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u9' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: longTranscript } }))
             .mockResolvedValueOnce(flush({ data: { content: 'ок' } }));
 
@@ -281,32 +281,32 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
         const [chatId, text] = (bot.sendMessage as jest.Mock).mock.calls[0];
         expect(text.startsWith('<blockquote expandable>🎤')).toBe(true);
         // the coach got the full transcript
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { userId: 'u9', message: longTranscript });
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/chat', { telegramId: nextSenderId, message: longTranscript });
     });
 
-    it('404 from the transcribe call clears the cached userId (same self-healing as text messages)', async () => {
+    it('404 from the transcribe call clears the cached sender (same self-healing as text messages)', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u10' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockRejectedValueOnce(axiosError(404, {}));
 
         await emitAndSettle(voiceMessage());
 
-        // The 404 cleared the cache: the next voice re-registers before transcribing.
+        // The 404 cleared the cache: the next voice re-registers before transcribing (claude-runtime-r1 T8b).
         mockPost.mockReset();
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u10-new' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'снова привет' } }))
             .mockResolvedValueOnce(flush({ data: { content: 'ок' } }));
 
         await emitAndSettle(voiceMessage());
 
         expect(mockPost).toHaveBeenCalledWith('/api/bot/user', expect.any(Object));
-        expect(mockPost).toHaveBeenCalledWith('/api/bot/voice/transcribe', expect.objectContaining({ userId: 'u10-new' }));
+        expect(mockPost).toHaveBeenCalledWith('/api/bot/voice/transcribe', expect.objectContaining({ telegramId: nextSenderId }));
     });
 
     it('F4: the voice outer catch logs the axios status/responseData of the failure', async () => {
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u11' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockRejectedValueOnce(axiosError(404, { error: { code: 'USER_NOT_FOUND' } }));
 
         await emitAndSettle(voiceMessage());
@@ -328,7 +328,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
             .mockReturnValueOnce(failingStream('ETIMEDOUT'))
             .mockReturnValueOnce(fakeStream(AUDIO));
         mockPost
-            .mockResolvedValueOnce(flush({ data: { id: 'u1' } }))
+            .mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }))
             .mockResolvedValueOnce(flush({ data: { text: 'привет' } }))
             .mockResolvedValueOnce(flush({ data: { content: 'Привет!' } }));
 
@@ -340,7 +340,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('download retry: three network drops → gives up after 3 attempts, no transcribe call', async () => {
         bot.getFileStream = jest.fn().mockImplementation(() => failingStream('ECONNRESET'));
-        mockPost.mockResolvedValueOnce(flush({ data: { id: 'u1' } }));
+        mockPost.mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }));
 
         await emitAndWaitFor(voiceMessage(), () => (bot.sendMessage as jest.Mock).mock.calls.length > 0);
 
@@ -350,7 +350,7 @@ describe('bot voice handling (AC-VT-4/5; AC-1415, AC-1416, AC-1417, AC-1418, AC-
 
     it('download retry: a non-network error is not retried', async () => {
         bot.getFileStream = jest.fn().mockImplementation(() => failingStream('EACCES'));
-        mockPost.mockResolvedValueOnce(flush({ data: { id: 'u1' } }));
+        mockPost.mockResolvedValueOnce(flush({ data: { languageCode: 'ru' } }));
 
         await emitAndSettle(voiceMessage());
 

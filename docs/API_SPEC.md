@@ -43,7 +43,8 @@ components:
 ## 1. Health
 
 - GET `/health`
-- Response 200: `{ "status": "ok" }`
+- Response 200: `{ status: "ok", version: string, commit: string, buildTime: string | null, env: string, uptime: number }`
+  (`version` / `commit` / `buildTime` from `APP_VERSION` / `APP_GIT_SHA` / `APP_BUILD_TIME`, `uptime` in seconds)
 
 ## 2. Users
 
@@ -65,25 +66,15 @@ components:
 ```
 
 - `languageCode` seeds the profile language only when the user is created; an existing
-  user's profile language is never overwritten by it (it changes only through the
-  `set_language` tool, on the user's explicit request — owner rule 2026-09-25).
+  user is returned unchanged — no field of the body overwrites it (BR-USER-001). The profile
+  language changes only through the `language` field of the coach's `save_profile` tool, on the
+  user's explicit request (BR-USER-030).
 - Responses:
-  - 200 `{ data: { id: string, languageCode: string | null } }` — `languageCode` is the
-    profile language (the bot uses it for its own fixed texts)
+  - 200 `{ data: { languageCode: string | null } }` — `languageCode` is the profile language
+    (the bot uses it for its own fixed texts); no internal id leaves the server (BR-USER-029)
   - 400 `{ error: { message: string } }`
   - 401 `{ error: { message: string } }`
   - 403 `{ error: { message: string } }`
-
-### 2.2 Get User by Id
-
-- x-feature: FEAT-0002
-- GET `/api/bot/user/{id}`
-- Path params: `{ id: string }`
-- Responses:
-  - 200 `{ data: { id: string } }`
-  - 401 `{ error: { message: string } }`
-  - 403 `{ error: { message: string } }`
-  - 404 `{ error: { message: "User not found" } }`
 
 ## 3. AI Chat
 
@@ -91,63 +82,67 @@ components:
 
 - x-feature: FEAT-0003
 - POST `/api/bot/chat`
-- Request body (Zod):
+- Request body (Zod, strict — a body carrying any other key, e.g. `userId`, is rejected with 400):
 
 ```ts
 {
-  userId: string(min:1),
+  telegramId: number(int, positive),   // the sender's Telegram user id (from.id)
   message: string(min:1),
 }
 ```
 
 - Responses:
-  - 200 `{ data: { content: string, timestamp: string, registrationComplete?: boolean } }`
+  - 200 `{ data: { content: string, timestamp: string } }`
+  - 400 `{ error: { message: string } }`
   - 401 `{ error: { message: string } }`
   - 403 `{ error: { message: string } }`
-  - 404 `{ error: { code: "USER_NOT_FOUND" } }`
+  - 404 `{ error: { code: "USER_NOT_FOUND" } }` — no user is registered under the Telegram id
   - 409 `{ error: { code: "THREAD_BUSY" } }`
+  - 429 `{ error: { code: "LIMIT_REACHED" } }` — the subscription's usage limit stopped the turn
   - 500 `{ error: { code: "CORE_ERROR" } }`
   - 503 `{ error: { code: "LLM_UNAVAILABLE" } }`
 
   Response fields:
-  - `content` (string): AI-generated response message. When the message crosses a phase hand-off
-    (`TRANSITION_HANDOFF_TARGETS`, ADR-0013 §3.2/§4.1 amendments 2026-09-26), `content` holds only the
-    text of the phase the run ended in — one POST, one reply, at most one hop.
+  - `content` (string): the coach's reply — the texts of the turn's assistant messages, joined.
   - `timestamp` (string): ISO 8601 timestamp of the response
 
   Error bodies carry the `code` only — never exception text or a stack (INV-LLM-006). The full
-  table of codes and their meanings lives in `ARCHITECTURE.md`; `USER_NOT_FOUND` was added
-  2026-09-21 (AC-RRP-5) so the bot's existing recovery — clear the cached id, re-upsert on the
-  next message — is actually reachable, which a 500 never made it.
+  table of codes and their meanings lives in `ARCHITECTURE.md`.
 
   Notes:
-  - **All conversational phases (registration, chat, plan_creation, session_planning, training) interact exclusively through this `/api/bot/chat` endpoint.**
-  - **No separate REST endpoints for training operations** — all interactions happen through conversational AI via `/api/bot/chat`.
-  - Server routes through `ConversationRunPort` (the app-layer port; its adapter invokes the LangGraph StateGraph with PostgreSQL checkpointer). Phase state is persisted atomically per user.
-  - **Phase routing** (the `prepare`/`route` nodes inside the graph):
-    - New user: `profileStatus === 'registration'` → registration phase subgraph (collects profile data via tool calling)
-    - `profileStatus === 'complete'`, no plan/session → chat phase subgraph (general fitness coaching)
-    - User requests plan → plan_creation phase subgraph (LLM calls `save_workout_plan` tool)
-    - Plan saved → session_planning phase subgraph (LLM calls `start_training_session` tool) ✓
-    - Session started → training phase subgraph (LLM calls `log_set`, `complete_current_exercise`, etc.) [pending Step 7]
-  - **Phase transitions**: LLM calls phase transition tools (`request_transition`, `complete_registration`, `finish_training`, etc.). Transition is evaluated by the `commit` node against the domain `TRANSITION_MATRIX` (BR-CONV-015..018) and persisted by PostgresSaver.
-  - **Tool calling**: LLM responds with natural text; uses typed tools for all DB side effects (save profile, save plan, log sets, complete session). No JSON mode parsing.
-  - **Training flow** (all via `/api/bot/chat`, pending Step 7 — training phase):
-    1. User requests workout → chat LLM calls `request_transition` → phase → session_planning
-    2. Session planning → LLM calls `start_training_session` tool → session created in DB → phase → training
-    3. User: "Did 10 reps with 50kg" → LLM calls `log_set` tool → set saved to DB
-    4. User: "Finished" → LLM calls `finish_training` tool → session completed → phase → chat
-    With `TRANSITION_HANDOFF_TARGETS=training,session_planning` (dev, U5) steps 1→2 and 2→3 can happen in **one** POST: the phase a transition leads to answers the same message (e.g. a set reported while planning opens training and is logged in the same reply).
+  - **Every coach turn — onboarding, coach chat (plans, past-workout edits, facts) and the workout — goes through this
+    one endpoint.** There are no REST endpoints for training writes; the coach writes through its tools.
+  - The route resolves the Telegram id to the internal user and calls `ConversationRunPort.run`; its implementation is
+    the coach turn service on the Claude Agent SDK runtime (`docs/ARCHITECTURE.md` § Conversation runtime). The mode of
+    the turn (`onboarding`, `coach`, `workout`) is derived from the user's state on every turn; the agent session is
+    resumed or rolled over by rule.
 
-### 3.2 Transcribe Voice Message
+### 3.2 Clear Context
+
+- POST `/api/bot/chat/clear-context`
+- Request body (strict): `{ telegramId: number(int, positive) }`
+- Closes the user's open agent session without an episode note (`/clear_context`) and leaves a `system_note` in the
+  transcript.
+- Responses: 200 `{ data: { ok: true } }`; errors as § 3.1.
+
+### 3.3 Compact
+
+- POST `/api/bot/chat/compact`
+- Request body (strict): `{ telegramId: number(int, positive) }`
+- Closes the user's open agent session (`/compact`); its episode note and facts jobs run inside the request and are
+  awaited before the response (a failed job is recorded on the session and does not fail the request, BR-CONV-022).
+- Responses: 200 `{ data: { outcome: "compacted" | "nothing_to_compact" } }` (`nothing_to_compact`: no open session);
+  errors as § 3.1.
+
+### 3.4 Transcribe Voice Message
 
 - x-feature: FEAT-0011
 - POST `/api/bot/voice/transcribe` (route-level body limit 15 MiB)
-- Request body (Zod):
+- Request body (Zod, strict):
 
 ```ts
 {
-  userId: string(min:1),        // for logs only
+  telegramId: number(int, positive), // the sender's Telegram user id
   audioBase64: string(min:1),   // the Telegram voice file, base64
   mimeType: string(min:1),      // "audio/ogg" for Telegram voice (OGG/Opus)
 }
@@ -157,6 +152,7 @@ components:
   - 200 `{ data: { text: string } }` — the verbatim transcript, trimmed
   - 400 `{ error: { message: string } }` — request body fails the schema
   - 401 `{ error: { message: string } }` / 403 `{ error: { message: string } }` — as for every bot route
+  - 404 `{ error: { code: "USER_NOT_FOUND" } }` — no user is registered under the Telegram id
   - 413 — body over 15 MiB (Fastify)
   - 422 `{ error: { code: "NO_SPEECH" } }` — the provider found no clearly spoken words
   - 500 `{ error: { code: "CORE_ERROR" } }`
@@ -169,12 +165,10 @@ components:
 
 ### Notes
 
-- x-feature: FEAT-0009 ✅ IMPLEMENTED (simplified to 2-method interface)
-- Response time may vary based on AI model load (typically < 3 seconds)
-- Conversation history persisted in `conversation_turns` table per (userId, phase) [BR-CONV-001].
-- **Sliding window** (default 20 turns) limits token usage [BR-CONV-003].
-- **Phase state** persisted in `langgraph_checkpoints` table by PostgresSaver (not in `conversation_turns`).
-- Conversation history is loaded before each LLM call by the shared agent node and appended after response by the `commit` node [BR-CONV-001][BR-CONV-002].
+- Every message of a turn is stored in `conversation_turns` (append-only, labelled with the turn's coach mode, ordered
+  by `run_id` + `seq`); one row per turn in `conversation_runs`; one row per model API call in `llm_calls`.
+- The model's memory between turns is the agent session (`agent_sessions`, resumed by id); a closed session leaves an
+  episode note, the last three of which ride in the coach `<context>`.
 
 ## 4. Mini App Endpoints (`/api/app/*`)
 
@@ -207,6 +201,7 @@ User identity is extracted from the signed initData — no userId in request bod
 ```
 
 - 401 `{ error: { message: string } }` — missing or invalid initData
+- 404 `{ error: { message: "User not found" } }` — no user row for the authenticated id
 
 ### 4.2 Get Active Session
 
@@ -235,12 +230,13 @@ User identity is extracted from the signed initData — no userId in request bod
 ```
 
 - 401 `{ error: { message: string } }`
-- 409 `{ error: { message: string } }` — active session already exists
+- A start never conflicts: it creates a `planning` session even while another workout is `in_progress`; the
+  conflict is checked by Begin (§ 4.4).
 
 ### 4.4 Begin Session
 
 - POST `/api/app/session/:id/begin`
-- Transitions session from `planning` → `in_progress` (sets `startedAt`)
+- Transitions session from `planning` → `in_progress` (sets `startedAt` and `lastActivityAt` to now)
 - Response 200:
 
 ```ts
@@ -249,116 +245,43 @@ User identity is extracted from the signed initData — no userId in request bod
 }
 ```
 
-- 401, 403, 404, 409
+- 401, 403 (not the user's session), 404 (no such session) — `{ error: { message: string } }`
+- 409 `{ error: { message: string, code: "SESSION_NOT_PLANNING" } }` — the session is not in `planning` status
+- 409 `{ error: { message: string, code: "ACTIVE_SESSION_EXISTS" } }` — another workout of the user is already
+  `in_progress` (INV-TRAINING-002)
 
-### 4.5 Complete Session
+### 4.5 Update Session Plan
 
-- POST `/api/app/session/:id/complete`
-- Completes the workout session, auto-completes in-progress exercises
-- Response 200:
-
-```ts
-{
-  data: WorkoutSession;
-}
-```
-
-- 401, 403, 404
-
-### 4.6 Skip Session
-
-- POST `/api/app/session/:id/skip`
-- Skips the workout session
-- Response 200:
-
-```ts
-{
-  data: WorkoutSession;
-}
-```
-
-- 401, 403, 404
-
-### 4.7 Get Session Details
-
-- GET `/api/app/session/:id`
-- Returns session with exercises and sets
-- Response 200:
-
-```ts
-{
-  data: WorkoutSessionWithDetails;
-}
-```
-
-- 401, 403, 404
-
-### 4.8 Add/Switch Exercise
-
-- POST `/api/app/session/:id/exercise`
-- Request body:
-
-```ts
-{ exerciseId?: string, exerciseName?: string }
-```
-
-- Auto-completes previous in-progress exercise when switching
-- Response 200:
-
-```ts
-{ data: { exercise: SessionExercise, autoCompleted?: AutoCompletedExercise } }
-```
-
-- 401, 403, 404
-
-### 4.9 Log Set
-
-- POST `/api/app/session/:id/set`
+- PATCH `/api/app/session/:id/plan`
+- Replaces the planned exercises of the session after the user's edits (reorder, delete)
 - Request body:
 
 ```ts
 {
-  exerciseId?: string,
-  exerciseName?: string,
-  setData: SetData,        // discriminated union by type
-  rpe?: number,            // 1-10
-  feedback?: string,
+  exercises: Array<{
+    exerciseId: string,
+    exerciseName?: string,
+    targetSets: number,
+    targetReps: string,
+    targetWeight?: number,
+    restSeconds: number,
+    notes?: string,
+  }>
 }
 ```
 
-- Response 200:
-
-```ts
-{ data: { set: SessionSet, setNumber: number, autoCompleted?: AutoCompletedExercise } }
-```
-
+- Response 200: `{ data: WorkoutSession }`
 - 401, 403, 404
 
-### 4.10 Training History
+### 4.6 Get Active Plan
 
-- GET `/api/app/session/history?limit=10`
-- Query: `limit` (1–50, default 10)
-- Response 200:
+- GET `/api/app/plan`
+- Response 200: `{ data: WorkoutPlan | null }` — the user's active plan, or `null`
+- 401 `{ error: { message: string } }`
 
-```ts
-{ data: WorkoutSessionWithDetails[] }
-```
-
-- 401
-
-### 4.11 Create Plan via AI — RETIRED
-
-- POST `/api/app/plan`
-- Retired 2026-09 (ADR-0013 §7, OQ-1): plan generation is a bot conversation (plan_creation phase).
-- Response 410 `{ error: { code: 'RETIRED' } }` for any authenticated caller
-- 401 `{ error: { message: string } }` — missing or invalid initData (auth still enforced first)
-
-### 4.12 Session Recommendation via AI — RETIRED
-
-- POST `/api/app/session/:id/recommend`
-- Retired 2026-09 (ADR-0013 §7, OQ-1): "what do I do today" is the bot's session_planning phase.
-- Response 410 `{ error: { code: 'RETIRED' } }` for any authenticated caller with a well-formed UUID `:id` (non-UUID ids fail schema validation with 400 first); the session is not read
-- 401 `{ error: { message: string } }` — missing or invalid initData
+Every other workout write (logging sets, finishing, editing a past workout) is a coach turn through
+`/api/bot/chat`. The routes that duplicated it, the two retired 410 routes, `GET /api/bot/user/:id` and the dev-only
+`/test*` endpoints were deleted on 2026-12-06 (ADR-0014 Decision 9): no client called them.
 
 ### Shared Types (Session API)
 
@@ -366,84 +289,38 @@ User identity is extracted from the signed initData — no userId in request bod
 type SessionStatus = 'planning' | 'in_progress' | 'completed' | 'skipped';
 
 interface WorkoutSession {
-  id: string, userId: string, planId?: string, sessionKey?: string,
-  status: SessionStatus, startedAt?: string, completedAt?: string,
-  durationMinutes?: number, createdAt: string, updatedAt: string,
+  id: string, userId: string, planId: string | null, sessionKey: string | null,
+  status: SessionStatus,
+  place: string | null,              // where the workout happened, in the user's words; null = not stated
+  startedAt: string | null, completedAt: string | null, durationMinutes: number | null,
+  userContextJson: object | null, sessionPlanJson: SessionRecommendation | null,
+  lastActivityAt: string,
+  autoCloseReason: 'timeout' | 'new_session_started' | 'manual' | null,
+  createdAt: string, updatedAt: string,
 }
 
 interface WorkoutSessionWithDetails extends WorkoutSession {
-  exercises: SessionExerciseWithDetails[],
+  exercises: SessionExerciseWithDetails[],   // each: session exercise + exercise (with muscles) + sets: SessionSet[]
+}
+
+interface SessionSet {
+  id: string, sessionExerciseId: string, setNumber: number,
+  rpe: number | null, userFeedback: string | null,
+  createdAt: string, completedAt: string | null,
+  setData: SetData,
+  setKind?: 'warmup' | 'working' | null,   // null = recorded before set kinds existed (counts as working)
 }
 
 type SetData =
-  | { type: 'strength', reps: number, weight?: number, weightUnit?: 'kg'|'lbs', restSeconds?: number }
-  | { type: 'cardio_distance', distance: number, distanceUnit: string, duration: number, ... }
-  | { type: 'cardio_duration', duration: number, intensity?: string, ... }
-  | { type: 'functional_reps', reps: number, ... }
-  | { type: 'isometric', duration: number, ... }
+  | { type: 'strength', reps: number, weight?: number, weightUnit?: 'kg'|'lbs', restSeconds?: number,
+      perHand?: boolean }   // true: dumbbell/kettlebell weight is per hand (set by the server from the catalog)
+  | { type: 'cardio_distance', distance: number, distanceUnit: 'km'|'miles'|'meters', duration: number,
+      inclinePct?: number /* 0–30 */, pace?: number, restSeconds?: number }
+  | { type: 'cardio_duration', duration: number, intensity?: 'low'|'moderate'|'high', restSeconds?: number }
+  | { type: 'functional_reps', reps: number, restSeconds?: number }
+  | { type: 'isometric', duration: number, restSeconds?: number }
   | { type: 'interval', workDuration: number, restDuration: number, rounds?: number }
 ```
-
-## 5. Debug Endpoints (Development Only)
-
-### 5.1 Get LLM Debug Info
-
-- GET `/api/debug/llm`
-- **Availability**: Only in development mode (`NODE_ENV=development`)
-- **Security**: Requires `X-Api-Key` authentication
-- Response 200:
-
-```ts
-{
-  data: {
-    debugInfo: {
-      isDebugMode: boolean,
-      metrics: {
-        totalRequests: number,
-        totalErrors: number,
-        totalTokens: number,
-        averageResponseTime: number,
-        errorRate: number
-      },
-      requestHistory: Array<{
-        timestamp: string,
-        messages: ChatMsg[],
-        model: string,
-        temperature: number
-      }>,  // Last 50 requests
-      responseHistory: Array<{
-        timestamp: string,
-        content: string,
-        tokenUsage?: { promptTokens, completionTokens, totalTokens },
-        processingTime: number
-      }>  // Last 50 responses
-    },
-    timestamp: string
-  }
-}
-```
-
-### 5.2 Clear LLM Debug History
-
-- POST `/api/debug/llm/clear`
-- **Availability**: Only in development mode (`NODE_ENV=development`)
-- **Security**: Requires `X-Api-Key` authentication
-- Response 200:
-
-```ts
-{
-  data: {
-    message: "Debug history cleared",
-    timestamp: string
-  }
-}
-```
-
-Notes:
-
-- Debug endpoints return 404 in production environment.
-- Debug mode can be toggled at runtime via `LLM_DEBUG=true` environment variable.
-- History is stored in memory and cleared on server restart.
 
 ## Notes
 

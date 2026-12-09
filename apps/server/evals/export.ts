@@ -2,8 +2,9 @@
  * Export redacted production runs as draft eval cases.
  * Usage: npm run evals:export -- --since 2026-09-01 [--limit 200]
  *
- * Output is a DRAFT: each record has no `expect` block. A human adds the
- * expectations and moves the case into evals/datasets/ (BR-EVAL-003, §3).
+ * Output is a DRAFT: each record has no `expect` block. A human turns a draft
+ * into a live scenario (evals/live/scenarios/) when it is worth one. Redaction:
+ * BR-EVAL-003 (docs/PROMPT_EVAL_FRAMEWORK.md § 6).
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,12 +16,12 @@ import { fetchRunsSince } from './lib/export-query';
 async function main(): Promise<void> {
   const sinceArg = argValue('--since', '');
   if (!sinceArg) {
-    console.error('Usage: npm run evals:export -- --since YYYY-MM-DD [--limit 200]');
+    process.stderr.write('Usage: npm run evals:export -- --since YYYY-MM-DD [--limit 200]\n');
     process.exit(2);
   }
   const since = new Date(sinceArg);
   if (Number.isNaN(since.getTime())) {
-    console.error(`Not a date: ${sinceArg}`);
+    process.stderr.write(`Not a date: ${sinceArg}\n`);
     process.exit(2);
   }
   const limit = Number(argValue('--limit', '200'));
@@ -55,7 +56,9 @@ async function main(): Promise<void> {
   writeFileSync(outPath, `${lines.join('\n')}\n`, 'utf8');
 
   // Counts and paths only — never message content (LOGGING_GUIDE).
-  console.log(`Exported ${lines.length} draft cases to ${outPath} (${skippedEmpty} runs skipped: no usable turns)`);
+  process.stdout.write(
+    `Exported ${lines.length} draft cases to ${outPath} (${skippedEmpty} runs skipped: no usable turns)\n`,
+  );
 }
 
 void main();

@@ -47,7 +47,11 @@ export interface ExerciseLastSkip {
 }
 
 export interface IWorkoutSessionRepository {
-  create(userId: string, session: CreateSessionDto): Promise<WorkoutSession>;
+  /**
+   * INV-TRAINING-007: `at` (the app clock's reading) is stored as the row's created and last-activity time, never the
+   * DB's.
+   */
+  create(userId: string, session: CreateSessionDto, at: Date): Promise<WorkoutSession>;
   findById(sessionId: string): Promise<WorkoutSession | null>;
   findByIdWithDetails(sessionId: string): Promise<WorkoutSessionWithDetails | null>;
   findRecentByUserId(userId: string, limit: number, filter?: RecentSessionsFilter): Promise<WorkoutSession[]>;
@@ -57,15 +61,12 @@ export interface IWorkoutSessionRepository {
     filter?: RecentSessionsFilter,
   ): Promise<WorkoutSessionWithDetails[]>;
   findActiveByUserId(userId: string): Promise<WorkoutSession | null>;
-  /**
-   * BUG-053 T5 (AC-SSA-5): the user's most recent `completed` session, any close reason, newest
-   * `completed_at` first — the one `edit_last_workout` edits.
-   */
-  findLastCompletedByUserId(userId: string): Promise<WorkoutSession | null>;
   update(sessionId: string, updates: Partial<WorkoutSession>): Promise<WorkoutSession>;
   complete(sessionId: string, completedAt: Date, durationMinutes: number): Promise<WorkoutSession>;
-  updateActivity(sessionId: string): Promise<void>;
-  findTimedOut(cutoffTime: Date): Promise<WorkoutSession[]>;
+  /** INV-TRAINING-007: `at` is the app clock's reading of the activity. */
+  updateActivity(sessionId: string, at: Date): Promise<void>;
+  /** The user's `in_progress` sessions whose last activity is before `cutoffTime`. */
+  findTimedOut(userId: string, cutoffTime: Date): Promise<WorkoutSession[]>;
   autoCloseTimedOut(userId: string, cutoffTime: Date): Promise<number>;
   /**
    * Up to `limit` most recent real (completed, >= 1 set) performances of ONE exercise, newest

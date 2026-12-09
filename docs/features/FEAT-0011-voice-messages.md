@@ -39,13 +39,13 @@ Plan-level criteria and their tests: `docs/superpowers/plans/voice-transcription
 
 ## API Mapping
 
-- `POST /api/bot/voice/transcribe` — API_SPEC § 3.2 (transcription only).
+- `POST /api/bot/voice/transcribe` — API_SPEC § 3.4 (transcription only).
 - `POST /api/bot/chat` — API_SPEC § 3.1 (the transcript as the user's message).
 
 ## Domain Rules Reference
 
 - `docs/domain/speech.spec.md` — INV-SPEECH-001..003, BR-SPEECH-001..007.
-- ADR-0013 §7, amendment 2026-09-27 — speech-to-text is a media capability behind its own port, not an LLM access path.
+- ADR-0013 §7, amendment 2026-09-27, kept in force by ADR-0014 — speech-to-text is a media capability behind its own port, not an LLM access path.
 
 ## Known limits
 

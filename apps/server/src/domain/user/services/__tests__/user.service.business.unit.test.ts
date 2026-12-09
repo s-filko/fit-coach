@@ -1,4 +1,4 @@
-import { createTestUser } from '../../../../../tests/shared/test-factories';
+import { createTestUser } from '@tests/shared/test-factories';
 import { UserService } from '../user.service';
 
 /**

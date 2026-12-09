@@ -5,7 +5,12 @@
  * (INV-LLM-006). Pure domain: no imports with runtime effect outside `node:`.
  */
 
-export type ConversationErrorCode = 'LLM_UNAVAILABLE' | 'THREAD_BUSY' | 'USER_NOT_FOUND' | 'CORE_ERROR';
+export type ConversationErrorCode =
+  | 'LLM_UNAVAILABLE'
+  | 'LIMIT_REACHED'
+  | 'THREAD_BUSY'
+  | 'USER_NOT_FOUND'
+  | 'CORE_ERROR';
 
 /**
  * The provider (or the network path to it) failed or timed out. Mapped to
@@ -26,8 +31,25 @@ export class LlmUnavailableError extends Error {
 }
 
 /**
+ * The subscription's usage limit stopped the turn (claude-runtime-r1 T8a): the agent runtime reported a rejected
+ * rate limit. Mapped to HTTP 429. The run row records `outcome: 'limit_reached'` with the rate-limit state.
+ */
+export class LimitReachedError extends Error {
+  readonly code: ConversationErrorCode = 'LIMIT_REACHED';
+  readonly cause?: unknown;
+
+  constructor(message = 'Model usage limit reached', cause?: unknown) {
+    super(message);
+    this.name = 'LimitReachedError';
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
+
+/**
  * The per-user run mutex (D-12, D-A) rejected a waiter because the key was
- * still held after `waitMs`. Mapped to HTTP 409. Thrown before the graph is
+ * still held after `waitMs`. Mapped to HTTP 409. Thrown before the runtime is
  * ever entered — no run row is written for it (D-D).
  */
 export class ThreadBusyError extends Error {
@@ -46,7 +68,7 @@ export class ThreadBusyError extends Error {
 /**
  * The userId of a run/compact request does not exist (never registered, or the row is gone).
  * Mapped to HTTP 404 — the status the bot's stale-id recovery reacts to (clear the cached id,
- * re-register on the next message). Thrown before the graph is entered; no run row is written.
+ * re-register on the next message). Thrown before the runtime is entered; no run row is written.
  * The message (with the id) is for logs only — the response body carries just the `code`.
  */
 export class UserNotFoundError extends Error {
@@ -76,7 +98,12 @@ export class CoreError extends Error {
   }
 }
 
-export type ConversationError = LlmUnavailableError | ThreadBusyError | UserNotFoundError | CoreError;
+export type ConversationError =
+  | LlmUnavailableError
+  | LimitReachedError
+  | ThreadBusyError
+  | UserNotFoundError
+  | CoreError;
 
 /**
  * Single source of truth for `code → HTTP status`, shared by the chat routes,
@@ -86,6 +113,7 @@ export type ConversationError = LlmUnavailableError | ThreadBusyError | UserNotF
  */
 export const HTTP_STATUS_BY_CODE = {
   LLM_UNAVAILABLE: 503,
+  LIMIT_REACHED: 429,
   THREAD_BUSY: 409,
   USER_NOT_FOUND: 404,
   CORE_ERROR: 500,

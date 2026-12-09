@@ -5,11 +5,8 @@ export interface TimeGapContext {
   gapMs: number;
 }
 
-/**
- * The block's stable opening phrase — the only part fixed across renders (the hour count varies).
- * cache-attribution.ts's label derivation matches on this, not a copy.
- */
-export const TIME_GAP_PREFIX = 'The user returns after';
+/** The block's stable opening phrase — the only part fixed across renders (the hour count varies). */
+const TIME_GAP_PREFIX = 'The user returns after';
 
 /**
  * One decimal only when non-integer — the journey scenarios assert the
@@ -23,16 +20,14 @@ function formatHours(gapMs: number): string {
 
 /**
  * The time-gap note (chat-continuity plan Task 2, AC-CC-2 / BUG-018): one
- * short system note the assembler places immediately before the user's new
- * message when the gap since their previous message exceeds
- * EPISODE_GAP_HOURS — the model can tell time has passed and answers the new
+ * short line of the `<context>` message when the gap since the user's previous
+ * message reaches `COACH_SESSION_GAP_MS` — the model can tell time has passed and answers the new
  * message first instead of pushing the pre-pause agenda. Pure (BR-LLM-007):
  * the gap arrives as data, no clock reads.
  */
 export const TIME_GAP_V1: PromptModule<TimeGapContext> = {
   id: 'block.time_gap',
   version: 'v1',
-  directives: [],
   render({ gapMs }): Section[] {
     return [
       {

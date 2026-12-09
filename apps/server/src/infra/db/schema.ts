@@ -19,30 +19,32 @@ import {
   vector,
 } from 'drizzle-orm/pg-core';
 
+import { COACH_MODES } from '@domain/conversation/mode';
+
 // Enums for conversation_turns
-// MVP phases: 'registration' | 'chat'
-// Training phases: 'plan_creation' | 'session_planning' | 'training'
-export const conversationPhaseEnum = pgEnum('conversation_phase', [
-  'registration',
-  'chat',
-  'plan_creation',
-  'session_planning',
-  'training',
-]);
-export const conversationRoleEnum = pgEnum('conversation_role', ['user', 'assistant', 'system', 'summary']);
+export const conversationRoleEnum = pgEnum('conversation_role', ['user', 'assistant', 'system']);
 export const conversationTurnKindEnum = pgEnum('conversation_turn_kind', [
   'human',
   'ai',
   'tool_call',
   'tool_result',
   'system_note',
-  'summary',
 ]);
 export const conversationRunOutcomeEnum = pgEnum('conversation_run_outcome', [
   'ok',
   'llm_unavailable',
   'core_error',
-  'budget_exhausted',
+  'limit_reached',
+]);
+// claude-runtime-r1 T7a (D22): the coach modes of the Agent SDK runtime and why an agent session closed.
+export const coachModeEnum = pgEnum('coach_mode', COACH_MODES);
+export const agentSessionCloseReasonEnum = pgEnum('agent_session_close_reason', [
+  'gap',
+  'mode_change',
+  'workout_changed',
+  'compact',
+  'cleared',
+  'missing',
 ]);
 
 export const users = pgTable('users', {
@@ -59,9 +61,7 @@ export const users = pgTable('users', {
   weight: numeric('weight', { precision: 5, scale: 1 }), // e.g., 72.5 kg
   fitnessGoal: text('fitness_goal'),
   fitnessLevel: text('fitness_level'), // 'beginner', 'intermediate', 'advanced'
-  // Registration-related fields
-  // MVP uses simplified status model: 'incomplete' | 'complete'
-  // Future: 'registration' | 'onboarding' | 'planning' | 'active' (see ADR-0004, user.spec.md)
+  // Registration status: 'registration' until the onboarding completes, then 'complete'.
   profileStatus: text('profile_status').default('registration'), // 'registration' | 'complete'
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
@@ -86,6 +86,34 @@ export const userAccounts = pgTable(
   },
 );
 
+// One Claude Agent SDK session (claude-runtime-r1 D22): `id` is the SDK session id. At most one is open per user; it
+// closes by rule (gap, mode or workout change, /compact, /clear_context, lost session file) and leaves a note.
+export const agentSessions = pgTable(
+  'agent_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    mode: coachModeEnum('mode').notNull(),
+    workoutSessionId: uuid('workout_session_id').references(() => workoutSessions.id, { onDelete: 'set null' }),
+    startedAt: timestamp('started_at').notNull(),
+    lastTurnAt: timestamp('last_turn_at').notNull(),
+    closedAt: timestamp('closed_at'),
+    closeReason: agentSessionCloseReasonEnum('close_reason'),
+    // The episode note (the four lists of EpisodeNoteLists); null until the note job ran and for `cleared` sessions.
+    note: jsonb('note'),
+    jobsFinishedAt: timestamp('jobs_finished_at'),
+    jobsError: text('jobs_error'),
+  },
+  table => ({
+    oneOpenPerUser: uniqueIndex('uq_agent_sessions_open_user')
+      .on(table.userId)
+      .where(sql`closed_at IS NULL`),
+    userClosedIdx: index('idx_agent_sessions_user_closed').on(table.userId, table.closedAt),
+  }),
+);
+
 // Conversation context: append-only table, one row per message (ADR-0005)
 export const conversationTurns = pgTable(
   'conversation_turns',
@@ -94,7 +122,8 @@ export const conversationTurns = pgTable(
     userId: uuid('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    phase: conversationPhaseEnum('phase').notNull(),
+    // claude-runtime-r1 T13b: the coach mode of the turn (backfilled from the graph's `phase`, then made NOT NULL).
+    mode: coachModeEnum('mode').notNull(),
     role: conversationRoleEnum('role').notNull(),
     content: text('content').notNull(),
     runId: uuid('run_id'),
@@ -109,9 +138,9 @@ export const conversationTurns = pgTable(
   },
   table => {
     return {
-      userPhaseCreatedIdx: index('idx_conversation_turns_user_phase_created').on(
+      userModeCreatedIdx: index('idx_conversation_turns_user_mode_created').on(
         table.userId,
-        table.phase,
+        table.mode,
         table.createdAt,
       ),
       // As-users-grow hardening: DrizzleTranscriptService.appendRunMessages runs a
@@ -132,30 +161,29 @@ export const conversationRuns = pgTable(
     userId: uuid('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
-    phaseIn: conversationPhaseEnum('phase_in').notNull(),
-    phaseOut: conversationPhaseEnum('phase_out'),
     trigger: text('trigger').notNull().default('user_message'),
     client: text('client').notNull().default('telegram'),
     // Nullable since 2026-09-18: failed runs before any model call record null (D-F remainder)
     model: text('model'),
-    promptVersions: jsonb('prompt_versions'),
     tokensIn: integer('tokens_in'),
     tokensOut: integer('tokens_out'),
-    // cache-accounting plan Task 1 (AC-CA-2): sums of the run's own calls' cache_read_tokens /
-    // reasoning_tokens — null when no call of the run reported them, never 0 (0 means reported,
-    // none hit/reasoned).
+    // cache-accounting plan Task 1 (AC-CA-2): sum of the run's own calls' cache_read_tokens — null when no call
+    // of the run reported them, never 0 (0 means reported, none hit).
     tokensCached: integer('tokens_cached'),
-    tokensReasoning: integer('tokens_reasoning'),
     // prompt-caching plan D7: sum of the run's calls' cache_write_tokens; null when none reported it, never 0.
     tokensCacheWrite: integer('tokens_cache_write'),
     latencyMs: integer('latency_ms').notNull(),
     toolCalls: jsonb('tool_calls'),
-    transition: jsonb('transition'),
     outcome: conversationRunOutcomeEnum('outcome').notNull(),
-    budgetReport: jsonb('budget_report'),
     // INV-LLM-009: the cause of a non-'ok' run — null for 'ok' (D-F remainder)
     errorClass: text('error_class'),
     errorMessage: text('error_message'),
+    // claude-runtime-r1 T7a: the agent runtime's run facts; `mode` NOT NULL since T13b.
+    mode: coachModeEnum('mode').notNull(),
+    agentSessionId: uuid('agent_session_id').references(() => agentSessions.id),
+    costUsd: numeric('cost_usd', { precision: 12, scale: 6 }),
+    numTurns: integer('num_turns'),
+    rateLimit: jsonb('rate_limit'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   table => {
@@ -165,38 +193,13 @@ export const conversationRuns = pgTable(
   },
 );
 
-// One independent structured episode summary — compaction output, mirrored to a
-// summary turn row (ADR-0013 §3.3/§8; refactor-p4-episode-memory Task 3)
-export const conversationSummaries = pgTable(
-  'conversation_summaries',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
-      .notNull(),
-    runId: uuid('run_id'),
-    episodeId: uuid('episode_id').notNull(),
-    phaseAtEnd: conversationPhaseEnum('phase_at_end').notNull(),
-    structured: jsonb('structured').notNull(),
-    rendered: text('rendered').notNull(),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  table => {
-    return {
-      userCreatedIdx: index('idx_conversation_summaries_user_created').on(table.userId, table.createdAt),
-    };
-  },
-);
-
 // INV-LLM-008: a distinct-content-hash-addressed system prompt, stored once and referenced from
-// llm_calls — assemble-context.ts pushes up to six SystemMessages per call (the static rules text,
-// but also the per-profile, per-episode and per-workout blocks, which change on nearly every call),
-// so most blobs are NOT the reusable static one. `content` is nullable since BR-LLM-011's blob-prune:
-// once no unpruned llm_calls row still references a hash (via prompt_hashes below), the CONTENT is
-// dropped — never the row (`hash`/`createdAt` survive, so which prompt versions ever existed is
-// still answerable, matching the "keep the metadata" rule this plan already applies to llm_calls
-// itself). A hash whose content was dropped and is later produced again (identical text → identical
-// sha256) gets its content restored by the recorder's upsert — see llm-call-recorder.ts.
+// llm_calls (the agent runtime's audit importer writes it per run, infra/agent/audit-importer.ts).
+// `content` is nullable since BR-LLM-011's blob-prune: once no unpruned llm_calls row still
+// references a hash, the CONTENT is dropped — never the row (`hash`/`createdAt` survive, so which
+// prompt versions ever existed is still answerable). A hash whose content was dropped and is later
+// produced again (identical text → identical sha256) gets its content restored by the upsert in
+// infra/db/prompt-blobs.ts.
 export const promptBlobs = pgTable('prompt_blobs', {
   hash: text('hash').primaryKey(),
   content: text('content'),
@@ -216,10 +219,13 @@ export const llmCalls = pgTable(
     userId: uuid('user_id'),
     callIndex: integer('call_index').notNull(),
     model: text('model').notNull(),
-    // The request actually sent (messages, tools, temperature, reasoning effort) — every system
-    // message's `content` is replaced with `{ contentHash }` pointing at prompt_blobs. Nullable since
-    // BR-LLM-011: the prune drops the payload after LLM_CALLS_RETENTION_DAYS, keeping every other column
-    // (this row's metadata) forever — it is never absent for a fresh, unpruned call.
+    // Not the request actually sent (the Agent SDK does not expose it; ADR-0014, INV-LLM-008 as amended):
+    // `{ agentSessionId, resume, input }`, where `input` is the delta this server added to the session for
+    // this call — the user message (`<context>` + the client's text, or the job input) for the first call,
+    // the tool results since the previous call for every later one. The system prompt is in prompt_blobs,
+    // referenced by `prompt_hashes`. Nullable since BR-LLM-011: the prune drops the payload after
+    // LLM_CALLS_RETENTION_DAYS, keeping every other column (this row's metadata) forever — it is never
+    // absent for a fresh, unpruned call.
     request: jsonb('request'),
     // Null until the call succeeds, or once the prune has dropped it — a failed-but-unpruned call still
     // has `request` (D-F-style: the cause, not the reply, is missing).
@@ -237,30 +243,18 @@ export const llmCalls = pgTable(
     cacheReadTokens: integer('cache_read_tokens'),
     // prompt-caching plan D7: tokens written to the provider cache this call (1.25x/2x list price); null = unreported.
     cacheWriteTokens: integer('cache_write_tokens'),
-    reasoningTokens: integer('reasoning_tokens'),
-    // D3-D6: this call's cache attribution against the same user+model's previous call —
-    // `cache-attribution.ts`'s attributeCache output, computed once at record time. Null when
-    // there is no userId to compare by, or D7's attribution failure (never fails the call).
-    cacheExpected: text('cache_expected'),
-    cacheDivergedAt: text('cache_diverged_at'),
-    cacheSharedPrefixTokens: integer('cache_shared_prefix_tokens'),
-    cacheGapMs: integer('cache_gap_ms'),
-    // prompt-caching plan D8.3: none | planned:<reason> | unplanned:<where> | unexplained_miss (cache-attribution.ts);
-    // null when attribution did not run. `cache_break_lost_tokens`: what the break cost (null for none).
-    cacheBreak: text('cache_break'),
-    cacheBreakLostTokens: integer('cache_break_lost_tokens'),
     latencyMs: integer('latency_ms').notNull(),
     errorClass: text('error_class'),
     errorMessage: text('error_message'),
+    // INV-LLM-008: the session close job a call belongs to ('note' | 'facts'); null for a coach turn.
+    job: text('job'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   table => {
     return {
-      // As-users-grow hardening: llm-call-recorder.ts's next-call_index lookup
-      // (`max(call_index) WHERE run_id = $1`) is on the synchronous path of every
-      // model call. Composite so the max is an index-only lookup, never a scan of
-      // this forever-growing table. No unique constraint on (run_id, call_index) —
-      // see the recorder's own comment: a violation would mean a lost audit row.
+      // Reads of one run's calls in order (`WHERE run_id = $1 ORDER BY call_index`): the audit importer writes a
+      // run's rows in one insert, the readers (print-transcript, evals) walk them by run. No unique constraint on
+      // (run_id, call_index): a violation would mean a lost audit row.
       runIdCallIndexIdx: index('idx_llm_calls_run_id_call_index').on(table.runId, table.callIndex),
       // As-users-grow hardening: prune-llm-calls.ts's blob-liveness NOT EXISTS
       // correlates over `unnest(prompt_hashes)` per prompt_blobs row — the product
@@ -268,9 +262,8 @@ export const llmCalls = pgTable(
       // containment; the predicate is rephrased to `@>` in blobsStatement so the
       // planner can actually pick it (see prune-llm-calls.ts's EXPLAIN-verified note).
       promptHashesGinIdx: index('idx_llm_calls_prompt_hashes_gin').using('gin', table.promptHashes),
-      // cache-accounting plan Task 1 (D1): the recorder's own previous-call lookup
-      // (same user + model, latest created_at) and AC-CA-5's per-user/day rollup both filter by
-      // user_id and order/window by created_at.
+      // The per-user window reads (cache-report, the evals' job calls) filter by user_id and order/window by
+      // created_at.
       userCreatedIdx: index('idx_llm_calls_user_created').on(table.userId, table.createdAt),
     };
   },
@@ -313,6 +306,8 @@ export const userFacts = pgTable(
     durability: factDurabilityEnum('durability').notNull().default('permanent'),
     expiresAt: timestamp('expires_at'),
     reviewAfter: timestamp('review_after'),
+    // D40: long_term only — the interval (days) review_after was last set from; null for short/permanent.
+    reviewIntervalDays: integer('review_interval_days'),
     phaseNote: text('phase_note'),
     phaseAt: timestamp('phase_at'),
     onExpiry: factOnExpiryEnum('on_expiry'),
@@ -327,10 +322,11 @@ export const userFacts = pgTable(
       onDelete: 'set null',
     }),
     context: text('context'),
-    // fact-verification plan Task 5 (D17): the user's own words that support the
-    // fact — the verifier's userQuote, else the summariser's evidence hint. NULL
-    // on existing rows and whenever none was captured (manage_fact today).
+    // The user's own words that support the fact: the verbatim quote a facts-job operation carries (BR-CONV-023).
+    // NULL on older rows and whenever none was captured (manage_fact today).
     evidence: text('evidence'),
+    // claude-runtime-r1 T6c (D14): when a long-term fact's review was last raised with the user.
+    reviewAskedAt: timestamp('review_asked_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -562,48 +558,5 @@ export const sessionSets = pgTable(
       'valid_set_data',
       sql`jsonb_typeof(${table.setData}) = 'object' AND ${table.setData} ? 'type'`,
     ),
-  }),
-);
-
-// load-plan plan Task 3 (D7, A3): calibration log — one row per session exercise, written on its first working
-// set with the LOAD PLAN entry as rendered for the run and the decision behind it. Decision columns are nullable
-// for an exercise the schemes do not cover (non-strength) and for a row written with no decision (A3). Never read
-// back into a prompt. `outcome` + `completed_at` are filled when the exercise completes.
-export const loadRecommendations = pgTable(
-  'load_recommendations',
-  {
-    id: uuid('id').defaultRandom().primaryKey(),
-    userId: uuid('user_id')
-      .references(() => users.id, { onDelete: 'cascade' })
-      .notNull(),
-    sessionId: uuid('session_id')
-      .references(() => workoutSessions.id, { onDelete: 'cascade' })
-      .notNull(),
-    sessionExerciseId: uuid('session_exercise_id')
-      .references(() => sessionExercises.id, { onDelete: 'cascade' })
-      .notNull(),
-    exerciseId: uuid('exercise_id')
-      .references(() => exercises.id)
-      .notNull(),
-    runId: uuid('run_id'),
-    schemeId: text('scheme_id'),
-    schemeVersion: text('scheme_version'),
-    stage: text('stage'),
-    row: text('row'),
-    candidate: jsonb('candidate'),
-    conservative: jsonb('conservative'),
-    confidence: text('confidence'),
-    fatigue: jsonb('fatigue'),
-    gapTier: text('gap_tier'),
-    rendered: text('rendered').notNull(),
-    // O1: what the model actually told the user (load, reps, reason when it departs from the suggestion).
-    advised: jsonb('advised'),
-    outcome: jsonb('outcome'),
-    completedAt: timestamp('completed_at'),
-    createdAt: timestamp('created_at').defaultNow().notNull(),
-  },
-  table => ({
-    sessionExerciseUq: uniqueIndex('uq_load_recommendations_session_exercise').on(table.sessionExerciseId),
-    userCreatedIdx: index('idx_load_recommendations_user_created').on(table.userId, table.createdAt),
   }),
 );
