@@ -34,7 +34,16 @@ import {
 } from '../agent-sdk.runtime';
 
 import { recordingLogger } from '@tests/helpers/recording-logger';
-import { type CallTokens, callFrames, deltaUsage, wireUsage as usage } from '@tests/helpers/scripted-query';
+import {
+  assistantFrame,
+  type CallTokens,
+  callFrames,
+  deltaUsage,
+  initFrame,
+  resultFrame,
+  syntheticApiErrorFrame,
+  wireUsage as usage,
+} from '@tests/helpers/scripted-query';
 
 type Msg = Record<string, unknown>;
 
@@ -61,17 +70,14 @@ function turn(over: Partial<CoachTurn<typeof MCP>> = {}): CoachTurn<typeof MCP> 
   };
 }
 
-const init = (over: Msg = {}): Msg => ({
-  type: 'system',
-  subtype: 'init',
-  session_id: SESSION_ID,
-  model: 'claude-sonnet',
-  apiKeySource: 'none',
-  tools: [...TOOLS].reverse(),
-  mcp_servers: [{ name: 'coach', status: 'connected' }],
-  permissionMode: 'dontAsk',
-  ...over,
-});
+const init = (over: Msg = {}): Msg =>
+  initFrame({
+    sessionId: SESSION_ID,
+    tools: [...TOOLS].reverse(),
+    mcpServers: [{ name: 'coach', status: 'connected' }],
+    model: 'claude-sonnet',
+    extra: over,
+  });
 
 type Tokens = CallTokens;
 
@@ -84,29 +90,7 @@ const streamEvent = (event: Msg): Msg => ({
   uuid: `uuid-stream-${(streamEventSeq += 1)}`,
 });
 
-/** One streamed assistant frame: one content block of API message `id`, as the SDK delivers it. */
-const frame = (
-  id: string,
-  block: Msg,
-  u: Msg,
-  extra: { requestId?: string; stopReason?: string | null; error?: string; model?: string } = {},
-): Msg => ({
-  type: 'assistant',
-  message: {
-    id,
-    type: 'message',
-    role: 'assistant',
-    model: extra.model ?? 'claude-sonnet',
-    content: [block],
-    stop_reason: extra.stopReason ?? null,
-    usage: u,
-  },
-  parent_tool_use_id: null,
-  uuid: `uuid-${id}-${JSON.stringify(block).length}`,
-  session_id: SESSION_ID,
-  request_id: extra.requestId ?? `req-${id}`,
-  ...(extra.error !== undefined && { error: extra.error }),
-});
+const BASE: Msg = { session_id: SESSION_ID, parent_tool_use_id: null };
 
 const text = (t: string): Msg => ({ type: 'text', text: t });
 const toolUse = (id: string, name: string, input: unknown): Msg => ({ type: 'tool_use', id, name, input });
@@ -128,7 +112,7 @@ const apiCall = (
     blocks,
     usage: final,
     stopReason: opts.withDelta === false ? null : (opts.stopReason ?? 'end_turn'),
-    base: { session_id: SESSION_ID, parent_tool_use_id: null },
+    base: BASE,
     model: 'claude-sonnet',
     ...(opts.requestId !== undefined && { requestId: opts.requestId }),
     ...(opts.snapshotOutput !== undefined && { snapshotOutput: opts.snapshotOutput }),
@@ -142,19 +126,11 @@ const toolResult = (toolUseId: string, content: unknown, isError = false): Msg =
 });
 const rateLimit = (info: Msg): Msg => ({ type: 'rate_limit_event', rate_limit_info: info, session_id: SESSION_ID });
 
-const success = (over: Msg = {}): Msg => ({
-  type: 'result',
-  subtype: 'success',
-  is_error: false,
-  result: 'final reply',
-  num_turns: 2,
-  duration_ms: 1500,
-  duration_api_ms: 1200,
-  total_cost_usd: 0.0123,
-  usage: usage({ input: 0, output: 0 }),
-  session_id: SESSION_ID,
-  ...over,
-});
+const success = (over: Msg = {}): Msg =>
+  resultFrame(
+    { sessionId: SESSION_ID, usage: usage({ input: 0, output: 0 }) },
+    { result: 'final reply', num_turns: 2, total_cost_usd: 0.0123, ...over },
+  );
 
 /** The fake clock: message i of a scripted stream arrives at T0 + (i + 1) s. */
 const T0 = Date.parse('2026-12-06T10:00:00.000Z');
@@ -758,10 +734,8 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
     /** The same attempt cut before `message_stop`: the next `message_start` or the result is what ends it. */
     const cutCall = (id: string, blocks: Msg[], t: Tokens): Msg[] => abandonedCall(id, blocks, t).slice(0, -1);
     /** A non-streaming fallback: one `assistant` message with every block, the final usage and the stop reason. */
-    const nonStreamed = (id: string, blocks: Msg[], t: Tokens, stopReason: string): Msg => {
-      const f = frame(id, blocks[0]!, usage(t), { stopReason });
-      return { ...f, message: { ...(f.message as Msg), content: blocks } };
-    };
+    const nonStreamed = (id: string, blocks: Msg[], t: Tokens, stopReason: string): Msg =>
+      assistantFrame({ id, content: blocks, usage: usage(t), base: BASE, model: 'claude-sonnet', stopReason });
     const startOf = (messages: Msg[], id: string): number =>
       indexOf(messages, m => isEvent(m, 'message_start') && (m.event as { message: { id: string } }).message.id === id);
     /** RV-46: the event carries the tool uses the attempt delivered (never its text); a run decides which ones ran. */
@@ -994,6 +968,75 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       });
     });
 
+    /**
+     * Round 8 R3 (INV-LLM-008, AC-CR1-8a): a turn that FAILS while a call is still open — its tool use delivered and
+     * executed, its tool_result already in, no message_delta / message_stop / result yet — must still carry that call
+     * and its result in the failure's events: the open call as an `abandoned_call` (it never completed: the contract
+     * for an unfinished attempt) carrying the tool use, then the tool_result. Otherwise the executed write (log_sets)
+     * leaves no `tool_call` and no `tool_result` row. Failure paths: the stream ends without a result, the CLI process
+     * exits (the stream throws), a later message throws; the timeout is in § turn timeout.
+     */
+    describe('a failure while a call with an executed tool is still open keeps that call and its result (round 8 R3)', () => {
+      const TU_A = { id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] } };
+      /** A completed text call, then the open call msg_a whose log_sets ran: its tool_result arrived, nothing after. */
+      const openWithResult = [
+        init(),
+        ...apiCall('msg_b', [text('Logging.')], B),
+        ...cutCall('msg_a', [toolUse(TU_A.id, TU_A.name, TU_A.input)], A),
+        toolResult('tu_a', 'Set 1 logged'),
+      ];
+      const expectOpenCallKept = (err: unknown, message: RegExp): void => {
+        expect((err as Error).name).toBe('AgentRunError');
+        expect((err as Error).message).toMatch(message);
+        const { events } = err as { events: CoachTurnEvent[] };
+        expect(kinds(events)).toEqual(['assistant', 'abandoned_call', 'tool_result']);
+        expect(events[1]).toMatchObject({
+          kind: 'abandoned_call',
+          messageId: 'msg_a',
+          toolUses: [TU_A],
+          usage: { inputTokens: A.input, outputTokens: null },
+        });
+        expect(events[2]).toMatchObject({ kind: 'tool_result', toolUseId: 'tu_a', result: 'Set 1 logged' });
+      };
+
+      it('the stream ends without a result', async () => {
+        const err = await failureOf(build(openWithResult).rt.run(turn()));
+
+        expectOpenCallKept(err, /without a result/);
+      });
+
+      it('the CLI process exits (the stream throws)', async () => {
+        const { rt } = build(openWithResult, { failWith: new Error('Claude Code process exited with code 1') });
+
+        const err = await failureOf(rt.run(turn()));
+
+        expectOpenCallKept(err, /^Error: Claude Code process exited with code 1/);
+      });
+
+      it('a later message throws (a tool_result for an unknown tool_use id)', async () => {
+        const err = await failureOf(build([...openWithResult, toolResult('zzz', 'x')]).rt.run(turn()));
+
+        expectOpenCallKept(err, /zzz/);
+      });
+
+      it('a call whose tool_result came before its message_delta, then the stream ends', async () => {
+        const call = apiCall('msg_c', [toolUse('tu_c', 'mcp__coach__log_sets', { sets: [] })], C, {
+          stopReason: 'tool_use',
+        });
+        const delta = call.findIndex(m => isEvent(m, 'message_delta'));
+
+        const err = await failureOf(
+          build([init(), ...call.slice(0, delta), toolResult('tu_c', 'Set 1 logged')]).rt.run(turn()),
+        );
+
+        expect((err as Error).name).toBe('AgentRunError');
+        const { events } = err as { events: CoachTurnEvent[] };
+        expect(kinds(events)).toEqual(['abandoned_call', 'tool_result']);
+        expect(events[0]).toMatchObject({ messageId: 'msg_c', toolUses: [{ id: 'tu_c' }] });
+        expect(events[1]).toMatchObject({ toolUseId: 'tu_c' });
+      });
+    });
+
     it('a non-streamed call (no stream events) is an assistant event with the usage and stop reason it carries', async () => {
       const N: Tokens = { input: 3, output: 31, cache1h: 150, cacheRead: 2000 };
       const messages = [
@@ -1176,11 +1219,7 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
     ];
     /** The CLI's synthetic message for a failed API call (no stream events around it), then the error result. */
     const apiError = (error: string, message: string): Msg[] => [
-      frame('msg_err', text(`API Error: ${message}`), usage({ input: 0, output: 0 }), {
-        error,
-        model: '<synthetic>',
-        stopReason: 'stop_sequence',
-      }),
+      syntheticApiErrorFrame({ id: 'msg_err', error, message: `API Error: ${message}`, base: BASE }),
       success({ is_error: true, result: `API Error: ${message}` }),
     ];
 
@@ -1336,20 +1375,24 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       jest.useRealTimers();
     });
 
-    /** A stream that delivers the first API call and its tool result, then hangs until aborted, as the SDK does. */
-    const hangingQuery = (calls: Call[]): AgentQueryFn =>
+    /** The first API call, completed, and its tool result. */
+    const completedCall = (): Msg[] => [
+      ...apiCall(
+        'msg_1',
+        [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
+        { input: 1000, output: 40 },
+        { stopReason: 'tool_use' },
+      ),
+      toolResult('tu1', 'Set 1 logged'),
+    ];
+    /** A stream that delivers `script` (default: `completedCall`), then hangs until aborted, as the SDK does. */
+    const hangingQuery = (calls: Call[], script: Msg[] = completedCall()): AgentQueryFn =>
       ((params: Call) => {
         calls.push(params);
         const controller = params.options.abortController as AbortController;
         return (async function* () {
           yield init();
-          yield* apiCall(
-            'msg_1',
-            [toolUse('tu1', 'mcp__coach__log_sets', { sets: [] })],
-            { input: 1000, output: 40 },
-            { stopReason: 'tool_use' },
-          );
-          yield toolResult('tu1', 'Set 1 logged');
+          yield* script;
           await new Promise<never>((_resolve, reject) => {
             controller.signal.addEventListener('abort', () =>
               reject(Object.assign(new Error('Claude Code process aborted by user'), { name: 'AbortError' })),
@@ -1394,6 +1437,46 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
       const err = settled as AgentUnavailableError;
       expect(err.reason).toBe('timeout');
       expect(err.events.map(e => e.kind)).toEqual(['assistant', 'tool_result']);
+    });
+
+    it('a turn aborted at 400 s while a call with an executed tool is open keeps that call and its result (round 8 R3)', async () => {
+      jest.useFakeTimers();
+      const tu = { id: 'tu1', name: 'mcp__coach__log_sets', input: { sets: [] } };
+      // The call delivered its tool use and the tool ran; the stream then stalls before message_delta.
+      const open = apiCall(
+        'msg_1',
+        [toolUse(tu.id, tu.name, tu.input)],
+        { input: 1000, output: 40 },
+        {
+          stopReason: 'tool_use',
+        },
+      );
+      const script = [
+        ...open.slice(
+          0,
+          open.findIndex(m => isEvent(m, 'message_delta')),
+        ),
+        toolResult('tu1', 'Set 1 logged'),
+      ];
+      const rt = new AgentSdkRuntime({
+        query: hangingQuery([], script),
+        getSessionInfo: (async () => undefined) as unknown as AgentSessionInfoFn,
+        env: { oauthToken: 'tok-123', configDir: tempConfigDir() },
+        processEnv: {},
+        now: () => new Date(T0),
+        logger: recordingLogger().logger,
+      });
+      const outcome = failureOf(rt.run(turn()));
+
+      await jest.advanceTimersByTimeAsync(AGENT_TURN_TIMEOUT_MS);
+      const err = await outcome;
+
+      expect(err).toBeInstanceOf(AgentUnavailableError);
+      expect((err as AgentUnavailableError).reason).toBe('timeout');
+      const { events } = err as AgentUnavailableError;
+      expect(events.map(e => e.kind)).toEqual(['abandoned_call', 'tool_result']);
+      expect(events[0]).toMatchObject({ kind: 'abandoned_call', messageId: 'msg_1', toolUses: [tu] });
+      expect(events[1]).toMatchObject({ kind: 'tool_result', toolUseId: 'tu1', result: 'Set 1 logged' });
     });
 
     it('a turn that finished in time is never aborted afterwards', async () => {

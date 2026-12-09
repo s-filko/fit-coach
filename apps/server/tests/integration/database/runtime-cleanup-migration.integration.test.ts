@@ -19,25 +19,24 @@
  *   `cache_break_lost_tokens`). Rows of every other kind survive unchanged.
  * - After all migrations the three conversation / audit tables have exactly the columns `schema.ts` declares.
  *
- * Each case runs on its own throwaway database (name ends in `_test`), created and dropped here, so the shared test
- * schema is never touched and the pre-T13b state can be built by applying only the earlier migrations.
+ * Each case runs on its own scratch database (`tests/helpers/scratch-db.ts`), so the shared test schema is never
+ * touched and the pre-T13b state can be built by applying only the earlier migrations.
  */
-import { randomBytes } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
-import { Pool } from 'pg';
+import { type Pool } from 'pg';
 
 import { conversationRuns, conversationTurns, llmCalls } from '@infra/db/schema';
 
-const PRE_T13B_LAST = '0027_amusing_sabretooth.sql';
-const MIGRATIONS_DIR = path.resolve(process.cwd(), 'drizzle');
-const ALL_SQL = readdirSync(MIGRATIONS_DIR)
-  .filter(f => f.endsWith('.sql'))
-  .sort();
-const BEFORE_T13B = ALL_SQL.filter(f => f <= PRE_T13B_LAST);
-const T13B_AND_LATER = ALL_SQL.filter(f => f > PRE_T13B_LAST);
+import {
+  ALL_MIGRATIONS,
+  applyMigrations,
+  columnsOf,
+  itHasMigrationAfter,
+  splitMigrations,
+  useScratchDatabase,
+} from '@tests/helpers/scratch-db';
+
+const T13B = splitMigrations('0027_amusing_sabretooth.sql');
 
 const CHECKPOINT_TABLES = ['checkpoints', 'checkpoint_blobs', 'checkpoint_writes', 'checkpoint_migrations'];
 const DROPPED_TABLES = [...CHECKPOINT_TABLES, 'conversation_summaries', 'load_recommendations'];
@@ -62,33 +61,9 @@ const KEPT_COLUMNS: Record<string, string[]> = {
 
 const describeIfDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
-function connection(database: string): Pool {
-  return new Pool({
-    host: process.env.DB_HOST!,
-    user: process.env.DB_USER!,
-    password: process.env.DB_PASSWORD!,
-    port: Number(process.env.DB_PORT),
-    database,
-  });
-}
-
-async function applyMigrations(pool: Pool, files: string[]): Promise<void> {
-  for (const file of files) {
-    await pool.query(readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'));
-  }
-}
-
 async function tableExists(pool: Pool, table: string): Promise<boolean> {
   const { rows } = await pool.query('SELECT to_regclass($1) AS oid', [`public.${table}`]);
   return rows[0].oid !== null;
-}
-
-async function columnsOf(pool: Pool, table: string): Promise<Map<string, { nullable: boolean }>> {
-  const { rows } = await pool.query<{ column_name: string; is_nullable: string }>(
-    "SELECT column_name, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1",
-    [table],
-  );
-  return new Map(rows.map(r => [r.column_name, { nullable: r.is_nullable === 'YES' }]));
 }
 
 async function enumValues(pool: Pool, typeName: string): Promise<string[] | null> {
@@ -106,40 +81,13 @@ async function enumValues(pool: Pool, typeName: string): Promise<string[] | null
 }
 
 describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
-  const baseDb = process.env.DB_NAME!;
-  let admin: Pool;
-  let scratchDb: string;
-  let pool: Pool;
+  const scratch = useScratchDatabase('fitcoach_t13b', 'each');
 
-  beforeAll(() => {
-    if (!baseDb.endsWith('_test')) {
-      throw new Error(`Refusing to run: DB_NAME "${baseDb}" does not end in _test`);
-    }
-    admin = connection(baseDb);
-  });
-
-  afterAll(async () => {
-    await admin.end();
-  });
-
-  beforeEach(async () => {
-    scratchDb = `fitcoach_t13b_${randomBytes(4).toString('hex')}_test`;
-    await admin.query(`CREATE DATABASE "${scratchDb}"`);
-    pool = connection(scratchDb);
-  });
-
-  afterEach(async () => {
-    await pool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${scratchDb}" WITH (FORCE)`);
-  });
-
-  it('a migration after the last pre-T13b one exists', () => {
-    expect(BEFORE_T13B[BEFORE_T13B.length - 1]).toBe(PRE_T13B_LAST);
-    expect(T13B_AND_LATER.length).toBeGreaterThan(0);
-  });
+  itHasMigrationAfter(T13B, 'T13b');
 
   it('all migrations on a fresh database: the old runtime tables, columns, enum values and the phase type are gone', async () => {
-    await applyMigrations(pool, ALL_SQL);
+    const pool = scratch.pool();
+    await applyMigrations(pool, ALL_MIGRATIONS);
 
     for (const table of DROPPED_TABLES) {
       expect({ table, exists: await tableExists(pool, table) }).toEqual({ table, exists: false });
@@ -149,8 +97,8 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
       expect({ table, present: dropped.filter(c => cols.has(c)) }).toEqual({ table, present: [] });
       expect({ table, missing: KEPT_COLUMNS[table].filter(c => !cols.has(c)) }).toEqual({ table, missing: [] });
     }
-    expect((await columnsOf(pool, 'conversation_turns')).get('mode')).toEqual({ nullable: false });
-    expect((await columnsOf(pool, 'conversation_runs')).get('mode')).toEqual({ nullable: false });
+    expect((await columnsOf(pool, 'conversation_turns')).get('mode')).toMatchObject({ nullable: false });
+    expect((await columnsOf(pool, 'conversation_runs')).get('mode')).toMatchObject({ nullable: false });
 
     expect(await enumValues(pool, 'conversation_turn_kind')).toEqual([
       'human',
@@ -170,7 +118,8 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
   });
 
   it('after all migrations conversation_turns, conversation_runs and llm_calls have exactly the columns schema.ts declares', async () => {
-    await applyMigrations(pool, ALL_SQL);
+    const pool = scratch.pool();
+    await applyMigrations(pool, ALL_MIGRATIONS);
 
     const tables: PgTable[] = [conversationTurns, conversationRuns, llmCalls];
     for (const table of tables) {
@@ -182,7 +131,8 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
   });
 
   it('pre-T13b rows: mode backfilled from phase, summary rows deleted (a fact citing one keeps the fact, link nulled), budget_exhausted → core_error, other rows kept, checkpoint tables dropped', async () => {
-    await applyMigrations(pool, BEFORE_T13B);
+    const pool = scratch.pool();
+    await applyMigrations(pool, T13B.before);
     // LangGraph created its tables at runtime (never through a migration); dev holds them.
     for (const table of CHECKPOINT_TABLES) {
       await pool.query(`CREATE TABLE "${table}" (thread_id text NOT NULL)`);
@@ -248,7 +198,7 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
       [userId],
     );
 
-    await applyMigrations(pool, T13B_AND_LATER);
+    await applyMigrations(pool, T13B.fromChange);
 
     const turns = await pool.query<{ content: string; mode: string }>(
       'SELECT content, mode::text AS mode FROM conversation_turns WHERE user_id = $1 ORDER BY content',

@@ -19,39 +19,24 @@
  *
  * Source = the shared test database; target = a throwaway database (name ends in `_test`) with all migrations.
  */
-import { randomBytes, randomUUID } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { Pool } from 'pg';
 
 import { db } from '@infra/db/drizzle';
 import * as schema from '@infra/db/schema';
 import { buildSyncPlan, executeSyncPlan } from '@infra/db/scripts/sync-user-data.core';
 
-import { seedWorkout, strengthSet } from '../../helpers/seed-training';
+import { ALL_MIGRATIONS, applyMigrations, useScratchDatabase } from '@tests/helpers/scratch-db';
+import { seedWorkout, strengthSet } from '@tests/helpers/seed-training';
 
 const describeIfDb = process.env.RUN_DB_TESTS === '1' ? describe : describe.skip;
 
 const BENCH_ID = 'c7b0899c-a0f9-47ca-a69d-4bcd531b0c95';
 
-function connection(database: string): Pool {
-  return new Pool({
-    host: process.env.DB_HOST!,
-    user: process.env.DB_USER!,
-    password: process.env.DB_PASSWORD!,
-    port: Number(process.env.DB_PORT),
-    database,
-  });
-}
-
 describeIfDb('AC-CR1-13c — db:sync copies turns, workouts and closed agent sessions (T13c)', () => {
-  const baseDb = process.env.DB_NAME!;
-  const targetDbName = `fitcoach_sync_${randomBytes(4).toString('hex')}_test`;
-  let admin: Pool;
-  let targetPool: Pool;
+  const scratch = useScratchDatabase('fitcoach_sync', 'all');
   let target: ReturnType<typeof drizzle<typeof schema>>;
   let sourceUserId: string;
   let targetUserId: string;
@@ -60,19 +45,8 @@ describeIfDb('AC-CR1-13c — db:sync copies turns, workouts and closed agent ses
   const openAgentSessionId = randomUUID();
 
   beforeAll(async () => {
-    if (!baseDb.endsWith('_test')) {
-      throw new Error(`Refusing to run: DB_NAME "${baseDb}" does not end in _test`);
-    }
-    admin = connection(baseDb);
-    await admin.query(`CREATE DATABASE "${targetDbName}"`);
-    targetPool = connection(targetDbName);
-    const dir = path.resolve(process.cwd(), 'drizzle');
-    for (const file of readdirSync(dir)
-      .filter(f => f.endsWith('.sql'))
-      .sort()) {
-      await targetPool.query(readFileSync(path.join(dir, file), 'utf8'));
-    }
-    target = drizzle(targetPool, { schema });
+    await applyMigrations(scratch.pool(), ALL_MIGRATIONS);
+    target = drizzle(scratch.pool(), { schema });
 
     // The catalog row the copied workout points at exists in every environment.
     const [bench] = await db.select().from(schema.exercises).where(eq(schema.exercises.id, BENCH_ID));
@@ -120,12 +94,6 @@ describeIfDb('AC-CR1-13c — db:sync copies turns, workouts and closed agent ses
       { userId: sourceUserId, mode: 'workout', role: 'user', kind: 'human', content: 'bench 60 for 8', runId, seq: 1 },
       { userId: sourceUserId, mode: 'workout', role: 'assistant', kind: 'ai', content: 'Logged.', runId, seq: 2 },
     ] as never);
-  });
-
-  afterAll(async () => {
-    await targetPool.end();
-    await admin.query(`DROP DATABASE IF EXISTS "${targetDbName}" WITH (FORCE)`);
-    await admin.end();
   });
 
   it('plans the user’s turns, the workout with its exercise and set, and the closed agent session only', async () => {

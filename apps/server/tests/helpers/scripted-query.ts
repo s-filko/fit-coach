@@ -84,10 +84,18 @@ export type ScriptedCall =
    * and an output estimate of `ABANDONED_OUTPUT_ESTIMATE` join `result.usage`, as the CLI counts them.
    * With `use`, the attempt also delivers those tool uses before it is cut; `toolsRun: true` runs them (real handlers,
    * a `tool_result` each, RV-46: an executed write the abandoned attempt carried), `false` leaves them unexecuted.
-   * `resultsBeforeStop: true` streams those tool results before the attempt's `message_stop` (R3, round 7).
+   * `resultsBeforeStop: true` streams those tool results before the attempt's `message_stop` (R3, round 7);
+   * `neverStops: true` streams them while the attempt is open and never sends its `message_stop`: the next step ends
+   * the turn (e.g. `crash`) with the attempt still open (R3, round 8).
    */
   | { abandon: string }
-  | { abandon: string; use: ScriptedToolUse | ScriptedToolUse[]; toolsRun: boolean; resultsBeforeStop?: boolean };
+  | {
+      abandon: string;
+      use: ScriptedToolUse | ScriptedToolUse[];
+      toolsRun: boolean;
+      resultsBeforeStop?: boolean;
+      neverStops?: boolean;
+    };
 
 export interface ScriptedTurn {
   calls: ScriptedCall[];
@@ -248,6 +256,105 @@ function resultUsage(totals: ScriptedUsage): Msg {
   });
 }
 
+/** One assistant frame of API message `id`, as the SDK delivers it (one per content block while streaming). */
+export interface AssistantFrameSpec {
+  id: string;
+  content: Msg[];
+  /** The usage the frame carries (the `message_start` snapshot while streaming, the final usage when not). */
+  usage: Msg;
+  /** Fields every frame carries (`session_id`, `parent_tool_use_id`). */
+  base: Msg;
+  /** Default `req-<id>`; `null` leaves `request_id` out (the CLI's synthetic messages carry none). */
+  requestId?: string | null;
+  /** Default `SCRIPTED_MODEL`. */
+  model?: string;
+  /** Default `null` (a streamed frame); a non-streamed call carries its stop reason. */
+  stopReason?: string | null;
+  /** The CLI's typed API failure on its synthetic message. */
+  error?: string;
+}
+
+/** The one builder of `assistant` frames (round 8 R2): streamed call frames, non-streamed calls, synthetic errors. */
+export function assistantFrame(spec: AssistantFrameSpec): Msg {
+  const requestId = spec.requestId === undefined ? `req-${spec.id}` : spec.requestId;
+  return {
+    type: 'assistant',
+    message: {
+      id: spec.id,
+      type: 'message',
+      role: 'assistant',
+      model: spec.model ?? SCRIPTED_MODEL,
+      content: spec.content,
+      stop_reason: spec.stopReason ?? null,
+      usage: spec.usage,
+    },
+    ...(requestId !== null && { request_id: requestId }),
+    ...(spec.error !== undefined && { error: spec.error }),
+    ...spec.base,
+  };
+}
+
+/**
+ * The CLI's synthetic report of a failed API call: an `assistant` message with `error` set, model `<synthetic>`, the
+ * text `message`, no stream events around it and nothing billed. An error result follows it.
+ */
+export function syntheticApiErrorFrame(spec: { id: string; error: string; message: string; base: Msg }): Msg {
+  return assistantFrame({
+    id: spec.id,
+    content: [{ type: 'text', text: spec.message }],
+    usage: ZERO_USAGE,
+    base: spec.base,
+    requestId: null,
+    model: '<synthetic>',
+    stopReason: 'stop_sequence',
+    error: spec.error,
+  });
+}
+
+/**
+ * The `system/init` frame: the session, the tools and MCP servers the CLI loaded. Defaults: `SCRIPTED_MODEL`,
+ * `permissionMode: 'dontAsk'`, `apiKeySource: 'none'`; `extra` adds or overrides fields (e.g. `cwd`).
+ */
+export function initFrame(spec: {
+  sessionId: string;
+  tools: string[];
+  mcpServers: Msg[];
+  model?: string;
+  extra?: Msg;
+}): Msg {
+  return {
+    type: 'system',
+    subtype: 'init',
+    session_id: spec.sessionId,
+    tools: spec.tools,
+    mcp_servers: spec.mcpServers,
+    model: spec.model ?? SCRIPTED_MODEL,
+    permissionMode: 'dontAsk',
+    apiKeySource: 'none',
+    ...spec.extra,
+  };
+}
+
+/**
+ * The `result` frame. Defaults: a success (`is_error: false`) without `result` text, one turn, 1500 / 1200 ms,
+ * `DEFAULT_COST_USD`; `over` sets the rest (the reply as `result`; an error result's `subtype` / `is_error` /
+ * `errors`).
+ */
+export function resultFrame(spec: { sessionId: string; usage: Msg }, over: Msg = {}): Msg {
+  return {
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    num_turns: 1,
+    duration_ms: 1500,
+    duration_api_ms: 1200,
+    total_cost_usd: DEFAULT_COST_USD,
+    usage: spec.usage,
+    session_id: spec.sessionId,
+    ...over,
+  };
+}
+
 /** One API call to stream: its message id, content blocks and final usage. */
 export interface CallFramesSpec {
   id: string;
@@ -274,16 +381,9 @@ export interface CallFramesSpec {
  */
 export function callFrames(call: CallFramesSpec): Msg[] {
   const { id, blocks, usage, stopReason, base } = call;
-  const requestId = call.requestId ?? `req-${id}`;
+  const model = call.model ?? SCRIPTED_MODEL;
   const snapshot = wireUsage({ ...usage, output: call.snapshotOutput ?? 1 });
-  const message = {
-    id,
-    type: 'message',
-    role: 'assistant',
-    model: call.model ?? SCRIPTED_MODEL,
-    stop_reason: null,
-    usage: snapshot,
-  };
+  const message = { id, type: 'message', role: 'assistant', model, stop_reason: null, usage: snapshot };
   const frames: Msg[] = [
     { type: 'stream_event', event: { type: 'message_start', message: { ...message, content: [] } }, ...base },
   ];
@@ -296,7 +396,14 @@ export function callFrames(call: CallFramesSpec): Msg[] {
     frames.push(
       { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base },
       { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base },
-      { type: 'assistant', message: { ...message, content: [block] }, request_id: requestId, ...base },
+      assistantFrame({
+        id,
+        content: [block],
+        usage: snapshot,
+        base,
+        requestId: call.requestId ?? `req-${id}`,
+        model,
+      }),
       { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base },
     );
   }
@@ -345,17 +452,12 @@ export function createScriptedQuery(): ScriptedQuery {
     const output = jobAnswer({ systemPrompt, input: prompt.text });
     const sessionId = randomUUID();
     const base = { session_id: sessionId, parent_tool_use_id: null };
-    yield {
-      type: 'system',
-      subtype: 'init',
-      cwd: options.cwd,
-      session_id: sessionId,
+    yield initFrame({
+      sessionId,
       tools: [STRUCTURED_OUTPUT_TOOL],
-      mcp_servers: [],
-      model: SCRIPTED_MODEL,
-      permissionMode: options.permissionMode,
-      apiKeySource: 'none',
-    };
+      mcpServers: [],
+      extra: { cwd: options.cwd, permissionMode: options.permissionMode },
+    });
     const id = `msg_scripted_${(messageSeq += 1)}`;
     const usage = callUsage(0);
     const block = {
@@ -372,19 +474,10 @@ export function createScriptedQuery(): ScriptedQuery {
       stopReason: 'tool_use',
       base,
     });
-    yield {
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      result: '',
-      num_turns: 1,
-      duration_ms: 900,
-      duration_api_ms: 800,
-      total_cost_usd: DEFAULT_COST_USD,
-      usage: wireUsage(usage),
-      session_id: sessionId,
-      structured_output: output,
-    };
+    yield resultFrame(
+      { sessionId, usage: wireUsage(usage) },
+      { result: '', duration_ms: 900, duration_api_ms: 800, structured_output: output },
+    );
   }
 
   const query = ((params: { prompt: unknown; options?: Record<string, unknown> }) => {
@@ -420,17 +513,12 @@ export function createScriptedQuery(): ScriptedQuery {
       const allowed = (options.allowedTools as string[] | undefined) ?? [];
       const base = { session_id: sessionId, parent_tool_use_id: null };
 
-      yield {
-        type: 'system',
-        subtype: 'init',
-        cwd: options.cwd,
-        session_id: sessionId,
+      yield initFrame({
+        sessionId,
         tools: tools.map(t => `${MCP_TOOL_PREFIX}${t.name}`),
-        mcp_servers: server ? [{ name: 'coach', status: 'connected', source: 'sdk' }] : [],
-        model: SCRIPTED_MODEL,
-        permissionMode: options.permissionMode,
-        apiKeySource: 'none',
-      };
+        mcpServers: server ? [{ name: 'coach', status: 'connected', source: 'sdk' }] : [],
+        extra: { cwd: options.cwd, permissionMode: options.permissionMode },
+      });
 
       const rateLimit = turn.rateLimit ?? DEFAULT_RATE_LIMIT;
       const totals: ScriptedUsage = {
@@ -451,18 +539,16 @@ export function createScriptedQuery(): ScriptedQuery {
           throw step.crash;
         }
         if ('errorResult' in step) {
-          yield {
-            type: 'result',
-            subtype: step.errorResult,
-            is_error: true,
-            errors: step.errors,
-            num_turns: apiCalls,
-            duration_ms: 1500,
-            duration_api_ms: 1200,
-            total_cost_usd: turn.costUsd ?? DEFAULT_COST_USD,
-            usage: resultUsage(totals),
-            session_id: sessionId,
-          };
+          yield resultFrame(
+            { sessionId, usage: resultUsage(totals) },
+            {
+              subtype: step.errorResult,
+              is_error: true,
+              errors: step.errors,
+              num_turns: apiCalls,
+              total_cost_usd: turn.costUsd ?? DEFAULT_COST_USD,
+            },
+          );
           return;
         }
         if ('apiError' in step) {
@@ -470,32 +556,23 @@ export function createScriptedQuery(): ScriptedQuery {
             yield { type: 'rate_limit_event', rate_limit_info: step.rateLimit, ...base };
           }
           const message = `API Error: scripted ${step.apiError}`;
-          yield {
-            type: 'assistant',
-            message: {
-              id: `msg_synthetic_${(messageSeq += 1)}`,
-              type: 'message',
-              role: 'assistant',
-              model: '<synthetic>',
-              content: [{ type: 'text', text: message }],
-              stop_reason: 'stop_sequence',
-              usage: ZERO_USAGE,
-            },
+          yield syntheticApiErrorFrame({
+            id: `msg_synthetic_${(messageSeq += 1)}`,
             error: step.apiError,
-            ...base,
-          };
-          yield {
-            type: 'result',
-            subtype: 'success',
-            is_error: true,
-            result: message,
-            num_turns: apiCalls + 1,
-            duration_ms: 900,
-            duration_api_ms: 700,
-            total_cost_usd: 0,
-            usage: ZERO_USAGE,
-            session_id: sessionId,
-          };
+            message,
+            base,
+          });
+          yield resultFrame(
+            { sessionId, usage: ZERO_USAGE },
+            {
+              is_error: true,
+              result: message,
+              num_turns: apiCalls + 1,
+              duration_ms: 900,
+              duration_api_ms: 700,
+              total_cost_usd: 0,
+            },
+          );
           return;
         }
 
@@ -533,7 +610,8 @@ export function createScriptedQuery(): ScriptedQuery {
         const stopReason = resolved.length > 0 ? 'tool_use' : 'end_turn';
         const frames = callFrames({ id, requestId, blocks, usage, stopReason: abandoned ? null : stopReason, base });
         // R3: an abandoned attempt whose tool results arrive before its message_stop keeps that frame until they ran.
-        const stopAfterResults = 'resultsBeforeStop' in step && step.resultsBeforeStop === true;
+        const neverStops = 'neverStops' in step && step.neverStops === true;
+        const stopAfterResults = neverStops || ('resultsBeforeStop' in step && step.resultsBeforeStop === true);
         yield* stopAfterResults ? frames.slice(0, -1) : frames;
         // An abandoned attempt joins the totals with the CLI's output estimate in place of its unknown output.
         const counted = scriptedUsage(abandoned ? { ...usage, output: ABANDONED_OUTPUT_ESTIMATE } : usage);
@@ -574,25 +652,17 @@ export function createScriptedQuery(): ScriptedQuery {
             ...base,
           };
         }
-        if (stopAfterResults) {
+        if (stopAfterResults && !neverStops) {
           yield frames[frames.length - 1]!;
         }
       }
 
       const costUsd = turn.costUsd ?? DEFAULT_COST_USD;
       record.streamed = { model: SCRIPTED_MODEL, usage: { ...totals }, costUsd, numTurns: apiCalls, rateLimit };
-      yield {
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        result: lastSaid,
-        num_turns: apiCalls,
-        duration_ms: 1500,
-        duration_api_ms: 1200,
-        total_cost_usd: costUsd,
-        usage: resultUsage(totals),
-        session_id: sessionId,
-      };
+      yield resultFrame(
+        { sessionId, usage: resultUsage(totals) },
+        { result: lastSaid, num_turns: apiCalls, total_cost_usd: costUsd },
+      );
     })();
   }) as unknown as AgentQueryFn;
 

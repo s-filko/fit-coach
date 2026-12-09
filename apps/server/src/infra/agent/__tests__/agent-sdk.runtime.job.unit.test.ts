@@ -19,7 +19,7 @@ import { FactsJobOutputSchema } from '@infra/agent/jobs/facts.job';
 import { type AgentQueryFn, AgentSdkRuntime, type AgentSessionInfoFn } from '../agent-sdk.runtime';
 
 import { recordingLogger } from '@tests/helpers/recording-logger';
-import { callFrames, wireUsage } from '@tests/helpers/scripted-query';
+import { callFrames, initFrame, resultFrame, wireUsage } from '@tests/helpers/scripted-query';
 
 type Msg = Record<string, unknown>;
 type Call = { prompt: unknown; options: Record<string, unknown> };
@@ -41,16 +41,7 @@ const job = (over: Partial<CoachJob<z.infer<typeof NoteSchema>>> = {}): CoachJob
   ...over,
 });
 
-const init = (): Msg => ({
-  type: 'system',
-  subtype: 'init',
-  session_id: SESSION_ID,
-  model: 'claude-haiku',
-  apiKeySource: 'none',
-  tools: [],
-  mcp_servers: [],
-  permissionMode: 'dontAsk',
-});
+const init = (): Msg => initFrame({ sessionId: SESSION_ID, tools: [], mcpServers: [], model: 'claude-haiku' });
 
 const JOB_TOKENS = { input: 10, output: 20 };
 const usage = wireUsage(JOB_TOKENS);
@@ -74,20 +65,11 @@ const structuredCall = (answer: unknown = { topics: ['squats'], openItems: [] })
     base: BASE,
   });
 
-const success = (over: Msg = {}): Msg => ({
-  type: 'result',
-  subtype: 'success',
-  is_error: false,
-  result: '',
-  num_turns: 1,
-  duration_ms: 900,
-  duration_api_ms: 800,
-  total_cost_usd: 0.001,
-  usage,
-  session_id: SESSION_ID,
-  structured_output: { topics: ['squats'], openItems: [] },
-  ...over,
-});
+const success = (over: Msg = {}): Msg =>
+  resultFrame(
+    { sessionId: SESSION_ID, usage },
+    { result: '', total_cost_usd: 0.001, structured_output: { topics: ['squats'], openItems: [] }, ...over },
+  );
 
 describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
   const dirs: string[] = [];

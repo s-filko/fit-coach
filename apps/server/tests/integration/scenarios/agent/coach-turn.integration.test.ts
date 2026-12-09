@@ -899,6 +899,47 @@ describe('AC-CR1-8a — failed turns (FI-API-03/04, FI-AUD-02)', () => {
     },
   );
 
+  /**
+   * Round 8 R3 (INV-LLM-008, AC-CR1-8a): the CLI dies while an API attempt is still open — its log_sets was delivered
+   * and executed (the set is written, its tool_result arrived), no message_delta / message_stop / result followed. The
+   * executed write keeps its arguments: the transcript holds its `tool_call` row before its `tool_result` row, and the
+   * unfinished attempt is audited as an abandoned call (its own `llm_calls` row, output unknown, the tool use on it),
+   * before the failure row.
+   */
+  it('the CLI exiting while an attempt with an executed log_sets is open: tool_call before tool_result, the attempt audited', async () => {
+    const { userId, workoutId } = await workoutUser('open_attempt_exit');
+    h.fake.enqueue([
+      { abandon: '', use: { tool: 'log_sets', input: BENCH_SET }, toolsRun: true, neverStops: true },
+      { crash: new Error('Claude Code process exited with code 1') },
+    ]);
+
+    const err = await failureOf(h.service.run({ userId, text: 'bench 80 for 8' }));
+
+    expect(err.code).toBe('CORE_ERROR');
+    expect((await h.training.service.getSessionDetails(workoutId))!.exercises.flatMap(e => e.sets)).toHaveLength(1);
+    const q = h.fake.last();
+    expect(q.toolCalls.map(c => [c.tool, c.isError])).toEqual([['log_sets', false]]);
+    const [run] = await runsOfUser(userId);
+    expect(run).toMatchObject({ outcome: 'core_error', errorClass: 'AgentRunError' });
+    const rows = await turnsOfRun(run!.runId);
+    expect(rows.map(r => [r.kind, r.content])).toEqual([
+      ['human', 'bench 80 for 8'],
+      ['tool_call', 'log_sets'],
+      ['tool_result', q.toolCalls[0]!.text],
+    ]);
+    const callPayload = rows[1]!.payload as { tool_call_id: string; args: unknown };
+    expect(callPayload.args).toEqual(BENCH_SET);
+    expect(rows[2]!.payload).toEqual({ tool_call_id: callPayload.tool_call_id, status: 'ok' });
+    const calls = await llmCallsOfRun(run!.runId);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({ callIndex: 1, outputTokens: null, errorClass: null });
+    expect(calls[0]!.response).toMatchObject({
+      messageId: q.abandoned[0]!.messageId,
+      toolUses: [{ id: callPayload.tool_call_id, name: 'mcp__coach__log_sets', input: BENCH_SET }],
+    });
+    expect(calls[1]).toMatchObject({ response: null, errorClass: 'AgentRunError' });
+  });
+
   it('the turn after a failed one runs normally', async () => {
     const { userId } = await workoutUser('after_failure');
     h.fake.enqueue([{ apiError: 'overloaded' }]);

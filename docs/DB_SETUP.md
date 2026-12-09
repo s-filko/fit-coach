@@ -266,8 +266,11 @@ reasoning and cache-attribution columns; a `budget_exhausted` run became `core_e
 
 Migration `0029_review_interval` (2026-12-09, BR-CONV-026) added `user_facts.review_interval_days` (integer,
 nullable): the review interval in days a long-term fact's `review_after` is set from; null for short and permanent
-facts. It backfilled every existing long-term row (active or archived) with
-clamp(round(days(`review_after` − `created_at`)), 14, 182).
+facts. It backfilled every existing long-term row (active or archived) that has a `review_after` with
+clamp(round(days(`review_after` − `created_at`)), 14, 182); a long-term row without `review_after` stays null, so
+confirming it fails loudly instead of guessing an interval. A row corrected in place before D40 had its review date
+reset without moving `created_at`, so its backfilled interval can be longer than the one first stated (dev on
+2026-12-09: five long-term rows, intervals 60–182 days).
 
 #### prompt_blobs
 Each distinct system message stored once by content hash, referenced from `llm_calls.request` instead

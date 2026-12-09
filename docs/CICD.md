@@ -81,9 +81,10 @@ every push would run CI twice (once standalone, once inside deploy).
   (2026-12-09): production code under `src/` (outside `__tests__`) may not import from `tests/` or `evals/` at all,
   by alias or relative path (`import/no-restricted-paths`); a test file reaches `tests/` or `evals/` from another
   folder only through the `@tests/*` and `@evals/*` aliases — a parent-relative path that passes through a `tests` or
-  `evals` folder is an error (`no-restricted-imports`, test-file override). Non-test files in `evals/` and `tests/`
-  may not use parent-relative imports at all (the base `no-restricted-imports` rule). Test files may still import
-  `src/` modules by relative path.
+  `evals` folder is an error (`no-restricted-imports`, test-file override — it covers every file under `tests/`,
+  helpers included). Files in `evals/` outside `__tests__` may not use parent-relative imports at all (the base
+  `no-restricted-imports` rule). Files under `tests/` and test files may still use parent-relative paths that stay
+  inside `tests/`, and may import `src/` modules by relative path.
 
 ### deploy-dev.yml
 

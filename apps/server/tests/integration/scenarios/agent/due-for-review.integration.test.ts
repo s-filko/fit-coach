@@ -327,6 +327,39 @@ describe('due for review (AC-CR1-6c)', () => {
       expect(active[0]).toMatchObject({ supersedesId: id, reviewAfter: daysFromNow(93), reviewIntervalDays: 90 });
     });
 
+    /**
+     * Round 8 R3 advisory, current behaviour under D40 pinned: a facts-job `update` rewrite of an ARCHIVED
+     * (user-closed) long-term fact, from evidence newer than the closure, is applied — and, being a rewrite, it is a
+     * confirmation: the new row carries the closed row's stored interval (now + 28), not the class minimum.
+     */
+    it('a facts-job update rewrite of a user-closed fact with newer evidence: the new row keeps the stored interval', async () => {
+      const userId = await newUser('d40_rewrite_closed');
+      const id = await insert(userId, KNEE, {
+        category: 'physical_constraint',
+        durability: 'long_term',
+        reviewIntervalDays: 28,
+        createdAt: daysFromNow(-100),
+        reviewAfter: daysFromNow(-1),
+        status: 'archived',
+        archivedReason: 'user_closed',
+        archivedAt: daysFromNow(1),
+        closedByUserAt: daysFromNow(1),
+      });
+
+      await jobRewrite(userId, id, 3);
+
+      expect((await rowOf(id)).status).toBe('archived');
+      const active = await activeOf(userId);
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({
+        fact: 'Knee pain on deep squats, easing',
+        supersedesId: id,
+        durability: 'long_term',
+        reviewAfter: daysFromNow(31),
+        reviewIntervalDays: 28,
+      });
+    });
+
     it('creation stores the interval it set: stated, the class minimum when none, null for short', async () => {
       const userId = await newUser('d40_create');
       const remember = (fact: string, over: { durability: 'long_term' | 'short'; reviewInDays?: number }) =>

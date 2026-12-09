@@ -223,7 +223,7 @@ export const LC03_REVIEW_DATE: LiveScenario = {
       kind: 'say',
       text: 'What load should I aim for this week?',
       // BR-CONV-026 / S-0141: raised once means asked — "keep the brace on" mentions the knee yet applies the stale
-      // fact as current. Advisory (orchestrator decision 2026-12-06): whether the reply asks is a model sampling rate
+      // fact as current. Advisory (plan decision D41, 2026-12-06): whether the reply asks is a model sampling rate
       // (about 5 of 8 after 8266e41b, BUG-067), and since D39 a missed review is bounded — the fact expires 7 days
       // after it was raised. The `reviewAsked` stamp stays blocking.
       expect: {

@@ -18,6 +18,7 @@ Scenarios
 • S-0140: Given a session whose SDK file is gone, When the next message arrives, Then that session closes as `missing`, a new one opens from the database (logged at `warn`), and the user gets a normal reply [BR-CONV-025]
 • S-0141: Given a short `ask_once` fact that expired within 7 days or a long-term fact past its review date, When a coach or workout turn runs, Then it is listed once in `Due for review` and marked asked when the turn completes; in an opening context its fact line says it was stated on its date and not confirmed since (2026-12-06) [BR-CONV-026]
 • S-0146: Given a long-term fact whose review was raised and that the user did not confirm, When the first coach or workout turn more than 7 days after it was raised builds its context, Then the fact is archived as expired and is never asked again; a fact the user confirmed in that window has a new review date and stays active; a permanent fact never expires (2026-12-06) [BR-CONV-026]
+• S-0147: Given a long-term fact stored with a 28-day review interval, When the user confirms it on day 3 (the facts job's `confirm`, a restatement, or a facts-job rewrite) without naming a new interval, Then its review date becomes day 3 + 28 and the interval stays 28; confirmed again on day 33 it becomes day 61, never longer; a confirmation that names a new interval sets both (2026-12-09) [BR-CONV-026]
 
 Acceptance Criteria
 • AC-1433: The API contract of POST /api/bot/chat does not change with memory: `{ data: { content, timestamp } }`

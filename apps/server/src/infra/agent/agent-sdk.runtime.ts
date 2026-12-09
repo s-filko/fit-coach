@@ -400,8 +400,28 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     totalUsage: CoachUsage;
     rateLimit: CoachRateLimit | null;
   }> {
-    let sawInit = false;
     const trace: CallTrace = { calls: new Map(), current: null, nonStreamedIds: new Set(), toolUses: new Map() };
+    try {
+      return await this.consumeMessages(stream, checkInit, events, trace);
+    } catch (err) {
+      // Every exit that throws (stream ended without a result, CLI exit, a later message that throws, the turn
+      // timeout aborting the stream) keeps the call still open and the results of its executed tools (INV-LLM-008).
+      this.abandonOpenCall(trace, events, 'failed');
+      throw err;
+    }
+  }
+
+  private async consumeMessages(
+    stream: ReturnType<AgentQueryFn>,
+    checkInit: (msg: { tools: string[]; mcp_servers: { name: string; status: string }[] }) => void,
+    events: CoachTurnEvent[],
+    trace: CallTrace,
+  ): Promise<{
+    result: SDKResultSuccess;
+    totalUsage: CoachUsage;
+    rateLimit: CoachRateLimit | null;
+  }> {
+    let sawInit = false;
     let assistantError: string | null = null;
     let rateLimit: CoachRateLimit | null = null;
 
@@ -441,7 +461,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           if (!sawInit) {
             throw new Error('Agent runtime: result arrived without an init message');
           }
-          this.abandonOpenCall(trace, events);
+          this.abandonOpenCall(trace, events, 'retried');
           if (msg.subtype !== 'success' || msg.is_error) {
             throw this.failure(msg, events, assistantError, rateLimit);
           }
@@ -476,7 +496,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
   private onStreamEvent(ev: SdkStreamEvent, trace: CallTrace, events: CoachTurnEvent[]): void {
     switch (ev.type) {
       case 'message_start':
-        this.abandonOpenCall(trace, events);
+        this.abandonOpenCall(trace, events, 'retried');
         trace.current = this.startCall(ev.message);
         trace.calls.set(trace.current.id, trace.current);
         break;
@@ -492,7 +512,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
         events.push(this.completeCall(trace.current, ev), ...trace.current.heldResults);
         break;
       case 'message_stop':
-        this.abandonOpenCall(trace, events);
+        this.abandonOpenCall(trace, events, 'retried');
         trace.current = null;
         break;
       default:
@@ -500,8 +520,12 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     }
   }
 
-  /** The open call, if it never got its `message_delta`, was abandoned by the CLI: it becomes an `abandoned_call`. */
-  private abandonOpenCall(trace: CallTrace, events: CoachTurnEvent[]): void {
+  /**
+   * The open call, if it never got its `message_delta`, becomes an `abandoned_call` followed by the results of its
+   * tool uses that arrived: either the CLI abandoned it and retries it under a new id (`retried`), or the turn failed
+   * while it was open (`failed`). The one routine that releases a call's held results outside its `message_delta`.
+   */
+  private abandonOpenCall(trace: CallTrace, events: CoachTurnEvent[], cause: 'retried' | 'failed'): void {
     const call = trace.current;
     if (call === null || call.status !== 'open') {
       return;
@@ -521,7 +545,9 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     events.push(...call.heldResults);
     this.deps.logger.warn(
       { messageId: call.id, model: call.model },
-      'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id',
+      cause === 'retried'
+        ? 'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id'
+        : 'Agent runtime: API call still open without message_delta when the turn failed',
     );
   }
 

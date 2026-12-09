@@ -1923,7 +1923,7 @@ message). The rule for live checks:
     `test:integration` 63 suites (4 red: migration, `due-for-review`, `facts-job`, `coach-turn`), 556 tests, 4 failed
     (3 migration + 1 R3). Not committed.
 
-- **Close-out fix round 7 (2026-12-09, the commit after `4441558c`).** Implementer after guardian
+- **Close-out fix round 7 — commit `9147cdfa` (2026-12-09).** Implementer after guardian
   round 13; test hashes identical after the implementer (`data/handoff/hashes-r13-guardian.txt`). D40: migration
   `0029_review_interval` (column + backfill), `reviewScheduleOnConfirm` replaces `reviewAfterOnConfirm` (one clamp
   shared with `resolveLifecycle`), used by `confirmFact` (one active-row check, `FOR UPDATE`), `rememberFact` 'updated'
@@ -1932,6 +1932,44 @@ message). The rule for live checks:
   may not reach them by relative path. Orchestrator: `deploy.sh` checks the agent keys before anything changes,
   ADR-0014 decision range. On the final tree: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors; `format:check`
   clean; `test:unit` 85 / 898; `test:integration` 63 / 592; `test:scenarios` 35 / 346.
+  Live on `9147cdfa` (`data/live-r13-facts`, real model): g06, g10, lc-03, lc-03b, lc-04 — 5/5, 0 of 206 checks
+  failed, 0 advisory misses, $0.52.
+
+- **Test guardian round 14 (2026-12-09, red).** Tests first for the round 8 R3 blocking finding and the migration
+  advisory; the R2 DRY finding, the R2/R3/R1 advisories done in test code (green).
+  - R3 blocking (INV-LLM-008, AC-CR1-8a): a turn that fails while a call with an executed tool is still open (tool
+    use delivered, its tool_result in, no `message_delta` / `message_stop` / result yet) must carry that call as an
+    `abandoned_call` with its tool use, followed by its `tool_result`, in the failure's events. Runtime unit — 4 cases
+    in `agent-sdk.runtime.unit` (stream ends without a result; the CLI process exits; a later message throws — an
+    unknown tool_use id; a call whose result came before its `message_delta`, then the stream ends) and 1 in § turn
+    timeout (aborted at 400 s). Coach-turn integration — 1 case: the CLI exits while an attempt with an executed
+    `log_sets` is open (new scripted-query option `neverStops`); the transcript must be human, `tool_call` (args =
+    the set), `tool_result`; `llm_calls` = the attempt (output null, its tool use) + the failure row.
+  - Migration advisory: a long-term row with `review_after` NULL (active and archived) keeps `review_interval_days`
+    NULL after `0029_review_interval` (new case in `fact-review-interval-migration`).
+  - R2 blocking (DRY): `tests/helpers/scratch-db.ts` — `splitMigrations`, `itHasMigrationAfter`, `connection`,
+    `applyMigrations`, `columnsOf`, `useScratchDatabase(prefix, 'each' | 'all')` (the `_test` guard, CREATE / DROP
+    DATABASE); used by `fact-review-interval-migration`, `runtime-cleanup-migration` and `sync-user-data`, which keep
+    no copy.
+  - R2 advisories: `tests/helpers/scripted-query.ts` exports `assistantFrame` (used by `callFrames`, the unit
+    suite's non-streamed call), `syntheticApiErrorFrame` (the scripted `apiError` step and the unit suite's
+    `apiError`), `initFrame` and `resultFrame` (both runtime unit suites and every init / result the scripted query
+    emits). The unit suite's local `frame()` is deleted. R3 advisory: scenario `due-for-review` pins that a facts-job
+    `update` rewrite of a user-closed long-term fact with newer evidence gives the new row the stored interval (now +
+    28, interval 28) — green on the current code. R1 advisory: `live-cases.ts` LC-03 comment names D41.
+  - Red (real, on unchanged production code): runtime unit, the three stream cases — `kinds(events)` expected
+    `['assistant', 'abandoned_call', 'tool_result']`, received `['assistant']` (`- "abandoned_call", - "tool_result"`);
+    the before-`message_delta` case and the timeout case — expected `['abandoned_call', 'tool_result']`, received
+    `[]`; coach-turn integration — transcript rows expected human, `tool_call log_sets`, `tool_result`, received
+    human only (`Expected - 12 / Received + 0`); migration — `review_interval_days` expected `null`, received `14`
+    for both NULL-review rows.
+  - On this tree: `type-check` clean; lint 0 errors; `format:check` clean; `test:unit` 85 suites (1 red), 903 tests,
+    5 failed (R3); `test:integration` 63 suites (2 red), 595 tests, 2 failed (R3 integration + migration NULL case).
+    Not committed.
+- **Close-out fix round 8 (2026-12-09, the commit after `9147cdfa`).** Closes RV-55, RV-58 and the round-8
+  advisories (closure per item in § Review). Guardian round 14 red first; test hashes identical after the implementer
+  (`data/handoff/hashes-r14-guardian.txt`). On the final tree: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors;
+  `format:check` clean; `test:unit` 85 / 903; `test:integration` 63 / 595; `test:scenarios` 35 / 348.
 
 ## Review
 
@@ -2138,17 +2176,17 @@ Earlier closures re-checked by all four zones: RV-01…RV-47 none false; RV-45�
   same interval. The formula and "a rewrite counts as a confirmation" were not recorded as a decision; a facts-job
   `update` rewrite gets the class minimum instead (R3 advisory); the rule's condition lives in the repository (R1
   advisory). Closed by D40.
-  Closed (round 7 fix) by D40: stored interval, migration 0029, `reviewScheduleOnConfirm`; BR-CONV-026, CONTRIBUTING_AI, ADR-0009, DB_SETUP, ARCHITECTURE updated.
+  Closed `9147cdfa` by D40: stored interval, migration 0029, `reviewScheduleOnConfirm`; BR-CONV-026, CONTRIBUTING_AI, ADR-0009, DB_SETUP, ARCHITECTURE updated.
 - RV-49 (R2, DRY) the SDK stream-frame builder exists three times: `tests/helpers/scripted-query.ts:256`
   `callFrames`, `agent-sdk.runtime.unit.test.ts:140` `apiCall`, `agent-sdk.runtime.job.unit.test.ts:77`
   `structuredCall`; usage payloads twice (`:84/:93` and `scripted-query.ts:181/:192`).
-  Closed (round 7 fix): one builder (`callFrames`, `wireUsage`, `deltaUsage`) exported by `tests/helpers/scripted-query.ts`, used by both runtime unit suites.
+  Closed `9147cdfa`: one builder (`callFrames`, `wireUsage`, `deltaUsage`) exported by `tests/helpers/scripted-query.ts`, used by both runtime unit suites.
 - RV-50 (R2, YAGNI) `scripted-query.ts:144` `JobQueryRecord` and the `jobQueries` field are recorded and read by
   nothing.
-  Closed (round 7 fix): `JobQueryRecord` / `jobQueries` deleted.
+  Closed `9147cdfa`: `JobQueryRecord` / `jobQueries` deleted.
 - RV-51 (R4, rule 7) `docs/CICD.md:80-81` says `evals/` and `tests/` import each other only through aliases; five
   test files still import across with parent-relative paths and the test override turns the rule off.
-  Closed (round 7 fix): cross-tree imports use the aliases; the two eslint rules enforce it; CICD.md names them.
+  Closed `9147cdfa`: cross-tree imports use the aliases; the two eslint rules enforce it; CICD.md names them.
 - RV-52 (R4, rule 7) `docs/BUGS.md` BUG-067 still describes a missed fact as kept current and asks the owner what
   "asked" means; D39 answered it (an unconfirmed raised fact expires after 7 days).
   Closed 2026-12-09: BUG-067 restated under D39/D41 (severity Low, next step = measure the raise rate).
@@ -2177,6 +2215,34 @@ Earlier closures re-checked by all four zones: RV-01…RV-47 none false; RV-45�
 advisories"): two close-job fakes (R2) and every round 1/6 advisory still true at `4441558c` (re-verified; 12 found
 fixed or obsolete). Taken on the branch from that list: `deploy.sh` agent-key check (R3, round 1), ADR-0014 decision
 range (R4).
+
+### Round 8 (close-out review 2026-12-09 of `9147cdfa`, R1–R4) — blocking
+
+Closures RV-48…RV-54, D40, D41 re-checked by all four zones: none false, except the two doc statements RV-56/RV-57.
+
+- RV-55 (R3, INV-LLM-008, AC-CR1-8a) `agent-sdk.runtime.ts:648` — since `9147cdfa` a still-open call's
+  `tool_result`s are held in `heldResults` and released only by `message_delta` / `message_stop` / the next
+  `message_start` / `result`; on every throwing path (stream ends without a result, CLI exit, the 400 s timeout, a
+  later message throwing) the open call and its held results are dropped from the failure's events, so an executed
+  write leaves no transcript row. A regression of the round-7 fix. Closed by the round-8 fix commit: one catch around
+  the message loop flushes the open call (`abandoned_call` with its tool uses) and its held results on every throwing
+  exit; guardian red first (5 unit + 1 coach-turn integration case), hashes identical after the implementer.
+- RV-56 (R4, rule 7) `docs/CICD.md:84-86` says non-test files in `tests/` may not use parent-relative imports; the
+  test override's glob covers every file under `tests/`. Closed 2026-12-09 (orchestrator): the sentence states the
+  effective config.
+- RV-57 (R4, BR-CONV-026) `docs/ARCHITECTURE.md:352-354` read as "old review date + interval". Closed 2026-12-09
+  (orchestrator): it now points at BR-CONV-026 instead of restating the formula.
+- RV-58 (R2, DRY) the D40 migration test copied the scratch-database migration harness of
+  `runtime-cleanup-migration.integration.test.ts`; a third `connection()` in `sync-user-data.integration.test.ts`. Closed by the round-8 fix commit: `tests/helpers/scratch-db.ts`, used by all
+  three suites.
+- Advisories taken on this branch: the migration leaves a long-term row without `review_after` null instead of 14
+  (R3; dev has none); `deploy.sh` rejects an empty quoted value (R3); the remaining test frame builders (assistant,
+  synthetic API error, init, result) in one module (R2); a rewrite of a user-closed long-term fact carries its stored
+  interval, pinned by a test (R3); the LC-03 comment names D41 (R1); FEAT-0009 S-0147 for the D40 clause and the
+  backfill's null case in DB_SETUP (R4). Accepted as is (R3): the backfill takes `review_after − created_at`, which
+  can be longer than first stated for a row corrected in place before D40 — on dev five long-term rows get 60–182
+  days (checked 2026-12-09), recorded in DB_SETUP. To BACKLOG: a facts-job rewrite of a user-closed fact replaces its
+  `user_closed` archive reason with `superseded` (noticed by the guardian, round 14).
 
 ### Advisory (to BACKLOG via the backlog skill)
 

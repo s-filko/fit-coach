@@ -36,7 +36,8 @@ fi
 # The server does not boot without them; checking here keeps a missing key from surfacing only after the backup,
 # the image rebuild and the migrations have run. Values are never printed.
 for KEY in CLAUDE_CODE_OAUTH_TOKEN COACH_AGENT_CONFIG_DIR; do
-  if ! grep -Eq "^${KEY}=.+" "$ENV_FILE"; then
+  # Present with a non-empty value: KEY=value, KEY="value" or KEY='value' (an empty pair of quotes is missing).
+  if ! grep -Eq "^${KEY}=(\"[^\"]+\"|'[^']+'|[^\"'[:space:]].*)$" "$ENV_FILE"; then
     echo "ERROR: ${KEY} is missing or empty in ${ENV_FILE} (see apps/server/.env.example) — deploy aborted, nothing changed"
     exit 1
   fi
