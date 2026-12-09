@@ -266,7 +266,7 @@ Standing exceptions (each names the task that closes it):
 
 ## Database & Migrations
 - Initialize `pg` Pool + Drizzle in `infra/db/drizzle.ts`.
-- Export `db` and `dbReady` promise (health check on boot).
+- Export `db`; importing the module opens no connection — the pool connects on its first query (2026-12-09).
 - Migrations via `drizzle-kit`. SQL lives under `apps/server/src/db/migrations` (or drizzle default). Do not edit generated SQL manually.
 
 ## API Conventions
