@@ -1976,6 +1976,17 @@ message). The rule for live checks:
   `dbReady = pool.query('SELECT 1')` (read by nothing) rejected with no database in CI. Reproduced locally with
   `DB_PORT=5999 npm run test:unit` (crash), fixed by deleting the unused `dbReady` (no import-time connection); the
   same command then gives 85 / 903 green.
+- **Dev deploy (T14b, 2026-12-09/10).** `.env.dev` backed up (`.env.dev.bak.20261209_130245`), the `LLM_*`,
+  `LOAD_PLAN_*` and `TRANSITION_HANDOFF_TARGETS` keys removed, `CLAUDE_CODE_OAUTH_TOKEN` (piped, never printed) and
+  `COACH_AGENT_CONFIG_DIR=/var/lib/coach-agent` added. Merged into `dev` (`72bf0347`, CI fix merged as `d6472a02`);
+  Deploy Dev workflow green (old `deploy.sh`), then a manual second run with the new one: agent keys checked,
+  gzip backup, migrations applied (30 rows, through `0029_review_interval`), `/health` 200. Backfill on dev: five
+  long-term facts, intervals 60, 60, 90, 90, 182. A live turn through `/api/bot/chat` (throwaway user, telegram id
+  990000001) answered 200 in 13 s from the bundled SDK binary on the x86_64 host (the first attempt on 2026-12-09 got
+  `429 LIMIT_REACHED`: the subscription's limit was spent by this session's own work). The agent config dir holds no
+  account data (`.claude.json` without `oauthAccount`/`emailAddress`, no `.credentials.json`) and its session files
+  contain no e-mail address. Noticed: the agent dir is bind-mounted from `deploy/data/dev/coach-agent` (like
+  postgres), while `deploy.sh` creates `data/<env>/...` at the repo root — filed in BACKLOG.
 
 ## Review
 
