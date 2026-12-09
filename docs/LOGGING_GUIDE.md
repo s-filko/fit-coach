@@ -85,6 +85,14 @@ log.warn({ subtype: 'api_retry', attempt, error, ... }, 'Agent runtime: CLI api_
 log.warn({ subtype: 'model_fallback', original_model, fallback_model, ... }, 'Agent runtime: CLI model_fallback');
 ```
 
+When a turn or job fails, or the CLI's result ends it, while an API call is still open, that call is recorded as
+abandoned (with its executed tool uses) before the failure is raised (2026-12-09):
+
+```typescript
+log.warn({ messageId, model }, 'Agent runtime: API call still open without message_delta when the turn failed');
+log.warn({ messageId, model }, 'Agent runtime: API call still open without message_delta when the CLI result ended the turn');
+```
+
 ### error — operation failed
 
 Must contain enough context to begin debugging **without searching for other logs**.

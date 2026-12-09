@@ -9,10 +9,9 @@ The block between the AUTO markers below is generated from
 Everything below the block is hand-written: only facts no generator can derive.
 
 <!-- AUTO:status BEGIN — regen: node scripts/state.mjs --write -->
-_Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen with `node scripts/state.mjs --write`._
+_Generated 2026-12-09 from docs/superpowers/plans/ + git. Never hand-edit; regen with `node scripts/state.mjs --write`._
 
 **In progress**
-- `claude-runtime-r1-workout.md` — Claude Runtime — the whole coach runs on the Claude Agent SDK; LangGraph is deleted (direct on integration branch)
 - `coach-simplification.md` — Coach Simplification — Master Plan (delete-first refactor of the coaching core) (direct on integration branch)
 
 **Planned**
@@ -22,6 +21,7 @@ _Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen
 - `2026-09-14-lint-glob-fix.md` — Lint Glob Fix Implementation Plan
 - `cache-accounting.md` — Cache Accounting — Cached/Reasoning Tokens per Call and Cache-Miss Attribution Implementation Plan
 - `chat-continuity.md` — Chat Continuity — Compaction Keeps the Recent Conversation, the Reply Answers the Latest Message Implementation Plan
+- `claude-runtime-r1-workout.md` — Claude Runtime — the whole coach runs on the Claude Agent SDK; LangGraph is deleted
 - `coach-baseline.md` — Coach Baseline (Roadmap U1) Implementation Plan
 - `coach-quality-proof.md` — Coach Quality Proof — the coach is friendly, honest, logs right and proposes weights that follow the history
 - `coach-simplification-i1.md` — Coach Simplification I1 — New Training Turn Implementation Plan
@@ -91,8 +91,8 @@ _Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen
 
 ## Next (dispatch order)
 
-1. Finish `claude-runtime-r1-workout`: green live run, close-out review, `Status: done`, merge into
-   `dev`, deploy to dev (owner order 2026-12-06: dev only, `main`/prod untouched).
+1. `claude-runtime-r1-workout` is `Status: done` (close-out review clean 2026-12-09, round 9): merge into `dev`
+   and deploy to dev (owner order 2026-12-06: dev only, `main`/prod untouched).
 2. Owner tests behaviour on dev (`@MyFitAiCoachDevBot`).
 3. The owner decision under § Blocked / waiting on owner; then the open bugs in `BUGS.md` that the SDK runtime did
    not remove.

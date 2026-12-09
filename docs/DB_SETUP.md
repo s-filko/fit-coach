@@ -220,10 +220,10 @@ regardless of `LOG_LEVEL` (INV-LLM-008, restated in ADR-0014). A job's rows carr
 of their own. The SDK does not expose the raw HTTP request,
 so `request` holds what the server added to the session: the user message for the first call of a turn, the tool
 results since the previous call for every later one; the system prompt is stored once in `prompt_blobs` and referenced
-by `prompt_hashes`. A failed call is one more row with the error and no response. An attempt the CLI abandons
-mid-stream and retries is a row of its own: its input and cache tokens, `output_tokens` null, and a `response` of
-`{ messageId, abandoned: true, toolUses, usage }` (no text); its retry resent the same input, so that input is on the
-next row too. Payload columns age out (see
+by `prompt_hashes`. A failed call is one more row with the error and no response. An attempt that never completes
+(the CLI abandons it mid-stream and retries, or it is still open when the turn ends or fails) is a row of its own: its input and cache tokens, `output_tokens` null, and a `response` of
+`{ messageId, abandoned: true, toolUses, usage }` (no text); after a retry, the retry resent the same input, so that
+input is on the next row too. Payload columns age out (see
 `LLM_CALLS_RETENTION_DAYS`); the rows themselves are never deleted.
 
 Token columns follow Anthropic's usage: `input_tokens` is the uncached part of the prompt, `cache_read_tokens` and

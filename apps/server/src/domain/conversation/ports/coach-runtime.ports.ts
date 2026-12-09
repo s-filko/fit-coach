@@ -66,9 +66,10 @@ export interface CoachAssistantEvent {
 export type CoachAbandonedUsage = Omit<CoachUsage, 'outputTokens'> & { outputTokens: null };
 
 /**
- * An API attempt the CLI abandoned after its `message_start` (a mid-stream failure it retries under a new message id):
- * it never got a `message_delta`. Its input and cache tokens are billed and counted in the turn's result usage; its
- * text is not the turn's. A tool use it delivered ran when its tool result arrives (RV-46): it is the turn's then.
+ * An API attempt that never got its `message_delta`: the CLI abandoned it after its `message_start` (a mid-stream
+ * failure it retries under a new message id), or it was still open when the turn ended or failed. Its input and cache
+ * tokens are billed and counted in the turn's result usage; its text is not the turn's. A tool use it delivered ran
+ * when its tool result arrives (RV-46): it is the turn's then.
  */
 export interface CoachAbandonedCallEvent {
   kind: 'abandoned_call';

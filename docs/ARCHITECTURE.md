@@ -359,8 +359,8 @@ These rules are for any AI assistant working in this repo:
 - **Audit** (INV-LLM-008, INV-LLM-009): one `conversation_runs` row per turn (mode, agent session, tokens, the SDK's `cost_usd` and `num_turns`,
   rate-limit state, tool calls, outcome, error class/message); one `llm_calls` row per model API call
   (`audit-importer.ts`: what the server added to the session — the user message for the first call, the tool results
-  for later ones — and the response with its usage; a failed call is one more row with the error; an attempt the CLI
-  abandons and retries is a row of its own with its input and cache tokens, `output_tokens` null, its message id and the
+  for later ones — and the response with its usage; a failed call is one more row with the error; an attempt that
+  never completes (the CLI abandons and retries it, or it is open when the turn ends or fails) is a row of its own with its input and cache tokens, `output_tokens` null, its message id and the
   tool uses it delivered, and never fails the turn); the system prompt is stored once in `prompt_blobs`. A tool use of
   an abandoned attempt whose tool result arrived was executed: it gets its `tool_call` transcript row before its
   `tool_result` row. The close jobs' calls are rows too, with `llm_calls.job` set and a run id of their own.

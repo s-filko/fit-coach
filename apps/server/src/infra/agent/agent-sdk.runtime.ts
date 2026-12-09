@@ -154,10 +154,17 @@ async function* turnPrompt(turn: AgentTurn): AsyncGenerator<SDKUserMessage> {
 
 /**
  * The API calls of one turn. A streamed call starts at its `message_start` and completes at its `message_delta`; one
- * that reaches its `message_stop`, the next `message_start` or the result without a `message_delta` was abandoned by
- * the CLI, which retries it under a new id. An `assistant` message whose id had no `message_start` is a call the CLI
- * delivered whole (non-streaming fallback).
+ * that reaches its `message_stop` or the next `message_start` without a `message_delta` was abandoned by the CLI, which
+ * retries it under a new id; one still open when the result arrives or the turn fails is closed as abandoned too. An
+ * `assistant` message whose id had no `message_start` is a call the CLI delivered whole (non-streaming fallback).
  */
+/** The warn logged when an open call is closed as abandoned, by what closed it. */
+const ABANDONED_CALL_WARN = {
+  retried: 'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id',
+  ended: 'Agent runtime: API call still open without message_delta when the CLI result ended the turn',
+  failed: 'Agent runtime: API call still open without message_delta when the turn failed',
+} as const;
+
 interface CallTrace {
   calls: Map<string, CallState>;
   /** The streamed call still open: the content deltas and the `message_delta` that follow belong to it. */
@@ -461,7 +468,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
           if (!sawInit) {
             throw new Error('Agent runtime: result arrived without an init message');
           }
-          this.abandonOpenCall(trace, events, 'retried');
+          this.abandonOpenCall(trace, events, 'ended');
           if (msg.subtype !== 'success' || msg.is_error) {
             throw this.failure(msg, events, assistantError, rateLimit);
           }
@@ -522,10 +529,11 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
 
   /**
    * The open call, if it never got its `message_delta`, becomes an `abandoned_call` followed by the results of its
-   * tool uses that arrived: either the CLI abandoned it and retries it under a new id (`retried`), or the turn failed
-   * while it was open (`failed`). The one routine that releases a call's held results outside its `message_delta`.
+   * tool uses that arrived: the CLI abandoned it and retries it under a new id (`retried`), the CLI's result ended the
+   * turn while it was open (`ended`), or the turn failed while it was open (`failed`). The one routine that releases a
+   * call's held results outside its `message_delta`.
    */
-  private abandonOpenCall(trace: CallTrace, events: CoachTurnEvent[], cause: 'retried' | 'failed'): void {
+  private abandonOpenCall(trace: CallTrace, events: CoachTurnEvent[], cause: 'retried' | 'ended' | 'failed'): void {
     const call = trace.current;
     if (call === null || call.status !== 'open') {
       return;
@@ -543,12 +551,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       abandonedAt: this.deps.now(),
     });
     events.push(...call.heldResults);
-    this.deps.logger.warn(
-      { messageId: call.id, model: call.model },
-      cause === 'retried'
-        ? 'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id'
-        : 'Agent runtime: API call still open without message_delta when the turn failed',
-    );
+    this.deps.logger.warn({ messageId: call.id, model: call.model }, ABANDONED_CALL_WARN[cause]);
   }
 
   private onAssistant(msg: SDKAssistantMessage, trace: CallTrace, events: CoachTurnEvent[]): void {

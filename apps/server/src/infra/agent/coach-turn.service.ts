@@ -258,8 +258,9 @@ export class CoachTurnService implements ConversationRunPort {
         case 'assistant':
           return [...(e.text !== '' ? [{ kind: 'ai' as const, text: e.text }] : []), ...e.toolUses.map(toolCall)];
         case 'abandoned_call':
-          // An attempt the CLI abandoned and retried: its text is not the turn's, but a tool use it delivered that ran
-          // (its result arrived) is an executed call, recorded before its result (RV-46).
+          // An attempt that never completed (retried by the CLI, or open when the turn ended or failed): its text is
+          // not the turn's, but a tool use it delivered that ran (its result arrived) is an executed call, recorded
+          // before its result (RV-46).
           return e.toolUses.filter(u => ran.has(u.id)).map(toolCall);
         case 'tool_result':
           return [{ kind: 'tool_result', toolCallId: e.toolUseId, text: e.result, status: e.isError ? 'error' : 'ok' }];

@@ -34,9 +34,10 @@ type CallInput =
  * Audit of the agent runtime's model calls (claude-runtime-r1 T12a, INV-LLM-008): one `llm_calls` row per API call. The
  * SDK does not expose the raw HTTP request, so a row stores what this server added to the session: the user message
  * for the first call, the tool results since the previous call for every later one. The system prompt is stored once
- * in `prompt_blobs` and referenced by hash. An attempt the CLI abandoned is a row of its own (its input and cache
- * tokens, output unknown, its message id and the tool uses it delivered, no text); its retry resent the same input, so
- * that input stays on the next row too. A failed call is one more row, with the error and no response.
+ * in `prompt_blobs` and referenced by hash. An attempt that never completed (the CLI abandoned and retried it, or it
+ * was open when the turn ended or failed) is a row of its own (its input and cache tokens, output unknown, its message
+ * id and the tool uses it delivered, no text); after a retry, the retry resent the same input, so that input stays on
+ * the next row too. A failed call is one more row, with the error and no response.
  */
 export async function importAgentCalls(input: ImportAgentCallsInput): Promise<void> {
   const { runId, userId, agentSessionId, resume, events, failure } = input;

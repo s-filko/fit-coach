@@ -81,6 +81,8 @@ their definition from 2026-12-06 on.
   no text, and it never fails the turn; the run row's input and cache tokens include it, its output tokens are the
   result's total (2026-12-06). A tool use it delivered whose tool result arrived was executed: it gets its `tool_call`
   transcript row before its `tool_result` row, so the arguments of an executed write are always recorded (2026-12-06).
+  The same holds for a call still open when the turn fails: it is recorded the same way, so an executed write of a
+  failed turn keeps its `tool_call` and `tool_result` rows (2026-12-09).
 - **INV-LLM-009**: What the user sent survives the run that failed. The client's message is written to
   `conversation_turns` with its `run_id` before the runtime runs (BR-CONV-024), and a run that ends non-`ok` is written
   to `conversation_runs` with `error_class` and a truncated `error_message` (never a stack, never in an API body,

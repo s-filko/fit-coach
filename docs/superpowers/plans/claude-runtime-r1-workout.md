@@ -1,6 +1,7 @@
 # Claude Runtime — the whole coach runs on the Claude Agent SDK; LangGraph is deleted
 
-- Status: in progress
+- Status: done
+- Review: 2026-12-09 | clean | R1,R2,R3,R4
 - Parent: `docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md` (§ 5 target, § 8 R1, § 11 probes).
   Branch `plan/claude-cli-rewrite`, local only until the owner says otherwise (owner 2026-12-05).
 - Scope (owner 2026-12-06: a full refactor, nothing of the old runtime left): every coach turn — onboarding, chat,
@@ -1966,7 +1967,7 @@ message). The rule for live checks:
   - On this tree: `type-check` clean; lint 0 errors; `format:check` clean; `test:unit` 85 suites (1 red), 903 tests,
     5 failed (R3); `test:integration` 63 suites (2 red), 595 tests, 2 failed (R3 integration + migration NULL case).
     Not committed.
-- **Close-out fix round 8 (2026-12-09, the commit after `9147cdfa`).** Closes RV-55, RV-58 and the round-8
+- **Close-out fix round 8 — commit `d5162e7e` (2026-12-09).** Closes RV-55, RV-58 and the round-8
   advisories (closure per item in § Review). Guardian round 14 red first; test hashes identical after the implementer
   (`data/handoff/hashes-r14-guardian.txt`). On the final tree: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors;
   `format:check` clean; `test:unit` 85 / 903; `test:integration` 63 / 595; `test:scenarios` 35 / 348.
@@ -2224,7 +2225,7 @@ Closures RV-48…RV-54, D40, D41 re-checked by all four zones: none false, excep
   `tool_result`s are held in `heldResults` and released only by `message_delta` / `message_stop` / the next
   `message_start` / `result`; on every throwing path (stream ends without a result, CLI exit, the 400 s timeout, a
   later message throwing) the open call and its held results are dropped from the failure's events, so an executed
-  write leaves no transcript row. A regression of the round-7 fix. Closed by the round-8 fix commit: one catch around
+  write leaves no transcript row. A regression of the round-7 fix. Closed `d5162e7e`: one catch around
   the message loop flushes the open call (`abandoned_call` with its tool uses) and its held results on every throwing
   exit; guardian red first (5 unit + 1 coach-turn integration case), hashes identical after the implementer.
 - RV-56 (R4, rule 7) `docs/CICD.md:84-86` says non-test files in `tests/` may not use parent-relative imports; the
@@ -2233,7 +2234,7 @@ Closures RV-48…RV-54, D40, D41 re-checked by all four zones: none false, excep
 - RV-57 (R4, BR-CONV-026) `docs/ARCHITECTURE.md:352-354` read as "old review date + interval". Closed 2026-12-09
   (orchestrator): it now points at BR-CONV-026 instead of restating the formula.
 - RV-58 (R2, DRY) the D40 migration test copied the scratch-database migration harness of
-  `runtime-cleanup-migration.integration.test.ts`; a third `connection()` in `sync-user-data.integration.test.ts`. Closed by the round-8 fix commit: `tests/helpers/scratch-db.ts`, used by all
+  `runtime-cleanup-migration.integration.test.ts`; a third `connection()` in `sync-user-data.integration.test.ts`. Closed `d5162e7e`: `tests/helpers/scratch-db.ts`, used by all
   three suites.
 - Advisories taken on this branch: the migration leaves a long-term row without `review_after` null instead of 14
   (R3; dev has none); `deploy.sh` rejects an empty quoted value (R3); the remaining test frame builders (assistant,
@@ -2243,6 +2244,19 @@ Closures RV-48…RV-54, D40, D41 re-checked by all four zones: none false, excep
   can be longer than first stated for a row corrected in place before D40 — on dev five long-term rows get 60–182
   days (checked 2026-12-09), recorded in DB_SETUP. To BACKLOG: a facts-job rewrite of a user-closed fact replaces its
   `user_closed` archive reason with `superseded` (noticed by the guardian, round 14).
+
+### Round 9 (close-out review 2026-12-09 of `d5162e7e`, R1–R4) — clean
+
+All four zones: no blocking finding; every round-8 closure true (R3 re-ran the runtime suites and five DB suites, and
+checked the guardian hashes: 205 files unchanged).
+
+- Advisories taken on this branch (orchestrator, 2026-12-09, the close-out commit): the CLI result ending a turn with
+  a call still open is its own cause (`ended`), not a retry (R3); every definition of an abandoned attempt — port and
+  runtime comments, transcript and audit comments, DB_SETUP, ARCHITECTURE, ADR-0014 INV-LLM-008, inventory FI-AUD-03 —
+  names the failed and ended cases, and LOGGING_GUIDE lists their warns (R4). Runtime suites 149/149 after the change.
+- To BACKLOG: the remaining inline test frame and the older migration suites' own `Pool`s (R2, R1 meta); the
+  `consumeMessages` signature spelled twice and the two interacting `neverStops`/`resultsBeforeStop` options (R2);
+  the `deploy.sh` key check rejects a quoted value followed by a comment (R3); no test name cites S-0147 (R3).
 
 ### Advisory (to BACKLOG via the backlog skill)
 
