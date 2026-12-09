@@ -143,6 +143,7 @@ describe('due for review (AC-CR1-6c)', () => {
       const id = await insert(userId, KNEE, {
         category: 'physical_constraint',
         durability: 'long_term',
+        reviewIntervalDays: 14,
         reviewAfter: daysFromNow(-1),
       });
       expect((await loadDueForReview({ userFacts }, { userId, now: NOW })).map(f => f.id)).toEqual([id]);
@@ -175,7 +176,10 @@ describe('due for review (AC-CR1-6c)', () => {
       );
 
       expect(outcome).toMatchObject({ outcome: 'updated', fact: { id } });
-      expect((await rowOf(id)).reviewAfter).toEqual(new Date(confirmedAt.getTime() + 30 * DAY_MS));
+      expect(await rowOf(id)).toMatchObject({
+        reviewAfter: new Date(confirmedAt.getTime() + 30 * DAY_MS),
+        reviewIntervalDays: 30,
+      });
       expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
       expect((await rowOf(id)).status).toBe('active');
     });
@@ -193,81 +197,153 @@ describe('due for review (AC-CR1-6c)', () => {
     });
   });
   /**
-   * D39 confirmation rule (orchestrator 2026-12-06): the facts job's `confirm` op (`applyFactOperation` →
-   * `confirmFact`) on a LONG-TERM fact sets a new review date = now + (review date − creation), clamped to 14–182 days.
-   * A fact raised on day 0 and confirmed on day 3 is active and not listed on day 8 (before the rule it stayed "raised
-   * and not confirmed" and expired). A short fact's confirmation leaves its TTL as it was.
+   * D40 (orchestrator 2026-12-09, replaces the D39 interval formula — RV-48): a long-term fact stores its review
+   * interval (`review_interval_days`). Every confirmation without an explicit `reviewInDays` — the facts job's
+   * `confirm` (`applyFactOperation` → `confirmFact`), `rememberFact` outcome `updated`, a facts-job `update` rewrite
+   * (`supersedeFact`) — sets the review date to now + the stored interval and never lengthens it; an explicit
+   * `reviewInDays` sets both. A change to long-term takes the class minimum (14). A long-term row without an interval
+   * fails loudly. The rows below are created long ago on purpose: the age of a fact must not count.
    */
-  describe('D39 — a confirmation through the facts job moves the review date', () => {
-    /** A long-term fact created `intervalDays + 1` days ago, due since yesterday, raised today (day 0). */
-    const raisedWithInterval = async (label: string, intervalDays: number) => {
+  describe('D40 — a confirmation keeps the stored review interval', () => {
+    const KNEE = 'Knee pain on deep squats';
+    /** A long-term fact with a stored interval, created 100 days ago, due since yesterday, raised today (day 0). */
+    const raisedWithInterval = async (label: string, reviewIntervalDays: number) => {
       const userId = await newUser(label);
-      const id = await insert(userId, 'Knee pain on deep squats', {
+      const id = await insert(userId, KNEE, {
         category: 'physical_constraint',
         durability: 'long_term',
-        createdAt: daysFromNow(-1 - intervalDays),
+        reviewIntervalDays,
+        createdAt: daysFromNow(-100),
         reviewAfter: daysFromNow(-1),
       });
       expect((await loadDueForReview({ userFacts }, { userId, now: NOW })).map(f => f.id)).toEqual([id]);
       await userFacts.markReviewAsked(userId, [id], NOW);
       return { userId, id };
     };
-    const confirmOnDay3 = (userId: string, id: string) =>
+    const jobConfirm = (userId: string, id: string, day: number) =>
       applyFactOperation(
         userFacts,
         userId,
         { op: 'confirm', factId: id },
         null,
-        daysFromNow(3),
-        daysFromNow(3),
+        daysFromNow(day),
+        daysFromNow(day),
         undefined,
       );
+    const jobRewrite = (userId: string, id: string, day: number, reviewInDays?: number) =>
+      applyFactOperation(
+        userFacts,
+        userId,
+        {
+          op: 'update',
+          factId: id,
+          category: 'physical_constraint',
+          fact: 'Knee pain on deep squats, easing',
+          durability: 'long_term',
+          ...(reviewInDays !== undefined ? { reviewInDays } : {}),
+        },
+        'the knee is a bit better',
+        daysFromNow(day),
+        daysFromNow(day),
+        undefined,
+      );
+    const activeOf = async (userId: string) =>
+      (await db.select().from(userFactsTable).where(eq(userFactsTable.userId, userId))).filter(
+        r => r.status === 'active',
+      );
 
-    it('confirmed on day 3: review date = day 3 + its 28-day interval; active and not listed on day 8', async () => {
-      const { userId, id } = await raisedWithInterval('confirm_job', 28);
+    it('two job confirmations: 28 days → confirmed day 3 → day 31; again on day 33 → day 61; the interval stays 28', async () => {
+      const { userId, id } = await raisedWithInterval('d40_twice', 28);
 
-      await confirmOnDay3(userId, id);
-
-      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + 28));
+      await jobConfirm(userId, id, 3);
+      expect(await rowOf(id)).toMatchObject({
+        reviewAfter: daysFromNow(31),
+        reviewIntervalDays: 28,
+        status: 'active',
+        confirmations: 2,
+      });
       expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
-      expect(await rowOf(id)).toMatchObject({ status: 'active', archivedReason: null, confirmations: 2 });
+
+      await jobConfirm(userId, id, 33);
+      expect(await rowOf(id)).toMatchObject({
+        reviewAfter: daysFromNow(61),
+        reviewIntervalDays: 28,
+        status: 'active',
+        confirmations: 3,
+      });
     });
 
-    it.each([
-      ['below the minimum: 10 → 14 days', 10, 14],
-      ['at the minimum: 14 days', 14, 14],
-      ['at the maximum: 182 days', 182, 182],
-      ['above the maximum: 200 → 182 days', 200, 182],
-    ])('the interval is clamped to the long-term bounds, %s', async (_label, interval, expected) => {
-      const { userId, id } = await raisedWithInterval(`clamp_${interval}`, interval);
-
-      await confirmOnDay3(userId, id);
-
-      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + expected));
-    });
-
-    it('rememberFact "updated" without reviewInDays: review date per reviewAfterOnConfirm, not expired on day 8', async () => {
-      // Orchestrator decision 2026-12-06: an explicit reviewInDays wins (the day 3 + 30 case above); without one the
-      // confirmation rule applies — day 3 + the fact's 28-day interval, not the 14-day class default.
-      const { userId, id } = await raisedWithInterval('confirm_remember', 28);
+    it('rememberFact "updated" without reviewInDays: now + the stored interval, the interval unchanged', async () => {
+      const { userId, id } = await raisedWithInterval('d40_remember', 28);
 
       const outcome = await userFacts.rememberFact(
         userId,
-        { category: 'physical_constraint', fact: 'Knee pain on deep squats', factId: id, durability: 'long_term' },
+        { category: 'physical_constraint', fact: KNEE, factId: id, durability: 'long_term' },
         daysFromNow(3),
       );
 
       expect(outcome).toMatchObject({ outcome: 'updated', fact: { id } });
-      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + 28));
-      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
-      expect((await rowOf(id)).status).toBe('active');
+      expect(await rowOf(id)).toMatchObject({ reviewAfter: daysFromNow(31), reviewIntervalDays: 28 });
     });
 
-    it('a short fact restated as long-term without reviewInDays: class-minimum review date, never none', async () => {
-      // The confirmation rule needs the fact's own long-term interval; a short row has none, so the restated fact
-      // takes the resolved long-term date (day 3 + the 14-day minimum) instead of losing its review date.
-      const userId = await newUser('confirm_upgrade');
-      const id = await insert(userId, 'Knee pain on deep squats', {
+    it('an explicit reviewInDays sets both; a later job confirmation keeps the new interval', async () => {
+      const { userId, id } = await raisedWithInterval('d40_explicit', 28);
+
+      await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact: KNEE, factId: id, durability: 'long_term', reviewInDays: 60 },
+        daysFromNow(3),
+      );
+      expect(await rowOf(id)).toMatchObject({ reviewAfter: daysFromNow(63), reviewIntervalDays: 60 });
+
+      await jobConfirm(userId, id, 70);
+      expect(await rowOf(id)).toMatchObject({ reviewAfter: daysFromNow(130), reviewIntervalDays: 60 });
+    });
+
+    it('a facts-job update rewrite without reviewInDays: the new row gets now + the old row’s interval', async () => {
+      const { userId, id } = await raisedWithInterval('d40_rewrite', 28);
+
+      await jobRewrite(userId, id, 3);
+
+      expect(await rowOf(id)).toMatchObject({ status: 'archived', archivedReason: 'superseded' });
+      const active = await activeOf(userId);
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({
+        fact: 'Knee pain on deep squats, easing',
+        supersedesId: id,
+        durability: 'long_term',
+        reviewAfter: daysFromNow(31),
+        reviewIntervalDays: 28,
+      });
+    });
+
+    it('a facts-job update rewrite with an explicit reviewInDays: the new row stores that interval', async () => {
+      const { userId, id } = await raisedWithInterval('d40_rewrite_explicit', 28);
+
+      await jobRewrite(userId, id, 3, 90);
+
+      const active = await activeOf(userId);
+      expect(active).toHaveLength(1);
+      expect(active[0]).toMatchObject({ supersedesId: id, reviewAfter: daysFromNow(93), reviewIntervalDays: 90 });
+    });
+
+    it('creation stores the interval it set: stated, the class minimum when none, null for short', async () => {
+      const userId = await newUser('d40_create');
+      const remember = (fact: string, over: { durability: 'long_term' | 'short'; reviewInDays?: number }) =>
+        userFacts.rememberFact(userId, { category: 'physical_constraint', fact, ...over }, NOW);
+
+      const stated = await remember('Shoulder rehab after surgery', { durability: 'long_term', reviewInDays: 45 });
+      const unstated = await remember('Lower back stiffness', { durability: 'long_term' });
+      const short = await remember('Sore calves', { durability: 'short' });
+
+      expect(await rowOf(stated.fact.id)).toMatchObject({ reviewAfter: daysFromNow(45), reviewIntervalDays: 45 });
+      expect(await rowOf(unstated.fact.id)).toMatchObject({ reviewAfter: daysFromNow(14), reviewIntervalDays: 14 });
+      expect(await rowOf(short.fact.id)).toMatchObject({ reviewAfter: null, reviewIntervalDays: null });
+    });
+
+    it('a short fact restated as long-term without reviewInDays: the class minimum, stored as its interval', async () => {
+      const userId = await newUser('d40_upgrade');
+      const id = await insert(userId, KNEE, {
         category: 'physical_constraint',
         durability: 'short',
         onExpiry: 'forget',
@@ -277,7 +353,7 @@ describe('due for review (AC-CR1-6c)', () => {
 
       const outcome = await userFacts.rememberFact(
         userId,
-        { category: 'physical_constraint', fact: 'Knee pain on deep squats', factId: id, durability: 'long_term' },
+        { category: 'physical_constraint', fact: KNEE, factId: id, durability: 'long_term' },
         daysFromNow(3),
       );
 
@@ -286,12 +362,30 @@ describe('due for review (AC-CR1-6c)', () => {
         durability: 'long_term',
         expiresAt: null,
         reviewAfter: daysFromNow(3 + 14),
+        reviewIntervalDays: 14,
         status: 'active',
       });
     });
 
-    it('a short fact confirmed keeps its expiry; no review date appears', async () => {
-      const userId = await newUser('confirm_short');
+    it('a long-term fact restated as short drops its interval', async () => {
+      const { userId, id } = await raisedWithInterval('d40_downgrade', 28);
+
+      await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact: KNEE, factId: id, durability: 'short', ttlDays: 5 },
+        daysFromNow(3),
+      );
+
+      expect(await rowOf(id)).toMatchObject({
+        durability: 'short',
+        expiresAt: daysFromNow(8),
+        reviewAfter: null,
+        reviewIntervalDays: null,
+      });
+    });
+
+    it('a short fact confirmed keeps its expiry; no review date or interval appears', async () => {
+      const userId = await newUser('d40_short');
       const id = await insert(userId, 'Sore calf', {
         category: 'physical_constraint',
         durability: 'short',
@@ -299,9 +393,27 @@ describe('due for review (AC-CR1-6c)', () => {
         expiresAt: daysFromNow(5),
       });
 
-      await confirmOnDay3(userId, id);
+      await jobConfirm(userId, id, 3);
 
-      expect(await rowOf(id)).toMatchObject({ expiresAt: daysFromNow(5), reviewAfter: null, confirmations: 2 });
+      expect(await rowOf(id)).toMatchObject({
+        expiresAt: daysFromNow(5),
+        reviewAfter: null,
+        reviewIntervalDays: null,
+        confirmations: 2,
+      });
+    });
+
+    it('a long-term row without a stored interval: the confirmation fails loudly and writes nothing', async () => {
+      const userId = await newUser('d40_no_interval');
+      const id = await insert(userId, KNEE, {
+        category: 'physical_constraint',
+        durability: 'long_term',
+        reviewAfter: daysFromNow(-1),
+      });
+
+      await expect(jobConfirm(userId, id, 3)).rejects.toThrow(/review interval/);
+
+      expect(await rowOf(id)).toMatchObject({ reviewAfter: daysFromNow(-1), confirmations: 1, status: 'active' });
     });
   });
 });

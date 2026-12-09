@@ -29,11 +29,11 @@ import {
 
 import { getGlobalContainer, registerInfraServices } from '@main/register-infra-services';
 
-import { createHttpCoachApi } from '../../../evals/live/http-client';
-import { createLiveDb } from '../../../evals/live/live-db';
-import { runScenario, type RunnerDeps } from '../../../evals/live/runner';
-import { contextIncludes, toolCallWhere } from '../../../evals/live/scenarios/shared';
-import type { LiveScenario, WorldSpec } from '../../../evals/live/types';
+import { createHttpCoachApi } from '@evals/live/http-client';
+import { createLiveDb } from '@evals/live/live-db';
+import { runScenario, type RunnerDeps } from '@evals/live/runner';
+import { contextIncludes, toolCallWhere } from '@evals/live/scenarios/shared';
+import type { LiveScenario, WorldSpec } from '@evals/live/types';
 import { scriptedSdk } from '../../helpers/scripted-sdk-module';
 import { generateTelegramId } from '../../shared/test-factories';
 import { BENCH_ID, PULL_UPS_ID, scriptedCloseJobAnswer } from './agent/coach-turn-harness';

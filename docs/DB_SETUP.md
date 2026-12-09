@@ -264,6 +264,11 @@ cited one keep their row with `user_facts.source_turn_id` set to NULL first), th
 `mode`), the run columns `prompt_versions` / `transition` / `budget_report` / `tokens_reasoning`, and the `llm_calls`
 reasoning and cache-attribution columns; a `budget_exhausted` run became `core_error`.
 
+Migration `0029_review_interval` (2026-12-09, BR-CONV-026) added `user_facts.review_interval_days` (integer,
+nullable): the review interval in days a long-term fact's `review_after` is set from; null for short and permanent
+facts. It backfilled every existing long-term row (active or archived) with
+clamp(round(days(`review_after` − `created_at`)), 14, 182).
+
 #### prompt_blobs
 Each distinct system message stored once by content hash, referenced from `llm_calls.request` instead
 of being repeated per call. Content is nulled when no unpruned call still references it; the hash row

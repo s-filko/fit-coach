@@ -179,7 +179,14 @@ code review. The division of roles and conflict rules are defined in
   review are listed in the `Due for review` line of `<context>` (BR-CONV-026).
 - **Expiry**: what expires is defined once, by `expiryAction` in `domain/user/services/fact-lifecycle.ts`; the
   repository's SQL only reads candidates. A long-term fact raised for review and not confirmed within 7 days after it
-  was raised is archived as expired by the next turn's expiry pass; a confirmation of a long-term fact sets a new review date = now + its own interval, clamped to 14–182 days (`reviewAfterOnConfirm`); permanent facts never expire (BR-CONV-026).
+  was raised is archived as expired by the next turn's expiry pass; permanent facts never expire (BR-CONV-026).
+- **Review interval** (BR-CONV-026, 2026-12-09): a long-term fact stores its interval (`user_facts.review_interval_days`,
+  14–182), set on creation, by an explicit `reviewInDays` and on a change to long-term (14 when none is stated). Any
+  confirmation — the facts job's `confirm`, a restatement (`rememberFact` outcome `updated`), a facts-job `update`
+  rewrite — without an explicit `reviewInDays` sets the review date to now + the stored interval and never lengthens
+  it; an explicit `reviewInDays` sets both. `reviewScheduleOnConfirm` in `domain/user/services/fact-lifecycle.ts` is
+  the one place that decides it; the repository writes what it returns. A long-term fact without a stored interval
+  is an error, never a guess.
 - **Constraint check**: `save_plan` and `start_workout` check `physical_constraint` facts with a `muscleGroup`
   (`infra/agent/ops/fact-constraint-guard.ts`): a `permanent` one hit by a primary muscle rejects the call with a
   `user_error` quoting the fact; any other conflict is stated in the tool reply.

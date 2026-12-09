@@ -19,6 +19,7 @@ const makeFact = (overrides: Partial<UserFact> = {}): UserFact => ({
   durability: 'permanent',
   expiresAt: null,
   reviewAfter: null,
+  reviewIntervalDays: null,
   phaseNote: null,
   phaseAt: null,
   onExpiry: null,

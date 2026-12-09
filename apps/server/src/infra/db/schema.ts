@@ -306,6 +306,8 @@ export const userFacts = pgTable(
     durability: factDurabilityEnum('durability').notNull().default('permanent'),
     expiresAt: timestamp('expires_at'),
     reviewAfter: timestamp('review_after'),
+    // D40: long_term only — the interval (days) review_after was last set from; null for short/permanent.
+    reviewIntervalDays: integer('review_interval_days'),
     phaseNote: text('phase_note'),
     phaseAt: timestamp('phase_at'),
     onExpiry: factOnExpiryEnum('on_expiry'),

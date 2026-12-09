@@ -729,6 +729,39 @@ describe('AC-CR1-8a — a turn with an abandoned API attempt (INV-LLM-008, FI-AU
       expect.objectContaining({ name: 'log_sets', isError: false }),
     ]);
   });
+
+  /**
+   * Round 7 R3 advisory: the CLI may deliver an abandoned attempt's tool_result BEFORE that attempt's message_stop. The
+   * transcript still gets the tool_call row before its tool_result row, and the abandoned call is still audited.
+   */
+  it('an abandoned attempt whose tool_result arrives before its message_stop: tool_call row still before tool_result', async () => {
+    const userId = await newUser(h, 'abandoned_early_result');
+    await seedWorkout(userId, { key: 'upper_a', status: 'in_progress', startedAt: new Date(Date.now() - 10 * MIN) });
+    h.fake.enqueue([
+      { abandon: '', use: { tool: 'log_sets', input: BENCH_SET }, toolsRun: true, resultsBeforeStop: true },
+      { say: 'Set 1: 8 x 80 kg.' },
+    ]);
+
+    const result = await h.service.run({ userId, text: 'bench 80 for 8' });
+
+    const q = h.fake.last();
+    expect(q.toolCalls.map(c => [c.tool, c.isError])).toEqual([['log_sets', false]]);
+    const rows = await turnsOfRun(result.runId);
+    expect(rows.map(r => [r.kind, r.content])).toEqual([
+      ['human', 'bench 80 for 8'],
+      ['tool_call', 'log_sets'],
+      ['tool_result', q.toolCalls[0]!.text],
+      ['ai', 'Set 1: 8 x 80 kg.'],
+    ]);
+    const callPayload = rows[1]!.payload as { tool_call_id: string };
+    expect(rows[2]!.payload).toEqual({ tool_call_id: callPayload.tool_call_id, status: 'ok' });
+    const calls = await llmCallsOfRun(result.runId);
+    expect(calls.map(c => c.callIndex)).toEqual([1, 2]);
+    expect(calls[0]!.response).toMatchObject({
+      messageId: q.abandoned[0]!.messageId,
+      toolUses: [{ id: callPayload.tool_call_id, name: 'mcp__coach__log_sets', input: BENCH_SET }],
+    });
+  });
 });
 
 describe('AC-CR1-8a — failed turns (FI-API-03/04, FI-AUD-02)', () => {

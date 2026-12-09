@@ -247,6 +247,22 @@ export default tseslint.config(
     },
   },
 
+  // Production code never depends on test tooling: no file under src/ outside __tests__ imports from tests/ or evals/,
+  // by alias (@tests/*, @evals/*) or by relative path. Its own rule, so the per-folder no-restricted-imports overrides
+  // (domain, main, the entry point) cannot switch it off.
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'import/no-restricted-paths': ['error', {
+        zones: [
+          { target: './src', from: './tests', message: 'Production code may not import test tooling (@tests/*).' },
+          { target: './src', from: './evals', message: 'Production code may not import eval tooling (@evals/*).' },
+        ],
+      }],
+    },
+  },
+
   // ADR-0013 §5 / BR-LLM-009: model-facing text lives in prompts/ modules, never inline in the code that talks to the
   // model (the agent runtime and the message catalog). The grep test src/infra/agent/__tests__/no-inline-prompts.unit.test.ts
   // scans the same folders line by line; this rule matches on the syntax tree (an object literal split over lines).
@@ -277,9 +293,17 @@ export default tseslint.config(
       // Boundaries relaxed in tests
       'boundaries/no-unknown': 'warn',
       'boundaries/element-types': 'warn',
-      // Allow relative imports in tests for pragmatic testing
+      // Allow relative imports in tests for pragmatic testing — except across trees: a test reaches tests/ or evals/
+      // from elsewhere only through the @tests/* and @evals/* aliases (docs/CICD.md).
       'import/no-relative-parent-imports': 'off',
-      'no-restricted-imports': 'off',
+      'no-restricted-imports': ['error', {
+        patterns: [
+          {
+            group: ['../**/tests', '../**/tests/**', '../**/evals', '../**/evals/**'],
+            message: 'Reach tests/ and evals/ from another folder through the @tests/* and @evals/* aliases.',
+          },
+        ],
+      }],
       // Relax import ordering in tests
       'import/order': 'warn',
       'sort-imports': 'warn',

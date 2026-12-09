@@ -25,6 +25,7 @@ import {
   type CoachJobRunner,
   type CoachRateLimit,
   type CoachRuntime,
+  type CoachToolResultEvent,
   type CoachTurn,
   type CoachTurnEvent,
   type CoachTurnResult,
@@ -180,6 +181,11 @@ interface CallState {
   text: string;
   toolUses: { id: string; name: string; input: unknown }[];
   status: 'open' | 'completed' | 'abandoned';
+  /**
+   * Results of its tool uses that arrived while it was still open: they follow its event (completed or abandoned),
+   * never precede it — the call event is the transcript's `tool_call` row.
+   */
+  heldResults: CoachToolResultEvent[];
 }
 
 function toolResultText(content: unknown): string {
@@ -483,7 +489,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
         if (!trace.current) {
           throw new Error('Agent runtime: message_delta arrived with no open message_start');
         }
-        events.push(this.completeCall(trace.current, ev));
+        events.push(this.completeCall(trace.current, ev), ...trace.current.heldResults);
         break;
       case 'message_stop':
         this.abandonOpenCall(trace, events);
@@ -512,6 +518,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       startedAt: call.startedAt,
       abandonedAt: this.deps.now(),
     });
+    events.push(...call.heldResults);
     this.deps.logger.warn(
       { messageId: call.id, model: call.model },
       'Agent runtime: API call abandoned without message_delta; the CLI retries it under a new id',
@@ -570,6 +577,7 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       text: '',
       toolUses: [],
       status: 'open',
+      heldResults: [],
     };
   }
 
@@ -607,7 +615,10 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
     };
   }
 
-  /** A tool result names the tool use it answers, whichever call (completed or abandoned) carried it. */
+  /**
+   * A tool result names the tool use it answers, whichever call (completed or abandoned) carried it. A result for a
+   * tool use of the call still open is held until that call's event is emitted.
+   */
   private collectToolResults(
     content: SDKUserMessage['message']['content'],
     trace: CallTrace,
@@ -624,14 +635,20 @@ export class AgentSdkRuntime implements CoachRuntime<McpSdkServerConfigWithInsta
       if (!use) {
         throw new Error(`Agent runtime: tool_result for unknown tool_use id ${block.tool_use_id}`);
       }
-      events.push({
+      const result: CoachToolResultEvent = {
         kind: 'tool_result',
         toolUseId: use.id,
         toolName: use.name,
         result: toolResultText(block.content),
         isError: block.is_error === true,
         receivedAt: this.deps.now(),
-      });
+      };
+      const open = trace.current;
+      if (open !== null && open.status === 'open' && open.toolUses.some(u => u.id === use.id)) {
+        open.heldResults.push(result);
+      } else {
+        events.push(result);
+      }
     }
   }
 

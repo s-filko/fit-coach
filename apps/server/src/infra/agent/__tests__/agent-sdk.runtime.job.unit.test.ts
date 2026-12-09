@@ -18,7 +18,8 @@ import { FactsJobOutputSchema } from '@infra/agent/jobs/facts.job';
 
 import { type AgentQueryFn, AgentSdkRuntime, type AgentSessionInfoFn } from '../agent-sdk.runtime';
 
-import { recordingLogger } from '../../../../tests/helpers/recording-logger';
+import { recordingLogger } from '@tests/helpers/recording-logger';
+import { callFrames, wireUsage } from '@tests/helpers/scripted-query';
 
 type Msg = Record<string, unknown>;
 type Call = { prompt: unknown; options: Record<string, unknown> };
@@ -51,77 +52,27 @@ const init = (): Msg => ({
   permissionMode: 'dontAsk',
 });
 
-const usage = {
-  input_tokens: 10,
-  output_tokens: 20,
-  cache_creation_input_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
-};
-
-let seq = 0;
-const streamEvent = (event: Msg): Msg => ({
-  type: 'stream_event',
-  event,
-  session_id: SESSION_ID,
-  parent_tool_use_id: null,
-  uuid: `uuid-job-${(seq += 1)}`,
-});
+const JOB_TOKENS = { input: 10, output: 20 };
+const usage = wireUsage(JOB_TOKENS);
+const BASE = { session_id: SESSION_ID, parent_tool_use_id: null };
 
 const MESSAGE_ID = 'msg_job_1';
 
 /**
- * The one API call of a job as the SDK streams it with partial messages: `message_start`, the structured answer as a
- * tool use, the assistant frame, `message_delta` with the final usage (the result's usage), `message_stop`.
+ * The one API call of a job as the SDK streams it with partial messages (the shared builder, RV-49): `message_start`,
+ * the structured answer as a tool use, the assistant frame, `message_delta` with the final usage (the result's usage),
+ * `message_stop`.
  */
-const structuredCall = (answer: unknown = { topics: ['squats'], openItems: [] }): Msg[] => {
-  const snapshot = { ...usage, output_tokens: 1 };
-  const block = { type: 'tool_use', id: 'toolu_job_1', name: 'StructuredOutput', input: answer };
-  const { cache_creation: _split, ...totals } = usage;
-  return [
-    streamEvent({
-      type: 'message_start',
-      message: {
-        id: MESSAGE_ID,
-        type: 'message',
-        role: 'assistant',
-        model: 'claude-haiku-5-5',
-        content: [],
-        stop_reason: null,
-        usage: snapshot,
-      },
-    }),
-    streamEvent({ type: 'content_block_start', index: 0, content_block: { ...block, input: {} } }),
-    streamEvent({
-      type: 'content_block_delta',
-      index: 0,
-      delta: { type: 'input_json_delta', partial_json: JSON.stringify(answer) },
-    }),
-    {
-      type: 'assistant',
-      message: {
-        id: MESSAGE_ID,
-        type: 'message',
-        role: 'assistant',
-        model: 'claude-haiku-5-5',
-        content: [block],
-        stop_reason: null,
-        usage: snapshot,
-      },
-      parent_tool_use_id: null,
-      uuid: 'uuid-job-assistant',
-      session_id: SESSION_ID,
-      request_id: 'req_job_1',
-    },
-    streamEvent({ type: 'content_block_stop', index: 0 }),
-    streamEvent({
-      type: 'message_delta',
-      delta: { stop_reason: 'tool_use', stop_sequence: null },
-      usage: { ...totals, iterations: [{ ...usage, type: 'message' }] },
-    }),
-    streamEvent({ type: 'message_stop' }),
-  ];
-};
+const structuredCall = (answer: unknown = { topics: ['squats'], openItems: [] }): Msg[] =>
+  callFrames({
+    id: MESSAGE_ID,
+    requestId: 'req_job_1',
+    model: 'claude-haiku-5-5',
+    blocks: [{ type: 'tool_use', id: 'toolu_job_1', name: 'StructuredOutput', input: answer }],
+    usage: JOB_TOKENS,
+    stopReason: 'tool_use',
+    base: BASE,
+  });
 
 const success = (over: Msg = {}): Msg => ({
   type: 'result',
@@ -459,16 +410,11 @@ describe('AgentSdkRuntime.runJob (AC-CR1-12a)', () => {
    * The job succeeds; its `events`, which the job audit imports, carry the abandoned call before the completed one.
    */
   it('an attempt abandoned before content is retried: the job succeeds and its events carry the abandoned call', async () => {
-    const [start] = structuredCall();
-    const abandonedStart = streamEvent({
-      ...(start!.event as Msg),
-      message: { ...((start!.event as Msg).message as Msg), id: 'msg_job_0' },
-    });
     const total = { ...usage, input_tokens: 20, output_tokens: 25 };
     const { rt, logs } = build([
       init(),
-      abandonedStart,
-      streamEvent({ type: 'message_stop' }),
+      // message_start, then message_stop: no content, no message_delta.
+      ...callFrames({ id: 'msg_job_0', blocks: [], usage: JOB_TOKENS, stopReason: null, base: BASE }),
       ...structuredCall(),
       success({ usage: total }),
     ]);

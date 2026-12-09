@@ -7,7 +7,7 @@
  */
 import { buildCoachMcpServer } from '@infra/agent/coach-mcp-server';
 
-import { schemaText, serverTools } from '../../../../tests/helpers/mcp-tools';
+import { schemaText, serverTools } from '@tests/helpers/mcp-tools';
 
 type Mode = Parameters<typeof buildCoachMcpServer>[0];
 type Scope = Parameters<typeof buildCoachMcpServer>[1];

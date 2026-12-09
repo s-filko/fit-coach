@@ -88,6 +88,8 @@ export interface ResolvedLifecycle {
   durability: FactDurability;
   expiresAt: Date | null;
   reviewAfter: Date | null;
+  /** long_term only: the clamped interval `reviewAfter` was set from, stored with the fact (D40). */
+  reviewIntervalDays: number | null;
   onExpiry: FactOnExpiry | null;
 }
 
@@ -117,7 +119,7 @@ export function resolveLifecycle(
       throw new PermanentFactRefusal();
     }
     // Permanent carries no dates of any kind — a date asserted alongside it is dropped.
-    return { durability: 'permanent', expiresAt: null, reviewAfter: null, onExpiry: null };
+    return { durability: 'permanent', expiresAt: null, reviewAfter: null, reviewIntervalDays: null, onExpiry: null };
   }
   if (assignment.durability === 'short') {
     const ttlDays = clampDays(
@@ -129,40 +131,55 @@ export function resolveLifecycle(
       durability: 'short',
       expiresAt: new Date(now.getTime() + ttlDays * DAY_MS),
       reviewAfter: null,
+      reviewIntervalDays: null,
       onExpiry: assignment.onExpiry ?? 'forget',
     };
   }
-  const reviewInDays = clampDays(
-    assignment.reviewInDays ?? FACT_LIFECYCLE_BOUNDS.longTerm.minDays,
-    FACT_LIFECYCLE_BOUNDS.longTerm.minDays,
-    FACT_LIFECYCLE_BOUNDS.longTerm.maxDays,
-  );
   return {
     durability: 'long_term',
     expiresAt: null,
-    reviewAfter: new Date(now.getTime() + reviewInDays * DAY_MS),
+    ...longTermSchedule(assignment.reviewInDays, now),
     onExpiry: null,
   };
 }
 
-/**
- * D39 confirmation rule (BR-CONV-026): confirming a LONG-TERM fact sets a new review date — `now` + the fact's own
- * review interval (current review date − creation time), clamped to the long-term bounds. Short and permanent facts
- * keep their dates (`null` = leave unchanged). A long-term fact without a review date is corrupt data: throws.
- */
-export function reviewAfterOnConfirm(
-  fact: { durability: FactDurability; createdAt: Date; reviewAfter: Date | null },
+/** A long-term review schedule: the interval clamped to the class bounds (the minimum when none), due `now` + it. */
+function longTermSchedule(
+  reviewInDays: number | undefined,
   now: Date,
-): Date | null {
-  if (fact.durability !== 'long_term') {
+): { reviewAfter: Date; reviewIntervalDays: number } {
+  const reviewIntervalDays = clampDays(
+    reviewInDays ?? FACT_LIFECYCLE_BOUNDS.longTerm.minDays,
+    FACT_LIFECYCLE_BOUNDS.longTerm.minDays,
+    FACT_LIFECYCLE_BOUNDS.longTerm.maxDays,
+  );
+  return { reviewAfter: new Date(now.getTime() + reviewIntervalDays * DAY_MS), reviewIntervalDays };
+}
+
+/**
+ * D40 confirmation rule (BR-CONV-026, 2026-12-09): the review schedule a CONFIRMATION of a stored fact writes — the
+ * facts job's `confirm`, `rememberFact` outcome `updated`, a facts-job `update` rewrite. `restated` is what the
+ * confirming statement asserts (absent for a bare confirm). The resulting class is the restated one, else the fact's:
+ * - not long-term → `null` (nothing to schedule; the caller keeps or resolves the other class's dates);
+ * - an explicit `reviewInDays` → it sets both the interval and the date (clamped to the long-term bounds);
+ * - a long-term fact → `now` + its STORED interval, which never changes here; a stored null is corrupt data: throws;
+ * - a change to long-term → the class minimum.
+ */
+export function reviewScheduleOnConfirm(
+  fact: { durability: FactDurability; reviewIntervalDays: number | null },
+  now: Date,
+  restated?: { durability: FactDurability; reviewInDays?: number },
+): { reviewAfter: Date; reviewIntervalDays: number } | null {
+  if ((restated?.durability ?? fact.durability) !== 'long_term') {
     return null;
   }
-  if (fact.reviewAfter === null) {
-    throw new Error('A long-term fact has no review date; cannot compute the confirmation review date');
+  if (restated?.reviewInDays !== undefined || fact.durability !== 'long_term') {
+    return longTermSchedule(restated?.reviewInDays, now);
   }
-  const intervalDays = (fact.reviewAfter.getTime() - fact.createdAt.getTime()) / DAY_MS;
-  const days = clampDays(intervalDays, FACT_LIFECYCLE_BOUNDS.longTerm.minDays, FACT_LIFECYCLE_BOUNDS.longTerm.maxDays);
-  return new Date(now.getTime() + days * DAY_MS);
+  if (fact.reviewIntervalDays === null) {
+    throw new Error('A long-term fact has no stored review interval; cannot schedule its next review');
+  }
+  return longTermSchedule(fact.reviewIntervalDays, now);
 }
 
 /** The predicate inputs — the lifecycle slice of a `UserFact` row (fields optional so partial rows fit). */

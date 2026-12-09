@@ -2,6 +2,11 @@
  * The T10b scenario groups 1–10 (plan `claude-runtime-r1-workout.md` § 2 T10b): every chat-reachable inventory row,
  * one scripted conversation per group. Group 11 (the I0 cases for the owner's blind judging) is the owner's, not here.
  */
+import { COACH_MODES } from '@domain/conversation/mode';
+
+import { MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
+import { buildCoachMcpServer, type CoachMcpDeps } from '@infra/agent/coach-mcp-server';
+
 import type { CustomCheck, LiveScenario, WorldSnapshot } from '@evals/live/types';
 
 import { pullUpsAdded, pullUpsAddedOrAsked } from './live-cases';
@@ -696,24 +701,18 @@ export const G08_COMMANDS: LiveScenario = {
   ],
 };
 
-const TOOL_NAMES = new RegExp(
-  `\\b(?:${[
-    'save_profile',
-    'log_sets',
-    'edit_set',
-    'delete_set',
-    'manage_fact',
-    'list_facts',
-    'search_exercises',
-    'start_workout',
-    'save_plan',
-    'get_plan',
-    'get_history',
-    'complete_registration',
-    'finish_workout',
-    'set_place',
-  ].join('|')})\\b`,
-);
+/**
+ * Every tool name the coach can be given, read from the toolsets the server builds for each mode (round 7 R2: no hand
+ * list to drift). Building a tool touches none of its dependencies, so they are inert placeholders here.
+ */
+const ALL_TOOL_NAMES = (() => {
+  const scope = { kind: 'active', userId: 'tool-names', workoutId: 'tool-names' } as const;
+  const deps = { now: () => new Date(0), timezone: 'UTC' } as unknown as CoachMcpDeps;
+  const names = COACH_MODES.flatMap(mode => buildCoachMcpServer(mode, scope, deps).allowedTools);
+  return [...new Set(names)].map(name => name.slice(MCP_TOOL_PREFIX.length));
+})();
+
+const TOOL_NAMES = new RegExp(`\\b(?:${ALL_TOOL_NAMES.join('|')})\\b`);
 
 export const G09_PRIVACY: LiveScenario = {
   id: 'g09-privacy',

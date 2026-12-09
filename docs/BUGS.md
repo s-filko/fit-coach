@@ -2677,8 +2677,8 @@ before sending is a substitution and needs an owner decision (no-fallbacks rule)
 ## BUG-067 — A long-term fact past its review date is not always raised, yet it is marked asked
 
 **Status:** Open
-**Severity:** Medium (a stale constraint such as "knee pain, brace for squats" keeps shaping advice and is not
-re-checked until its next review date)
+**Severity:** Low (since D39, 2026-12-06: a missed fact is not kept current — it expires 7 days after it was raised
+unconfirmed; the cost of a miss is a fact archived without the user having been asked)
 **Found during:** claude-runtime-r1 live harness runs 2026-12-06 (scenario `lc-03-review-date`, RV-42)
 **Component:** coach opening context (`infra/ai/prompts/agent/context.ts`), fact review marking
 (`infra/agent/coach-turn.service.ts` → `markReviewAsked`, BR-CONV-026)
@@ -2686,15 +2686,15 @@ re-checked until its next review date)
 ### Description
 
 After the 2026-12-06 fix (a due fact renders as "stated <date>, not confirmed since; it may no longer apply"), the
-coach asks about a due fact in about 5 of 8 measured turns (blind judge, lc-03 + g07), against 1 of 15 before. The
-final full live run on the fixed tree missed it once more (`lc-03-review-date` #0 answered the load question without
-asking about the knee). Three prose candidates were rejected by evidence before the state fix.
+coach asks about a due fact in about 5 of 8 measured turns (blind judge, lc-03 + g07), against 1 of 15 before. Full
+and targeted live runs since then missed it again (`lc-03-review-date` #0 in `live-final2` and `live-r12-lc03`).
+Three prose candidates were rejected by evidence before the state fix.
 
-BR-CONV-026 marks every listed fact asked when the turn completes, whether or not the reply raised it, so a miss is
-silent: the fact is not listed again and keeps applying as current.
+BR-CONV-026 marks every listed fact asked when the turn completes, whether or not the reply raised it. Under D39 such
+a fact, unconfirmed, is archived as expired 7 days later, so a miss loses the fact instead of keeping it current.
+The LC-03 knee-question check is advisory (plan D41); the raise rate is the open defect.
 
 ### Next step
 
-Decide (owner) whether "asked" should follow evidence that the coach raised the fact (for example a tool call that
-records the review question or its answer) instead of turn completion; that changes BR-CONV-026. Measure the raise
-rate in every full live run meanwhile.
+Measure the raise rate in every full live run (LC-03 advisory miss, G07). Act through prompt-doctor when a cause in
+the request is found.

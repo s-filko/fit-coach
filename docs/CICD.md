@@ -77,8 +77,13 @@ every push would run CI twice (once standalone, once inside deploy).
 - `npm ci` with cache from `apps/server/package-lock.json`
 - Generates `.env.test` with mock values (CI has no real database or LLM)
 - Steps: `npm run lint` → `npm run format:check` → `npm run type-check` → `npm run test:unit`
-- `npm run lint` covers `src/`, `evals/` and `tests/` (since 2026-12-09); `evals/` and `tests/` import each other
-  through the `@evals/*` and `@tests/*` path aliases, never parent-relative paths
+- `npm run lint` covers `src/`, `evals/` and `tests/` (since 2026-12-09). Enforced in `apps/server/eslint.config.js`
+  (2026-12-09): production code under `src/` (outside `__tests__`) may not import from `tests/` or `evals/` at all,
+  by alias or relative path (`import/no-restricted-paths`); a test file reaches `tests/` or `evals/` from another
+  folder only through the `@tests/*` and `@evals/*` aliases — a parent-relative path that passes through a `tests` or
+  `evals` folder is an error (`no-restricted-imports`, test-file override). Non-test files in `evals/` and `tests/`
+  may not use parent-relative imports at all (the base `no-restricted-imports` rule). Test files may still import
+  `src/` modules by relative path.
 
 ### deploy-dev.yml
 
@@ -118,10 +123,11 @@ Located at `deploy/deploy.sh`. Executed on the VPS by GitHub Actions via SSH.
 
 ```
 1. Acquire deploy lock (/tmp/fitcoach.deploy.lock)
-2. Verify .env.{dev|prod} exists
+2. Verify .env.{dev|prod} exists and carries non-empty `CLAUDE_CODE_OAUTH_TOKEN` and `COACH_AGENT_CONFIG_DIR`
+   (values never printed); either check failing aborts before anything changes
 3. git fetch + checkout + reset --hard origin/{branch}
 4. Export DEPLOY_ENV, DB_USER, DB_PASSWORD, DB_NAME
-5. Create data/{env}/postgres directory
+5. Create data/{env}/postgres and data/{env}/coach-agent directories
 6. Backup database (pg_dump | gzip) if DB container is running; a failed dump aborts the deploy before anything changes
 7. Capture the running containers' logs to `logs/{env}/{service}_{ts}.log` before they are recreated (a deploy replaces the container, and dockerd deletes the old one's json-file log with it); a failed capture never aborts the deploy
 8. Read VERSION file, compute GIT_SHA and BUILD_TIME

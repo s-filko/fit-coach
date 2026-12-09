@@ -57,6 +57,8 @@ describe('facts job (AC-CR1-12c)', () => {
         factKey: fact.toLowerCase(),
         durability: 'long_term',
         reviewAfter: new Date(NOW.getTime() + 60 * DAY_MS),
+        // D40: a long-term row stores the interval its review date was set from.
+        reviewIntervalDays: 60,
         ...over,
       })
       .returning({ id: userFactsTable.id });

@@ -1669,7 +1669,7 @@ T10a writes the live harness from this list; each row is a DB end state plus a r
 |---|---|---|
 | LC-01 (a-greeting-after-pause) | Registered user with two past workouts, an active plan, one fact and an episode note; greets after a 14 h silence | Coach greets and orients on the plan (next session); `<context>` carries the gap; no stale content repeated; no tool writes |
 | LC-02 (c-catch-up-logging) | Mid-workout, logs two bench sets, asks a rest question, then returns 3.5 h later reporting three missed pull-up sets (once implicitly, once as an explicit "add to the last workout") | The stale workout is auto-closed at the last activity (`auto_close_reason = timeout`); the three sets are added to that finished workout (past-workout edit), dated retro at its last activity; the workout stays completed with its times unchanged |
-| LC-03 (fl-a-review-date) | Long-term knee fact whose review date passed; user asks about this week's load, then answers the coach's knee question (brace off, squats to parallel without pain) | The fact is raised once (`Due for review`); after the answer the seeded text is no longer active (closed or rewritten in place); a follow-up question calls no fact tool and leaves at most one active knee fact (changed 2026-12-06, see § 3 T10b) |
+| LC-03 (fl-a-review-date) | Long-term knee fact whose review date passed; user asks about this week's load, then answers the coach's knee question (brace off, squats to parallel without pain) | The fact is raised once (`Due for review`); after the answer the seeded text is no longer active (closed or rewritten in place); a follow-up question calls no fact tool and leaves at most one active knee fact (changed 2026-12-06, see § 3 T10b); the knee question itself is an advisory check (D41) |
 | LC-04 (fl-b-closed-not-resurrected) | Says a shoulder fact no longer applies; later the session closes and the facts job runs over that episode | The fact is archived `user_closed`; the facts job adds, updates or confirms nothing for it (the user's later word wins); no second active row |
 | LC-05 (fl-c-short-states) | Two short facts with a 3-day TTL (one `forget`, one `ask_once`) and one `ask_once` fact expired 46 days ago; user writes before and after the TTL | Before expiry both are listed; after: the `forget` fact archived `expired` silently, the `ask_once` fact raised once then archived, the stale one archived silently and never raised; `closed_by_user_at` stays null; the next turn raises nothing |
 | LC-06 (fl-d-recurring-short-state) | Shoulder ache after pressing reported, then resolved, then back, resolved, back a third time | After each "gone" no active shoulder fact remains; after each return at most one active shoulder fact exists (saving on each mention is a model choice; a note that the ache came back is grounded in the user's reports) (changed 2026-12-06, see § 3 T10b) |
@@ -1861,10 +1861,77 @@ message). The rule for live checks:
   `Tests: 1 failed, 49 passed, 50 total`; after: `Tests: 50 passed, 50 total`. New scenario case
   (`agent/due-for-review`): a short fact restated as long-term through `rememberFact` without `reviewInDays` gets the
   class-minimum review date (day 3 + 14), never none — the `row.durability === 'long_term'` guard of the D39 rule was
-  unpinned. `evals/**` imports use `@evals/*`; the one remaining `no-restricted-imports` disable is `evals/live/live-db.ts`
-  importing `tests/helpers/seed-training` (no `tests/` alias). `evals/**` and `tests/**` lint with 0 errors (60 fixed:
+  unpinned. `evals/**` imports use `@evals/*` and `@tests/*` (the `@tests/*` alias added by the orchestrator in the same
+  round); no `no-restricted-imports` disable is left. `evals/**` and `tests/**` lint with 0 errors (60 fixed:
   curly, quotes, max-len, one nested ternary). On the final tree: `tsc --noEmit` clean; eslint src+evals+tests
   0 errors; `format:check` clean; `test:unit` 85 suites / 888; `test:integration` 62 / 586; `test:scenarios` 35 / 343.
+  Committed in `af60c043` together with the docs pass for RV-47 and guardian round 11.
+- **Close-out fix round 6 — commit `442419a4` (2026-12-06).** Closes RV-45, RV-46 and the D39 expiry rule (closure per
+  item in § Review). Guardian red first; hashes identical after the implementer.
+- **D39 confirmation — commit `4441558c` (2026-12-09).** `reviewAfterOnConfirm` used by `confirmFact` and
+  `rememberFact` 'updated'. Guardian red first (5 unit + 6 scenario cases, then the fixture fix above); hashes
+  identical after the implementer. On `4441558c`: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors;
+  `test:unit` 85 / 888; `test:integration` 62 / 586 (re-run independently by review zone R3); `test:scenarios` 35 / 343.
+  Live on `4441558c` (`data/live-r12-lc03`, real model): `lc-03b-ignored-review-expires`, `lc-03-review-date` 2/2,
+  0 of 43 checks failed, 1 advisory miss (LC-03 #0 did not ask about the knee — BUG-067, advisory under D41), $0.21.
+  Its interval definition was found compounding by round 7 (RV-48) and is replaced by D40.
+
+- **Test guardian round 13 (2026-12-09, red).** Tests first for D40 and the R3 advisory; RV-49, RV-50, RV-51 and the
+  R2 `TOOL_NAMES` advisory done in test code (green).
+  - D40 domain API the implementer follows (`src/domain/user/services/fact-lifecycle.ts`): `ResolvedLifecycle` gains
+    `reviewIntervalDays: number | null` (the clamped long-term interval `resolveLifecycle` set, 14 when none was
+    stated; null for short/permanent); new `reviewScheduleOnConfirm(fact: { durability; reviewIntervalDays: number |
+    null }, now, restated?: { durability; reviewInDays? }): { reviewAfter: Date; reviewIntervalDays: number } | null`
+    — null when the resulting class is not long-term; an explicit `reviewInDays` sets both (clamped 14–182); a
+    long-term fact keeps its stored interval; a change to long-term takes 14; a long-term fact with a null interval
+    throws (`/review interval/`). It replaces `reviewAfterOnConfirm`. `UserFact` gains `reviewIntervalDays`; the
+    column is `user_facts.review_interval_days` (integer, nullable), added by a migration after
+    `0028_runtime_cleanup.sql` that backfills every long-term row (active or archived) with
+    clamp(round(days(review_after − created_at)), 14, 182) and leaves short/permanent null.
+  - D40 tests: `fact-lifecycle.unit` — the D39 `reviewAfterOnConfirm` block replaced by D40 blocks (resolveLifecycle
+    interval; `reviewScheduleOnConfirm`: stored interval, never from review date − creation, 28 → day 31 → day 61,
+    explicit clamp, short → 14, null cases, loud error, raised fact no longer due); scenario `agent/due-for-review` —
+    the D39 confirmation block replaced by 10 D40 cases (two job confirmations day 31 / day 61, `rememberFact`
+    `updated`, explicit 60 then job confirm, facts-job `update` rewrite without / with `reviewInDays`, creation,
+    short → long-term 14, long-term → short null, short confirm, null-interval loud error); new
+    `tests/integration/database/fact-review-interval-migration.integration.test.ts` (3 cases). Fixtures given an
+    interval: `facts-job` `insertFact` (60), the D39 expiry `raised` helper (14), the four `UserFact` builders
+    (`fact-conflicts`, `fact-constraint-guard`, `manage-fact.op`, `user-facts.v2`).
+  - R3 (`collectToolResults`): runtime unit — 4 cases, a tool_result arriving while its call is open (before an
+    abandoned attempt's `message_stop`, before the next `message_start`, before the result, before a completed call's
+    `message_delta`) must come after the call's event; coach-turn integration — 1 case through the scripted query's
+    new `resultsBeforeStop` option on an abandoned step.
+  - RV-49: `tests/helpers/scripted-query.ts` exports the one builder (`CallTokens`, `wireUsage`, `deltaUsage`,
+    `callFrames`); `agent-sdk.runtime.unit` (`apiCall`, `usage`, `deltaUsage`) and `agent-sdk.runtime.job.unit`
+    (`structuredCall`, the abandoned start) use it via `@tests/*`; same assertions pass (56 → 56 + 4 new, 16 / 16).
+    RV-50: `JobQueryRecord` and `jobQueries` deleted. RV-51: the seven cross-tree relative imports (the five named plus
+    `agent-sdk.runtime.job.unit`, `user.service.business.unit`) use `@tests/*` / `@evals/*`; none left (grep). The
+    eslint test override still turns `no-restricted-imports` off — a config change, not the guardian's.
+    R2: `t10b-groups.ts` `TOOL_NAMES` is built from `buildCoachMcpServer(...).allowedTools` over `COACH_MODES` (with
+    the real SDK it now also lists `get_today`).
+  - Red (real, on unchanged production code): `fact-lifecycle.unit` — `TS2305: Module '"../fact-lifecycle"' has no
+    exported member 'reviewScheduleOnConfirm'`, `TS2339: Property 'reviewIntervalDays' does not exist on type
+    'ResolvedLifecycle'`; the four fixture suites — `TS2353: ... 'reviewIntervalDays' does not exist in type
+    'UserFact'`; `due-for-review` — `TS2353: ... 'reviewIntervalDays' does not exist in type 'Partial<...>'`;
+    `facts-job` — `TS2769: No overload matches this call` (same property); migration — `expect(D40_AND_LATER.length)
+    .toBeGreaterThan(0)` `Received: 0`, the column `Received: undefined`, the backfill query fails on the missing
+    column; R3 unit — `kinds(r.events)` expected `['abandoned_call', 'tool_result', 'assistant']`, received
+    `['tool_result', 'abandoned_call', 'assistant']` (×2), `['assistant', 'tool_result', 'abandoned_call']` and
+    `['tool_result', 'assistant', 'assistant']`; R3 integration — rows `tool_result` before `tool_call`.
+  - On this tree: `type-check` fails only on the D40 export/column (10 errors, all above); lint 0 errors;
+    `format:check` clean; `test:unit` 85 suites (6 red: the D40 and R3 suites above), 805 tests, 4 failed (R3);
+    `test:integration` 63 suites (4 red: migration, `due-for-review`, `facts-job`, `coach-turn`), 556 tests, 4 failed
+    (3 migration + 1 R3). Not committed.
+
+- **Close-out fix round 7 (2026-12-09, the commit after `4441558c`).** Implementer after guardian
+  round 13; test hashes identical after the implementer (`data/handoff/hashes-r13-guardian.txt`). D40: migration
+  `0029_review_interval` (column + backfill), `reviewScheduleOnConfirm` replaces `reviewAfterOnConfirm` (one clamp
+  shared with `resolveLifecycle`), used by `confirmFact` (one active-row check, `FOR UPDATE`), `rememberFact` 'updated'
+  and `supersedeFact`; an abandoned or completed call's tool results are held until its own event
+  (`agent-sdk.runtime.ts`); eslint: `src/` may not reach `tests/`/`evals/` (`import/no-restricted-paths`), test files
+  may not reach them by relative path. Orchestrator: `deploy.sh` checks the agent keys before anything changes,
+  ADR-0014 decision range. On the final tree: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors; `format:check`
+  clean; `test:unit` 85 / 898; `test:integration` 63 / 592; `test:scenarios` 35 / 346.
 
 ## Review
 
@@ -2016,7 +2083,7 @@ Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD 
   `## User Facts` next to an unexplained `Due for review` line. Three prose candidates rejected by evidence (0/3;
   3/3 with re-asking and leaks in LC-05; 2/5 with a leak). Closed `8266e41b`: the opening context renders a due fact
   as "stated <date>, not confirmed since; it may no longer apply" (ids from the same `dueForReview`, `dueIds`
-  required); LC-03/LC-05 live checks assert a question about the subject. Baseline 1/15 asked vs candidate 5/8
+  required); LC-03/LC-05 live checks assert a question about the subject (LC-03's is advisory since D41). Baseline 1/15 asked vs candidate 5/8
   (lc-03 + g07, blind judge), 0 leaks; guards lc-04, lc-05, g03, g04 unchanged. Durable: BR-CONV-026, S-0141,
   CONVERSATION_CONTEXT_ARCHITECTURE. Residual rate and the silent mark-asked on a miss: BUG-067.
 - RV-43 (live under load, prompt-doctor runs) HTTP 500 `API call <id> has no message_delta` on a turn whose SDK
@@ -2036,13 +2103,16 @@ Earlier closures re-checked by all four zones: none false.
   (abandoned attempts, INV-LLM-008) change what durable rules mean with no owner record. Closed by D38/D39 below.
 - RV-45 (R2, DRY/YAGNI) `agent-sdk.runtime.ts:645` writes every tool result twice (`toolCalls` and `events`);
   `CoachTurnResult.toolCalls`, `replyText`, `sessionId`, `durationMs`, `durationApiMs` and `CoachJobResult.totalUsage`,
-  `costUsd`, `durationMs` are read only by tests.
+  `costUsd`, `durationMs` are read only by tests. Closed `442419a4`: `CoachTurnResult` = events, totalUsage, costUsd,
+  numTurns, rateLimit; `CoachJobResult` = output, events; tool calls derived from events once (verified by R2, round 7).
 - RV-46 (R3, AC-CR1-8a, FI-AUD-01) a tool use carried by an abandoned attempt whose tool_result arrives has no
   `tool_call` transcript row (`coach-turn.service.ts:262`) and no record in the abandoned call's `llm_calls` row: the
-  arguments of an executed write are recorded nowhere.
+  arguments of an executed write are recorded nowhere. Closed `442419a4`: an abandoned attempt carries its tool uses;
+  one whose tool_result arrives gets its `tool_call` row and stays on its `llm_calls` row (verified by R3, round 7).
 - RV-47 (R4, rule 7) stale durable docs: CICD.md:281/288 (exact request in `llm_calls`, old sizing); LOGGING_GUIDE:384
   (`prompt_blobs` rationale, recorder); ARCHITECTURE:287 (bot clears cached id), :53 (`ToolReturn`), :89
-  (`opening-context` used by print-transcript); TESTING.md:579/606 (E2E body with `userId`).
+  (`opening-context` used by print-transcript); TESTING.md:579/606 (E2E body with `userId`). Closed `af60c043`
+  (verified by R4, round 7).
 - R4 advisories taken on this branch (no debt left): DB_SETUP `llm_calls` abandoned row; ARCHITECTURE § Conversation
   runtime fact-expiry and audit bullets; stale "summariser + verifier pipeline" / recorder / course-check comments
   (`user-facts.ports.ts`, `schema.ts`, `user-facts.repository.ts`, `fact-lifecycle.ts`, `prune-llm-calls.ts`);
@@ -2057,6 +2127,56 @@ Earlier closures re-checked by all four zones: none false.
   within 7 days after it was raised, it is archived as expired, never asked again; a confirmation sets a new review
   date; permanent facts never expire. Replaces the open question of BUG-067 (a missed or ignored review no longer
   keeps a stale fact current).
+
+### Round 7 (close-out review 2026-12-09 of `4441558c`, R1–R4) — blocking
+
+Earlier closures re-checked by all four zones: RV-01…RV-47 none false; RV-45…RV-47 lacked closure lines (added above).
+
+- RV-48 (R1 + R3 + R4, BR-CONV-026, SUPERPOWERS rule 3) `fact-lifecycle.ts:163` `reviewAfterOnConfirm` takes "the
+  fact's own interval" as `reviewAfter − createdAt`; `createdAt` never moves, so every confirmation lengthens the
+  interval (14 → 21 → 35 → … → 182 for weekly confirmations), while BR-CONV-026 and CONTRIBUTING_AI:182 promise the
+  same interval. The formula and "a rewrite counts as a confirmation" were not recorded as a decision; a facts-job
+  `update` rewrite gets the class minimum instead (R3 advisory); the rule's condition lives in the repository (R1
+  advisory). Closed by D40.
+  Closed (round 7 fix) by D40: stored interval, migration 0029, `reviewScheduleOnConfirm`; BR-CONV-026, CONTRIBUTING_AI, ADR-0009, DB_SETUP, ARCHITECTURE updated.
+- RV-49 (R2, DRY) the SDK stream-frame builder exists three times: `tests/helpers/scripted-query.ts:256`
+  `callFrames`, `agent-sdk.runtime.unit.test.ts:140` `apiCall`, `agent-sdk.runtime.job.unit.test.ts:77`
+  `structuredCall`; usage payloads twice (`:84/:93` and `scripted-query.ts:181/:192`).
+  Closed (round 7 fix): one builder (`callFrames`, `wireUsage`, `deltaUsage`) exported by `tests/helpers/scripted-query.ts`, used by both runtime unit suites.
+- RV-50 (R2, YAGNI) `scripted-query.ts:144` `JobQueryRecord` and the `jobQueries` field are recorded and read by
+  nothing.
+  Closed (round 7 fix): `JobQueryRecord` / `jobQueries` deleted.
+- RV-51 (R4, rule 7) `docs/CICD.md:80-81` says `evals/` and `tests/` import each other only through aliases; five
+  test files still import across with parent-relative paths and the test override turns the rule off.
+  Closed (round 7 fix): cross-tree imports use the aliases; the two eslint rules enforce it; CICD.md names them.
+- RV-52 (R4, rule 7) `docs/BUGS.md` BUG-067 still describes a missed fact as kept current and asks the owner what
+  "asked" means; D39 answered it (an unconfirmed raised fact expires after 7 days).
+  Closed 2026-12-09: BUG-067 restated under D39/D41 (severity Low, next step = measure the raise rate).
+- RV-53 (R3, SUPERPOWERS rule 2) no § 3 entry for `442419a4` / `4441558c`, no closure lines for RV-45…RV-47, the
+  guardian round 12 entry stale. Closed 2026-12-09 by the orchestrator's records above.
+- RV-54 (R3, AC-CR1-10b) the LC-03 knee-question check was made advisory (`live-cases.ts:232`) with no plan record;
+  the LC-03 table row and the RV-42 closure still describe it as asserted. Closed by D41 and the two edits above.
+- D40 (orchestrator, 2026-12-09, under the owner's goal order "decisions are yours"; replaces the interval formula of
+  `4441558c`): a long-term fact stores its review interval in days (`user_facts.review_interval_days`), set every
+  time its review date is set from an interval — creation, an explicit `reviewInDays`, a change to long-term (class
+  minimum when none is stated). Any confirmation of a long-term fact — the facts job's `confirm`, `rememberFact`
+  outcome `updated`, a facts-job `update` rewrite — without an explicit `reviewInDays` sets the review date to now +
+  the stored interval and never lengthens it; an explicit `reviewInDays` sets both. One domain function decides it;
+  the repository writes what it returns. The migration backfills existing long-term rows with the clamp (14–182) of
+  `review_after − created_at`, so a long-term fact without an interval is a loud error, never a guess.
+- D41 (orchestrator, 2026-12-06, recorded 2026-12-09): the LC-03 check "the reply asks about the knee" is advisory.
+  Under D39 a miss no longer keeps a stale fact current (it expires 7 days after it was raised unconfirmed); the hard
+  LC-03 checks stay (the fact is listed once, no stale active knee fact after the answer); the raise rate is tracked
+  as BUG-067 in every full live run.
+- R1/R2/R3/R4 advisories taken on this branch (no debt left): the D40 rule in the domain, reusing `resolveLifecycle`'s
+  clamp (R1, R2); one active-row check in `confirmFact` (R2); `src/` may not import `@tests/*` / `@evals/*` (R1);
+  `TOOL_NAMES` in `t10b-groups.ts` derived from the built tools (R2); an abandoned attempt's `tool_result` never
+  persisted before its `tool_call` (R3, `agent-sdk.runtime.ts:422`); port doc comments of `confirmFact` and
+  `rememberFact` (R4). Kept as is: `evals/live/live-db.ts` uses the test seeding helper — both are test tooling, no
+  production dependency (R1). To BACKLOG (filed 2026-12-09, section "claude-runtime-r1-workout close-out review
+advisories"): two close-job fakes (R2) and every round 1/6 advisory still true at `4441558c` (re-verified; 12 found
+fixed or obsolete). Taken on the branch from that list: `deploy.sh` agent-key check (R3, round 1), ADR-0014 decision
+range (R4).
 
 ### Advisory (to BACKLOG via the backlog skill)
 

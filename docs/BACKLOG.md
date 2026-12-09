@@ -425,3 +425,21 @@ P2 close-out review batch (refactor-p2-prompt-modules, 2026-09-16):
 - [ ] The 689-line judge file (`evals/judge/coach-quality-judge.ts`) mixes parsing, scoring, reporting and CLI spawning; split along those lines. Source:
   coach-quality-proof review R1.
 
+
+## claude-runtime-r1-workout close-out review advisories (2026-12-09)
+
+Re-verified against the branch head on 2026-12-09; paths relative to `apps/server/` unless they start with `docs/`.
+
+- [ ] Make a turn that failed after committed tool writes safe to retry, and record a failed run when the success bookkeeping itself throws (`recordSuccess` in `src/infra/agent/coach-turn.service.ts` runs outside the try that calls `recordFailure`; today such a throw is a loud 500 with no run row) — an error result after tools ran (`max_turns`, usage mismatch, `src/infra/agent/agent-sdk.runtime.ts` error-result throw) answers 500, and the client's retry re-runs the model with no idempotency key on set-writing tools, so writes can duplicate. Source: claude-runtime-r1-workout close-out review rounds 1 and 6 (R3).
+- [ ] Mark a closed session until its close jobs finish, and never run the jobs on an empty session — `src/infra/agent/agent-session.service.ts` closes the row and then runs the jobs, so a crash in between loses them silently; a failed first turn leaves a session holding only the human message, which the next close sends through the jobs. Source: round 1 (R3).
+- [ ] Keep close jobs out of the reply's time budget, or bound them so close jobs plus the 400 s turn stay under the 420 s request timeout — `agent-session.service.ts` awaits the jobs before the turn (`agent-sdk.runtime.ts` turn cap, `src/app/server.ts` `requestTimeout`). Source: round 1 (R3).
+- [ ] Require a meaningful evidence quote in the facts-job guard — `src/infra/agent/jobs/facts.job.ts` accepts any `min(1)` substring, so a one-character quote passes as evidence. Source: round 1 (R3).
+- [ ] Probe the live CLI for a non-streamed call that arrives as more than one assistant message — `onAssistant` in `agent-sdk.runtime.ts` throws on a repeated non-streamed id (loud, by design); the assumption was never checked against the real CLI. Source: round 6 (R3).
+- [ ] Break the domain cycle user ↔ conversation — `src/domain/user/services/fact-operations.ts` imports `FactOperation` from `@domain/conversation/episode`, which imports `@domain/user/ports`. Source: round 1 (R1).
+- [ ] Keep CLI/MCP vocabulary in the SDK adapter — the `CoachRuntime` port (`src/domain/conversation/ports/coach-runtime.ports.ts`: `mcpServer`, `mcp__coach__` names, `message_start`/`message_delta` wording) and `shortToolName` in `coach-turn.service.ts` carry it. Source: rounds 1 and 6 (R1).
+- [ ] Move the recorder duties (persist events, audit, run row) out of `CoachTurnService` into a recorder collaborator, and inject the toolset factory (`buildCoachMcpServer`) instead of importing it — `src/infra/agent/coach-turn.service.ts`. Source: rounds 1 and 6 (R1).
+- [ ] Put the DB access of jobs and audit behind repositories — `src/infra/agent/audit-importer.ts`, `src/infra/agent/jobs/session-transcript.ts` import `@infra/db` directly. Source: round 1 (R1).
+- [ ] Split `src/infra/agent/agent-sdk.runtime.ts` (~700 lines) into option/env building, stream consumption, usage mapping/checking and failure classification; drop the success-path usage re-sum (`checkUsage`) if the call events already carry it. Source: rounds 1 (R2) and 6 (R1).
+- [ ] Merge the two close-job fakes — `fakeJobRunner`/`RecordedJob` (`tests/integration/scenarios/agent/agent-job-world.ts`, used by the coach-turn harness) and the job stream of `tests/helpers/scripted-query.ts`. Source: round 7 (R2).
+- [ ] Small duplication: one cache-read-share formula for `evals/live/metrics.ts` and `src/infra/observability/cache-report.ts`; the muscle-group list in `src/infra/agent/ops/search-exercises.op.ts` derived from `muscleGroupEnum`; one `userMessage` shape in `audit-importer.ts`; `buildPlaceTools` (one tool) folded into a neighbour. Source: round 1 (R2).
+- [ ] Durable docs cite plan D-ids (`docs/adr/0014-claude-agent-sdk-runtime.md`); state the rules themselves, and align the rewrite proposal (`docs/superpowers/specs/2026-11-29-claude-runtime-rewrite-proposal.md`: jobs "after the reply", "auth-agnostic") with the shipped runtime. Source: round 1 (R4).

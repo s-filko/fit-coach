@@ -33,7 +33,8 @@ import {
   type AgentSessionInfoFn,
 } from '../agent-sdk.runtime';
 
-import { recordingLogger } from '../../../../tests/helpers/recording-logger';
+import { recordingLogger } from '@tests/helpers/recording-logger';
+import { type CallTokens, callFrames, deltaUsage, wireUsage as usage } from '@tests/helpers/scripted-query';
 
 type Msg = Record<string, unknown>;
 
@@ -72,28 +73,7 @@ const init = (over: Msg = {}): Msg => ({
   ...over,
 });
 
-interface Tokens {
-  input: number;
-  output: number;
-  cache5m?: number;
-  cache1h?: number;
-  cacheRead?: number;
-}
-
-/** Usage as `message_start`, the assistant snapshot and the result carry it: totals plus the cache-write split. */
-const usage = (t: Tokens): Msg => ({
-  input_tokens: t.input,
-  output_tokens: t.output,
-  cache_creation_input_tokens: (t.cache5m ?? 0) + (t.cache1h ?? 0),
-  cache_read_input_tokens: t.cacheRead ?? 0,
-  cache_creation: { ephemeral_5m_input_tokens: t.cache5m ?? 0, ephemeral_1h_input_tokens: t.cache1h ?? 0 },
-});
-
-/** Final usage of a call as `message_delta` carries it (real shape): totals on top, the split only per iteration. */
-const deltaUsage = (t: Tokens): Msg => {
-  const { cache_creation: split, ...totals } = usage(t);
-  return { ...totals, iterations: [{ ...totals, cache_creation: split, type: 'message' }] };
-};
+type Tokens = CallTokens;
 
 let streamEventSeq = 0;
 const streamEvent = (event: Msg): Msg => ({
@@ -132,57 +112,27 @@ const text = (t: string): Msg => ({ type: 'text', text: t });
 const toolUse = (id: string, name: string, input: unknown): Msg => ({ type: 'tool_use', id, name, input });
 
 /**
- * One API call as the SDK streams it with `includePartialMessages: true`: `message_start` (snapshot usage with a
- * provisional output count), per content block `content_block_start` / one delta / the assistant frame (snapshot
- * usage, `stop_reason: null`) / `content_block_stop`, then `message_delta` with the final usage and the stop reason,
- * then `message_stop`. `withDelta: false` leaves the `message_delta` out.
+ * One API call as the SDK streams it with `includePartialMessages: true` (the shared builder, RV-49): `message_start`
+ * (snapshot usage with a provisional output count), per content block `content_block_start` / one delta / the
+ * assistant frame / `content_block_stop`, then `message_delta` with the final usage and the stop reason, then
+ * `message_stop`. `withDelta: false` leaves the `message_delta` out.
  */
 const apiCall = (
   id: string,
   blocks: Msg[],
   final: Tokens,
   opts: { stopReason?: string; requestId?: string; snapshotOutput?: number; withDelta?: boolean } = {},
-): Msg[] => {
-  const snapshot = usage({ ...final, output: opts.snapshotOutput ?? 1 });
-  const out: Msg[] = [
-    streamEvent({
-      type: 'message_start',
-      message: {
-        id,
-        type: 'message',
-        role: 'assistant',
-        model: 'claude-sonnet',
-        content: [],
-        stop_reason: null,
-        usage: snapshot,
-      },
-    }),
-  ];
-  blocks.forEach((block, index) => {
-    const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
-    const delta =
-      block.type === 'tool_use'
-        ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
-        : { type: 'text_delta', text: block.text };
-    out.push(
-      streamEvent({ type: 'content_block_start', index, content_block: start }),
-      streamEvent({ type: 'content_block_delta', index, delta }),
-      frame(id, block, snapshot, { requestId: opts.requestId }),
-      streamEvent({ type: 'content_block_stop', index }),
-    );
+): Msg[] =>
+  callFrames({
+    id,
+    blocks,
+    usage: final,
+    stopReason: opts.withDelta === false ? null : (opts.stopReason ?? 'end_turn'),
+    base: { session_id: SESSION_ID, parent_tool_use_id: null },
+    model: 'claude-sonnet',
+    ...(opts.requestId !== undefined && { requestId: opts.requestId }),
+    ...(opts.snapshotOutput !== undefined && { snapshotOutput: opts.snapshotOutput }),
   });
-  if (opts.withDelta !== false) {
-    out.push(
-      streamEvent({
-        type: 'message_delta',
-        delta: { stop_reason: opts.stopReason ?? 'end_turn', stop_sequence: null },
-        usage: deltaUsage(final),
-      }),
-    );
-  }
-  out.push(streamEvent({ type: 'message_stop' }));
-  return out;
-};
 
 const toolResult = (toolUseId: string, content: unknown, isError = false): Msg => ({
   type: 'user',
@@ -952,6 +902,95 @@ describe('AC-CR1-1, AC-CR1-7c — AgentSdkRuntime', () => {
         toolName: 'mcp__coach__log_sets',
         result: 'Set 1 logged',
         isError: false,
+      });
+    });
+
+    /**
+     * Round 7 R3 advisory (INV-LLM-008, RV-46): the tool_result of a tool use never comes before the event that
+     * carries that tool use — the call event (assistant or abandoned_call) is what the transcript records as the
+     * `tool_call` row, so a result emitted first is persisted before its call. The CLI may deliver the result while the
+     * call is still open: before an abandoned attempt's message_stop, before the next message_start, before the
+     * result, or before a completed call's message_delta.
+     */
+    describe('a tool_result that arrives while its call is still open comes after that call’s event (round 7 R3)', () => {
+      const TU_A = { id: 'tu_a', name: 'mcp__coach__log_sets', input: { sets: [] } };
+      /** Every tool_result's index is after the index of the event carrying its tool use. */
+      const callBeforeResult = (events: CoachTurnEvent[]) =>
+        events.flatMap((e, i) => {
+          if (e.kind !== 'tool_result') {
+            return [];
+          }
+          const carrier = events.findIndex(c => c.kind !== 'tool_result' && c.toolUses.some(u => u.id === e.toolUseId));
+          return [{ toolUseId: e.toolUseId, callFirst: carrier >= 0 && carrier < i }];
+        });
+
+      it('before the abandoned attempt’s message_stop', async () => {
+        const messages = [
+          init(),
+          ...cutCall('msg_a', [toolUse(TU_A.id, TU_A.name, TU_A.input)], A),
+          toolResult('tu_a', 'Set 1 logged'),
+          streamEvent({ type: 'message_stop' }),
+          ...apiCall('msg_b', [text('Logged.')], B),
+          success({ result: 'Logged.', usage: resultUsage([A, B], 5) }),
+        ];
+
+        const r = await build(messages).rt.run(turn());
+
+        expect(kinds(r.events)).toEqual(['abandoned_call', 'tool_result', 'assistant']);
+        expect(r.events[0]).toMatchObject({ kind: 'abandoned_call', messageId: 'msg_a', toolUses: [TU_A] });
+        expect(callBeforeResult(r.events)).toEqual([{ toolUseId: 'tu_a', callFirst: true }]);
+      });
+
+      it('before the next message_start (the attempt is cut without message_stop)', async () => {
+        const messages = [
+          init(),
+          ...cutCall('msg_a', [toolUse(TU_A.id, TU_A.name, TU_A.input)], A),
+          toolResult('tu_a', 'Set 1 logged'),
+          ...apiCall('msg_b', [text('Logged.')], B),
+          success({ result: 'Logged.', usage: resultUsage([A, B], 5) }),
+        ];
+
+        const r = await build(messages).rt.run(turn());
+
+        expect(kinds(r.events)).toEqual(['abandoned_call', 'tool_result', 'assistant']);
+        expect(r.events[0]).toMatchObject({ kind: 'abandoned_call', messageId: 'msg_a', toolUses: [TU_A] });
+        expect(callBeforeResult(r.events)).toEqual([{ toolUseId: 'tu_a', callFirst: true }]);
+      });
+
+      it('before the result (the attempt is still open when the turn ends)', async () => {
+        const messages = [
+          init(),
+          ...apiCall('msg_b', [text('Logging.')], B),
+          ...cutCall('msg_a', [toolUse(TU_A.id, TU_A.name, TU_A.input)], A),
+          toolResult('tu_a', 'Set 1 logged'),
+          success({ result: 'Logging.', usage: resultUsage([B, A], 5) }),
+        ];
+
+        const r = await build(messages).rt.run(turn());
+
+        expect(kinds(r.events)).toEqual(['assistant', 'abandoned_call', 'tool_result']);
+        expect(r.events[1]).toMatchObject({ kind: 'abandoned_call', messageId: 'msg_a', toolUses: [TU_A] });
+        expect(callBeforeResult(r.events)).toEqual([{ toolUseId: 'tu_a', callFirst: true }]);
+      });
+
+      it('before a completed call’s message_delta', async () => {
+        const call = apiCall('msg_b', [toolUse('tu_b', 'mcp__coach__log_sets', { sets: [] })], B, {
+          stopReason: 'tool_use',
+        });
+        const delta = call.findIndex(m => isEvent(m, 'message_delta'));
+        const messages = [
+          init(),
+          ...call.slice(0, delta),
+          toolResult('tu_b', 'Set 1 logged'),
+          ...call.slice(delta),
+          ...apiCall('msg_c', [text('Logged.')], C),
+          success({ result: 'Logged.', usage: resultUsage([B, C]) }),
+        ];
+
+        const r = await build(messages).rt.run(turn());
+
+        expect(kinds(r.events)).toEqual(['assistant', 'tool_result', 'assistant']);
+        expect(callBeforeResult(r.events)).toEqual([{ toolUseId: 'tu_b', callFirst: true }]);
       });
     });
 

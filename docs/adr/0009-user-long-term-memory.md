@@ -111,7 +111,8 @@ One table, extended — no new table and no rewrite. `user_facts` gained `durabi
 became `permanent` / `active` with no dates, which changes nothing behaviourally). Uniqueness of
 `(user_id, category, fact_key)` now holds **among active rows only** — a partial unique index
 (migration `0007`), because a Postgres UNIQUE constraint cannot be partial and closed history must
-be able to keep its key.
+be able to keep its key. Amended 2026-12-09: `review_interval_days` (the long-term review interval in days,
+BR-CONV-026) was added by migration `0029_review_interval`.
 
 Reads (`getForPrompt`, `getConstraints`) take the run clock as data and exclude archived and
 expired rows; the prompt block (`USER_FACTS_V2`) renders each fact with its date and confirmation

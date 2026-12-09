@@ -91,6 +91,11 @@ export interface UserFact {
   expiresAt: Date | null;
   /** long_term only: when the coach should re-ask about this fact. */
   reviewAfter: Date | null;
+  /**
+   * long_term only: the review interval in days (14–182) the review date was last set from — at creation, an explicit
+   * `reviewInDays` or a change to long-term; every confirmation reapplies it from its moment (D40, BR-CONV-026).
+   */
+  reviewIntervalDays: number | null;
   /** long_term: the phase note ("in a cast three weeks ago"). */
   phaseNote: string | null;
   /** When the current phase note was recorded. */
@@ -186,7 +191,11 @@ export interface RememberFactInput {
 /** What a conversational write did — the tool reports each differently (AC-FL-2/AC-FL-3). */
 export type RememberFactOutcome =
   | { outcome: 'created'; fact: UserFact }
-  /** An active fact with the same key, corrected in place: text rewritten, confirmations bumped. */
+  /**
+   * An active fact with the same key, corrected in place: text rewritten, confirmations bumped. It counts as a
+   * confirmation: a long-term result gets its review schedule from `reviewScheduleOnConfirm` (D40) — the stored
+   * interval from now unless `reviewInDays` was stated.
+   */
   | { outcome: 'updated'; fact: UserFact }
   /**
    * Evidence older than the user's closure — nothing written (AC-FL-3). The closed
@@ -244,15 +253,20 @@ export interface IUserFactsService {
 
   /**
    * A facts-job `confirm` (AC-FL-4): bumps `confirmations` and `updatedAt` on the
-   * ACTIVE row — the stored text is never rewritten (D-C). False when the id matches
-   * no active fact of this user (already closed, deleted or invented — skip silently).
+   * ACTIVE row — the stored text is never rewritten (D-C) — and, for a long-term fact,
+   * sets the review date from `reviewScheduleOnConfirm` (D40: now + the stored interval).
+   * False when the id matches no active fact of this user (already closed, deleted or
+   * invented — skip silently). Throws, writing nothing, on a long-term row without a
+   * stored interval.
    */
   confirmFact(userId: string, factId: string, now: Date): Promise<boolean>;
 
   /**
    * A facts-job `update` (AC-FL-4): archives the target row (reason `superseded`,
    * `archived_at` = `now`) and creates a NEW active row linked via supersedes_id —
-   * the lifecycle bounds apply as in {@link rememberFact}. Null when the target is
+   * the lifecycle bounds apply as in {@link rememberFact}; the rewrite counts as a
+   * confirmation of the old fact, so a long-term result takes its review schedule from
+   * `reviewScheduleOnConfirm` (D40). Null when the target is
    * missing; `skipped_stale_evidence` when the target is user-closed and the
    * evidence is not newer than that closure (a closed fact is never re-added, AC-FL-3).
    */

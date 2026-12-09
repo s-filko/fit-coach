@@ -27,7 +27,7 @@ import { db } from '@infra/db/drizzle';
 import { DrizzleUserRepository } from '@infra/db/repositories/user.repository';
 import { conversationRuns, conversationTurns } from '@infra/db/schema';
 
-import { fetchRunsSince } from '../../../evals/lib/export-query';
+import { fetchRunsSince } from '@evals/lib/export-query';
 import { createTestUserData } from '../../shared/test-factories';
 import { BASE_AGENT_RUN_RECORD } from './conversation-run-record.fixture';
 

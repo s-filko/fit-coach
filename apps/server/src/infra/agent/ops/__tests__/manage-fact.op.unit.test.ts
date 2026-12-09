@@ -40,6 +40,7 @@ const fact = (overrides: Partial<UserFact>): UserFact => ({
   durability: 'long_term',
   expiresAt: null,
   reviewAfter: new Date('2027-01-05T10:00:00Z'),
+  reviewIntervalDays: 30,
   phaseNote: null,
   phaseAt: null,
   onExpiry: null,

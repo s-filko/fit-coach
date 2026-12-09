@@ -349,7 +349,9 @@ These rules are for any AI assistant working in this repo:
   expired more than 7 days ago, and a long-term fact raised for review and not confirmed within 7 days after it was
   raised. Listed in the `Due for review` line: an `ask_once` fact expired within 7 days and a long-term fact past its
   review date not asked since; once the turn completes, `markReviewAsked` archives the `ask_once` fact and records
-  `review_asked_at` on the long-term fact. Onboarding turns skip expiry; permanent facts never expire.
+  `review_asked_at` on the long-term fact. Onboarding turns skip expiry; permanent facts never expire. A confirmation
+  of a long-term fact moves its review date by the interval stored in `user_facts.review_interval_days`
+  (`reviewScheduleOnConfirm`, 2026-12-09).
 - **Transcript** (`conversation_turns`, append-only): the human row is written before the runtime runs (a failed turn
   still keeps what the user wrote), then one row per streamed message in stream order (`kind` human / ai / tool_call /
   tool_result; `system_note` from `/clear_context`, the one row with no `run_id`). Every row carries the turn's `mode`

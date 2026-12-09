@@ -16,7 +16,7 @@ import {
   isReviewDue,
   permanentAllowed,
   resolveLifecycle,
-  reviewAfterOnConfirm,
+  reviewScheduleOnConfirm,
 } from '../fact-lifecycle';
 
 const NOW = new Date('2026-09-20T12:00:00Z');
@@ -41,6 +41,7 @@ describe('resolveLifecycle — per-class bounds clamping', () => {
       durability: 'short',
       expiresAt: daysLater(7),
       reviewAfter: null,
+      reviewIntervalDays: null,
       onExpiry: 'forget',
     });
   });
@@ -73,6 +74,7 @@ describe('resolveLifecycle — per-class bounds clamping', () => {
       durability: 'long_term',
       expiresAt: null,
       reviewAfter: daysLater(90),
+      reviewIntervalDays: 90,
       onExpiry: null,
     });
   });
@@ -360,59 +362,110 @@ describe('D39 — expiryAction archives a long-term fact whose review was asked 
 });
 
 /**
- * D39 confirmation rule (orchestrator 2026-12-06): confirming a LONG-TERM fact — by any path, the facts job's `confirm`
- * (`confirmFact`) or `rememberFact` outcome `updated` — sets a new review date: `now` + the fact's own review interval
- * (current review date − creation time), clamped to the long-term bounds (`FACT_LIFECYCLE_BOUNDS.longTerm`, 14–182
- * days). The fact is then neither due nor expired. Short and permanent facts keep what they have. One definition
- * (`reviewAfterOnConfirm`), used by both write paths.
+ * D40 (orchestrator 2026-12-09, replaces the D39 interval formula — RV-48): a long-term fact STORES its review interval
+ * in days (`reviewIntervalDays`), set every time its review date is set from an interval. Any confirmation of a
+ * long-term fact — the facts job's `confirm`, `rememberFact` outcome `updated`, a facts-job `update` rewrite — without
+ * an explicit `reviewInDays` sets the review date to `now` + the stored interval and never lengthens it; an explicit
+ * `reviewInDays` sets both (clamped to 14–182). A restatement that changes the class to long-term takes the class
+ * minimum. A long-term fact without a stored interval is a loud error, never a guess. One domain function decides it
+ * (`reviewScheduleOnConfirm`); the repository writes what it returns.
  */
-describe('D39 — reviewAfterOnConfirm: a confirmed long-term fact gets a new review date (BR-CONV-026)', () => {
-  const longTerm = (intervalDays: number) => ({
+describe('D40 — resolveLifecycle also returns the review interval it set', () => {
+  it('long_term: the clamped interval, the class minimum when none is stated', () => {
+    const at = (reviewInDays?: number) =>
+      resolveLifecycle({ durability: 'long_term', reviewInDays }, NOW, { confirmations: 1 }).reviewIntervalDays;
+    expect(at(90)).toBe(90);
+    expect(at(3)).toBe(FACT_LIFECYCLE_BOUNDS.longTerm.minDays);
+    expect(at(400)).toBe(FACT_LIFECYCLE_BOUNDS.longTerm.maxDays);
+    expect(at(undefined)).toBe(FACT_LIFECYCLE_BOUNDS.longTerm.minDays);
+  });
+
+  it('short and permanent carry no interval (null)', () => {
+    expect(
+      resolveLifecycle({ durability: 'short', ttlDays: 7 }, NOW, { confirmations: 1 }).reviewIntervalDays,
+    ).toBeNull();
+    expect(
+      resolveLifecycle({ durability: 'permanent', reviewInDays: 30 }, NOW, { explicit: true, confirmations: 1 })
+        .reviewIntervalDays,
+    ).toBeNull();
+  });
+});
+
+describe('D40 — reviewScheduleOnConfirm: a confirmed long-term fact keeps its stored interval (BR-CONV-026)', () => {
+  /** A long-term row; `createdAt` and `reviewAfter` are deliberately unrelated to the interval: they must not count. */
+  const longTerm = (reviewIntervalDays: number | null) => ({
     durability: 'long_term' as const,
-    createdAt: daysLater(-30),
-    reviewAfter: daysLater(-30 + intervalDays),
+    reviewIntervalDays,
+    createdAt: daysLater(-100),
+    reviewAfter: daysLater(-1),
   });
 
-  it('now + the fact’s own interval (review date − creation)', () => {
-    expect(reviewAfterOnConfirm(longTerm(28), NOW)).toEqual(daysLater(28));
-    expect(reviewAfterOnConfirm(longTerm(90), NOW)).toEqual(daysLater(90));
+  it('no restatement: now + the stored interval, the interval unchanged', () => {
+    expect(reviewScheduleOnConfirm(longTerm(28), NOW)).toEqual({ reviewAfter: daysLater(28), reviewIntervalDays: 28 });
+    expect(reviewScheduleOnConfirm(longTerm(90), NOW)).toEqual({ reviewAfter: daysLater(90), reviewIntervalDays: 90 });
   });
 
-  it('the interval is clamped to the long-term bounds, the edges kept as they are', () => {
+  it('never derived from review date − creation: a 100-day-old fact with a 28-day interval stays at 28', () => {
+    // The D39 formula gave 99 days here (−1 − (−100)); D40 reads only the stored interval.
+    expect(reviewScheduleOnConfirm(longTerm(28), NOW)?.reviewIntervalDays).toBe(28);
+  });
+
+  it('two successive confirmations keep the same interval: 28 → confirmed day 3 → day 31; again day 33 → day 61', () => {
+    const day0 = longTerm(28);
+    const first = reviewScheduleOnConfirm(day0, daysLater(3));
+    expect(first).toEqual({ reviewAfter: daysLater(31), reviewIntervalDays: 28 });
+    const second = reviewScheduleOnConfirm({ ...day0, ...first! }, daysLater(33));
+    expect(second).toEqual({ reviewAfter: daysLater(61), reviewIntervalDays: 28 });
+  });
+
+  it('a restatement as long-term without reviewInDays is a confirmation: the stored interval', () => {
+    expect(reviewScheduleOnConfirm(longTerm(28), NOW, { durability: 'long_term' })).toEqual({
+      reviewAfter: daysLater(28),
+      reviewIntervalDays: 28,
+    });
+  });
+
+  it('an explicit reviewInDays sets both, clamped to 14–182', () => {
     const { minDays, maxDays } = FACT_LIFECYCLE_BOUNDS.longTerm;
-    expect(reviewAfterOnConfirm(longTerm(10), NOW)).toEqual(daysLater(minDays));
-    expect(reviewAfterOnConfirm(longTerm(minDays), NOW)).toEqual(daysLater(minDays));
-    expect(reviewAfterOnConfirm(longTerm(maxDays), NOW)).toEqual(daysLater(maxDays));
-    expect(reviewAfterOnConfirm(longTerm(200), NOW)).toEqual(daysLater(maxDays));
+    const explicit = (reviewInDays: number) =>
+      reviewScheduleOnConfirm(longTerm(28), NOW, { durability: 'long_term', reviewInDays });
+    expect(explicit(60)).toEqual({ reviewAfter: daysLater(60), reviewIntervalDays: 60 });
+    expect(explicit(3)).toEqual({ reviewAfter: daysLater(minDays), reviewIntervalDays: minDays });
+    expect(explicit(400)).toEqual({ reviewAfter: daysLater(maxDays), reviewIntervalDays: maxDays });
   });
 
-  it('after the confirmation a raised, unconfirmed-looking fact is neither due nor expired', () => {
-    // Created 40 days ago with a 28-day interval: due since day −12, raised on day −8 (after the due date), so without
-    // a confirmation the ask window has run out.
+  it('a short fact restated as long-term without reviewInDays takes the class minimum (14)', () => {
+    expect(
+      reviewScheduleOnConfirm({ durability: 'short', reviewIntervalDays: null }, NOW, { durability: 'long_term' }),
+    ).toEqual({ reviewAfter: daysLater(FACT_LIFECYCLE_BOUNDS.longTerm.minDays), reviewIntervalDays: 14 });
+  });
+
+  it('nothing to schedule (null) when the fact is or becomes short or permanent', () => {
+    expect(reviewScheduleOnConfirm({ durability: 'short', reviewIntervalDays: null }, NOW)).toBeNull();
+    expect(reviewScheduleOnConfirm({ durability: 'permanent', reviewIntervalDays: null }, NOW)).toBeNull();
+    expect(reviewScheduleOnConfirm(longTerm(28), NOW, { durability: 'short' })).toBeNull();
+    expect(reviewScheduleOnConfirm(longTerm(28), NOW, { durability: 'permanent' })).toBeNull();
+  });
+
+  it('a long-term fact without a stored interval is a loud error, not a guessed interval', () => {
+    expect(() => reviewScheduleOnConfirm(longTerm(null), NOW)).toThrow(/review interval/);
+    expect(() => reviewScheduleOnConfirm(longTerm(null), NOW, { durability: 'long_term' })).toThrow(/review interval/);
+  });
+
+  it('after the confirmation a raised fact whose ask window ran out is neither due nor expired', () => {
+    // 28-day interval, due since day −12, raised on day −8: without a confirmation the ask window has run out.
     const raised = {
       id: 'k',
       status: 'active' as const,
       durability: 'long_term' as const,
-      createdAt: daysLater(-40),
+      reviewIntervalDays: 28,
       reviewAfter: daysLater(-12),
       reviewAskedAt: daysLater(-8),
     };
     expect(expiryAction(raised, NOW, ASK_ONCE_WINDOW_MS)).toBe('forget'); // control: without the confirmation
-    const confirmed = { ...raised, reviewAfter: reviewAfterOnConfirm(raised, NOW) };
+    const confirmed = { ...raised, ...reviewScheduleOnConfirm(raised, NOW) };
+    expect(confirmed.reviewAfter).toEqual(daysLater(28));
     expect(expiryAction(confirmed, NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
     expect(dueForReview([confirmed], NOW)).toEqual([]);
-  });
-
-  it('short and permanent facts keep what they have (no review date)', () => {
-    expect(reviewAfterOnConfirm({ durability: 'short', createdAt: daysLater(-3), reviewAfter: null }, NOW)).toBeNull();
-    expect(
-      reviewAfterOnConfirm({ durability: 'permanent', createdAt: daysLater(-300), reviewAfter: null }, NOW),
-    ).toBeNull();
-  });
-
-  it('a long-term fact without a review date is a loud error, not a guessed interval', () => {
-    expect(() =>
-      reviewAfterOnConfirm({ durability: 'long_term', createdAt: daysLater(-3), reviewAfter: null }, NOW),
-    ).toThrow(/review date/);
   });
 });

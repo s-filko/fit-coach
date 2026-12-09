@@ -84,9 +84,10 @@ export type ScriptedCall =
    * and an output estimate of `ABANDONED_OUTPUT_ESTIMATE` join `result.usage`, as the CLI counts them.
    * With `use`, the attempt also delivers those tool uses before it is cut; `toolsRun: true` runs them (real handlers,
    * a `tool_result` each, RV-46: an executed write the abandoned attempt carried), `false` leaves them unexecuted.
+   * `resultsBeforeStop: true` streams those tool results before the attempt's `message_stop` (R3, round 7).
    */
   | { abandon: string }
-  | { abandon: string; use: ScriptedToolUse | ScriptedToolUse[]; toolsRun: boolean };
+  | { abandon: string; use: ScriptedToolUse | ScriptedToolUse[]; toolsRun: boolean; resultsBeforeStop?: boolean };
 
 export interface ScriptedTurn {
   calls: ScriptedCall[];
@@ -140,13 +141,6 @@ export const ABANDONED_OUTPUT_ESTIMATE = 7;
 /** The structured answer of a job query, from the job's system prompt and its input. */
 export type ScriptedJobAnswer = (job: { systemPrompt: string; input: string }) => unknown;
 
-/** One job query the scripted CLI answered. */
-export interface JobQueryRecord {
-  systemPrompt: string;
-  input: string;
-  output: unknown;
-}
-
 /** The model every scripted API call reports. */
 export const SCRIPTED_MODEL = 'claude-sonnet-5-5';
 
@@ -157,41 +151,51 @@ const DEFAULT_RATE_LIMIT: RateLimitInfo = {
   utilization: 0.25,
 };
 const DEFAULT_COST_USD = 0.0123;
-/** Usage of the CLI's synthetic error message and its error result: nothing was billed. */
-const ZERO_USAGE: Msg = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_creation_input_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
-};
-
-/** Final usage of the n-th call of a turn (0-based): deterministic, distinct per call. */
-function callUsage(n: number): ScriptedUsage & { cache5m: number; cache1h: number } {
-  return {
-    inputTokens: 3,
-    outputTokens: 40 + 10 * n,
-    cacheReadInputTokens: 2000 + 100 * n,
-    cacheCreationInputTokens: 150,
-    cache5m: 0,
-    cache1h: 150,
-  };
+/** The tokens of one API call (or a sum of calls); cache writes split by TTL, every cache field defaulting to 0. */
+export interface CallTokens {
+  input: number;
+  output: number;
+  cache5m?: number;
+  cache1h?: number;
+  cacheRead?: number;
 }
 
-function wireUsage(u: ReturnType<typeof callUsage>, outputTokens: number): Msg {
+/**
+ * Usage as `message_start`, the `assistant` snapshot and the `result` carry it: totals plus the cache-write split. The
+ * one builder of SDK usage payloads for the scripted query and the runtime's unit tests (RV-49).
+ */
+export function wireUsage(t: CallTokens): Msg {
   return {
-    input_tokens: u.inputTokens,
-    output_tokens: outputTokens,
-    cache_creation_input_tokens: u.cacheCreationInputTokens,
-    cache_read_input_tokens: u.cacheReadInputTokens,
-    cache_creation: { ephemeral_5m_input_tokens: u.cache5m, ephemeral_1h_input_tokens: u.cache1h },
+    input_tokens: t.input,
+    output_tokens: t.output,
+    cache_creation_input_tokens: (t.cache5m ?? 0) + (t.cache1h ?? 0),
+    cache_read_input_tokens: t.cacheRead ?? 0,
+    cache_creation: { ephemeral_5m_input_tokens: t.cache5m ?? 0, ephemeral_1h_input_tokens: t.cache1h ?? 0 },
   };
 }
 
 /** `message_delta` usage as the real stream carries it: totals on top, the cache split only per iteration. */
-function deltaUsage(u: ReturnType<typeof callUsage>): Msg {
-  const { cache_creation: split, ...totals } = wireUsage(u, u.outputTokens) as Msg & { cache_creation: unknown };
+export function deltaUsage(t: CallTokens): Msg {
+  const { cache_creation: split, ...totals } = wireUsage(t);
   return { ...totals, iterations: [{ ...totals, cache_creation: split, type: 'message' }] };
+}
+
+/** Usage of the CLI's synthetic error message and its error result: nothing was billed. */
+const ZERO_USAGE: Msg = wireUsage({ input: 0, output: 0 });
+
+/** Final usage of the n-th call of a turn (0-based): deterministic, distinct per call. */
+function callUsage(n: number): CallTokens {
+  return { input: 3, output: 40 + 10 * n, cacheRead: 2000 + 100 * n, cache1h: 150 };
+}
+
+/** The scripted record's view of a call's tokens. */
+function scriptedUsage(t: CallTokens): ScriptedUsage {
+  return {
+    inputTokens: t.input,
+    outputTokens: t.output,
+    cacheReadInputTokens: t.cacheRead ?? 0,
+    cacheCreationInputTokens: (t.cache5m ?? 0) + (t.cache1h ?? 0),
+  };
 }
 
 async function readPrompt(prompt: unknown): Promise<QueryRecord['prompt']> {
@@ -222,15 +226,13 @@ export interface ScriptedQuery {
    * there is no default answer.
    */
   answerJobs(answer: ScriptedJobAnswer): void;
-  /** Every job query answered, in order. */
-  readonly jobQueries: JobQueryRecord[];
   /** Sessions the scripted CLI holds. */
   readonly sessions: Set<string>;
   /** Simulates a lost session file. */
   forgetSession(id: string): void;
   /** True when every queued turn was consumed. */
   readonly exhausted: boolean;
-  /** Drops the queued turns and the recorded queries and job queries (stored sessions and the job answer stay). */
+  /** Drops the queued turns and the recorded queries (stored sessions and the job answer stay). */
   reset(): void;
   /** The last query; throws when none was made. */
   last(): QueryRecord;
@@ -238,46 +240,68 @@ export interface ScriptedQuery {
 
 /** `result.usage`: the totals of the turn's API calls, cache writes on the 1 h TTL. */
 function resultUsage(totals: ScriptedUsage): Msg {
-  return {
-    input_tokens: totals.inputTokens,
-    output_tokens: totals.outputTokens,
-    cache_read_input_tokens: totals.cacheReadInputTokens,
-    cache_creation_input_tokens: totals.cacheCreationInputTokens,
-    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: totals.cacheCreationInputTokens },
-  };
+  return wireUsage({
+    input: totals.inputTokens,
+    output: totals.outputTokens,
+    cacheRead: totals.cacheReadInputTokens,
+    cache1h: totals.cacheCreationInputTokens,
+  });
+}
+
+/** One API call to stream: its message id, content blocks and final usage. */
+export interface CallFramesSpec {
+  id: string;
+  blocks: Msg[];
+  /** The call's final usage (`message_delta`); `message_start` and the `assistant` frames carry it as a snapshot. */
+  usage: CallTokens;
+  /** The `message_delta` stop reason; `null` is an attempt the CLI abandons: no `message_delta`. */
+  stopReason: string | null;
+  /** Fields every frame carries (`session_id`, `parent_tool_use_id`). */
+  base: Msg;
+  /** Default `req-<id>`. */
+  requestId?: string;
+  /** Default `SCRIPTED_MODEL`. */
+  model?: string;
+  /** The snapshot's provisional `output_tokens`; default 1. */
+  snapshotOutput?: number;
 }
 
 /**
- * The frames of one API call as the SDK streams them with partial messages: `message_start` (snapshot usage), per
+ * The frames of one API call as the SDK streams it with partial messages: `message_start` (snapshot usage), per
  * content block `content_block_start` / one delta / the `assistant` frame / `content_block_stop`, then `message_delta`
- * (final usage, `stopReason`) and `message_stop`. `stopReason: null` is an attempt the CLI abandons: no
- * `message_delta`. The one emitter of call frames, for turns and jobs.
+ * (final usage, `stopReason`) and `message_stop`. The one emitter of call frames (RV-49): scripted turns and jobs here,
+ * and the runtime's unit tests.
  */
-function* callFrames(call: {
-  id: string;
-  requestId: string;
-  blocks: Msg[];
-  usage: ReturnType<typeof callUsage>;
-  stopReason: string | null;
-  base: Msg;
-}): Generator<Msg> {
-  const { id, requestId, blocks, usage, stopReason, base } = call;
-  const snapshot = wireUsage(usage, 1);
-  const message = { id, type: 'message', role: 'assistant', model: SCRIPTED_MODEL, stop_reason: null, usage: snapshot };
-  yield { type: 'stream_event', event: { type: 'message_start', message: { ...message, content: [] } }, ...base };
+export function callFrames(call: CallFramesSpec): Msg[] {
+  const { id, blocks, usage, stopReason, base } = call;
+  const requestId = call.requestId ?? `req-${id}`;
+  const snapshot = wireUsage({ ...usage, output: call.snapshotOutput ?? 1 });
+  const message = {
+    id,
+    type: 'message',
+    role: 'assistant',
+    model: call.model ?? SCRIPTED_MODEL,
+    stop_reason: null,
+    usage: snapshot,
+  };
+  const frames: Msg[] = [
+    { type: 'stream_event', event: { type: 'message_start', message: { ...message, content: [] } }, ...base },
+  ];
   for (const [index, block] of blocks.entries()) {
     const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
     const delta =
       block.type === 'tool_use'
         ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
         : { type: 'text_delta', text: block.text };
-    yield { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base };
-    yield { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base };
-    yield { type: 'assistant', message: { ...message, content: [block] }, request_id: requestId, ...base };
-    yield { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base };
+    frames.push(
+      { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base },
+      { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base },
+      { type: 'assistant', message: { ...message, content: [block] }, request_id: requestId, ...base },
+      { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base },
+    );
   }
   if (stopReason !== null) {
-    yield {
+    frames.push({
       type: 'stream_event',
       event: {
         type: 'message_delta',
@@ -285,9 +309,10 @@ function* callFrames(call: {
         usage: deltaUsage(usage),
       },
       ...base,
-    };
+    });
   }
-  yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+  frames.push({ type: 'stream_event', event: { type: 'message_stop' }, ...base });
+  return frames;
 }
 
 /** The tool the CLI adds to answer with the `outputFormat` schema (what a job's one call uses). */
@@ -299,7 +324,6 @@ export function createScriptedQuery(): ScriptedQuery {
   const sessions = new Set<string>();
   let messageSeq = 0;
 
-  const jobQueries: JobQueryRecord[] = [];
   let jobAnswer: ScriptedJobAnswer | null = null;
 
   /**
@@ -319,7 +343,6 @@ export function createScriptedQuery(): ScriptedQuery {
     }
     const systemPrompt = options.systemPrompt as string;
     const output = jobAnswer({ systemPrompt, input: prompt.text });
-    jobQueries.push({ systemPrompt, input: prompt.text, output });
     const sessionId = randomUUID();
     const base = { session_id: sessionId, parent_tool_use_id: null };
     yield {
@@ -358,7 +381,7 @@ export function createScriptedQuery(): ScriptedQuery {
       duration_ms: 900,
       duration_api_ms: 800,
       total_cost_usd: DEFAULT_COST_USD,
-      usage: resultUsage(usage),
+      usage: wireUsage(usage),
       session_id: sessionId,
       structured_output: output,
     };
@@ -508,27 +531,20 @@ export function createScriptedQuery(): ScriptedQuery {
           ...resolved.map(u => ({ type: 'tool_use', id: u.id, name: u.name, input: u.input })),
         ];
         const stopReason = resolved.length > 0 ? 'tool_use' : 'end_turn';
-        yield* callFrames({ id, requestId, blocks, usage, stopReason: abandoned ? null : stopReason, base });
+        const frames = callFrames({ id, requestId, blocks, usage, stopReason: abandoned ? null : stopReason, base });
+        // R3: an abandoned attempt whose tool results arrive before its message_stop keeps that frame until they ran.
+        const stopAfterResults = 'resultsBeforeStop' in step && step.resultsBeforeStop === true;
+        yield* stopAfterResults ? frames.slice(0, -1) : frames;
+        // An abandoned attempt joins the totals with the CLI's output estimate in place of its unknown output.
+        const counted = scriptedUsage(abandoned ? { ...usage, output: ABANDONED_OUTPUT_ESTIMATE } : usage);
+        totals.inputTokens += counted.inputTokens;
+        totals.outputTokens += counted.outputTokens;
+        totals.cacheReadInputTokens += counted.cacheReadInputTokens;
+        totals.cacheCreationInputTokens += counted.cacheCreationInputTokens;
         if (abandoned) {
-          record.abandoned.push({
-            messageId: id,
-            usage: {
-              inputTokens: usage.inputTokens,
-              outputTokens: ABANDONED_OUTPUT_ESTIMATE,
-              cacheReadInputTokens: usage.cacheReadInputTokens,
-              cacheCreationInputTokens: usage.cacheCreationInputTokens,
-            },
-          });
-          totals.inputTokens += usage.inputTokens;
-          totals.outputTokens += ABANDONED_OUTPUT_ESTIMATE;
-          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
-          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
+          record.abandoned.push({ messageId: id, usage: counted });
         } else {
           apiCalls += 1;
-          totals.inputTokens += usage.inputTokens;
-          totals.outputTokens += usage.outputTokens;
-          totals.cacheReadInputTokens += usage.cacheReadInputTokens;
-          totals.cacheCreationInputTokens += usage.cacheCreationInputTokens;
           if (apiCalls === 1) {
             yield { type: 'rate_limit_event', rate_limit_info: rateLimit, ...base };
           }
@@ -557,6 +573,9 @@ export function createScriptedQuery(): ScriptedQuery {
             },
             ...base,
           };
+        }
+        if (stopAfterResults) {
+          yield frames[frames.length - 1]!;
         }
       }
 
@@ -599,11 +618,9 @@ export function createScriptedQuery(): ScriptedQuery {
     answerJobs(answer) {
       jobAnswer = answer;
     },
-    jobQueries,
     reset() {
       turns.length = 0;
       queries.length = 0;
-      jobQueries.length = 0;
     },
     last() {
       const q = queries[queries.length - 1];

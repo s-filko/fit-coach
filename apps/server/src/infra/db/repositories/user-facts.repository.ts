@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or } from 'drizzle-orm';
 
 import type {
   FactCategory,
@@ -16,7 +16,7 @@ import {
   expiryAction,
   isActiveForPrompt,
   resolveLifecycle,
-  reviewAfterOnConfirm,
+  reviewScheduleOnConfirm,
   SupersedeTargetRefusal,
 } from '@domain/user/services/fact-lifecycle';
 
@@ -36,6 +36,7 @@ function toUserFact(row: typeof userFacts.$inferSelect): UserFact {
     durability: row.durability,
     expiresAt: row.expiresAt,
     reviewAfter: row.reviewAfter,
+    reviewIntervalDays: row.reviewIntervalDays,
     phaseNote: row.phaseNote,
     phaseAt: row.phaseAt,
     onExpiry: row.onExpiry,
@@ -241,6 +242,7 @@ export class UserFactsRepository implements IUserFactsService {
       durability: lifecycle.durability,
       expiresAt: lifecycle.expiresAt,
       reviewAfter: lifecycle.reviewAfter,
+      reviewIntervalDays: lifecycle.reviewIntervalDays,
       onExpiry: lifecycle.onExpiry,
       phaseNote: input.phaseNote ?? null,
       phaseAt: input.phaseNote != null ? now : null,
@@ -261,10 +263,8 @@ export class UserFactsRepository implements IUserFactsService {
           context: input.context ?? row.context,
           evidence: input.evidence ?? row.evidence,
           ...lifecycleValues,
-          // D39: a confirmation without an explicit review interval keeps the fact's own interval.
-          ...(input.reviewInDays === undefined && lifecycle.durability === 'long_term' && row.durability === 'long_term'
-            ? { reviewAfter: reviewAfterOnConfirm(row, now) }
-            : {}),
+          // D40: the correction confirms the fact — a long-term result takes the domain's confirmation schedule.
+          ...reviewScheduleOnConfirm(row, now, input),
           updatedAt: now,
         })
         .where(eq(userFacts.id, row.id))
@@ -388,24 +388,29 @@ export class UserFactsRepository implements IUserFactsService {
   }
 
   async confirmFact(userId: string, factId: string, now: Date): Promise<boolean> {
-    const existing = await this.rowById(userId, factId);
-    // Active rows only: a closed fact is never confirmed back to life.
-    if (existing === null || existing.status !== 'active') {
-      return false;
-    }
-    // D39: a long-term confirmation moves the review date (null for short/permanent = unchanged).
-    const reviewAfter = reviewAfterOnConfirm(existing, now);
-    const rows = await db
-      .update(userFacts)
-      .set({
-        confirmations: sql`${userFacts.confirmations} + 1`,
-        updatedAt: now,
-        ...(reviewAfter !== null ? { reviewAfter } : {}),
-      })
-      // D-C: the counter, timestamp and review date move — the text is never rewritten.
-      .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), eq(userFacts.status, 'active')))
-      .returning({ id: userFacts.id });
-    return rows.length > 0;
+    // The row is read under a lock so the one active check below holds until the write.
+    return db.transaction(async tx => {
+      const [row] = await tx
+        .select()
+        .from(userFacts)
+        .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId)))
+        .for('update');
+      // Active rows only: a closed fact is never confirmed back to life.
+      if (row === undefined || row.status !== 'active') {
+        return false;
+      }
+      await tx
+        .update(userFacts)
+        .set({
+          confirmations: row.confirmations + 1,
+          updatedAt: now,
+          // D40: a long-term fact's review date moves by its stored interval (null for short/permanent = unchanged).
+          ...reviewScheduleOnConfirm(row, now),
+        })
+        // D-C: the counter, timestamp and review date move — the text is never rewritten.
+        .where(eq(userFacts.id, row.id));
+      return true;
+    });
   }
 
   async supersedeFact(
@@ -437,6 +442,9 @@ export class UserFactsRepository implements IUserFactsService {
       explicit: input.explicitPermanent,
       confirmations: 1, // a superseding statement starts its own history
     });
+    // D40: the rewrite confirms the old fact — a long-term result takes the domain's confirmation schedule. Decided
+    // before any write: a long-term row without a stored interval throws with nothing archived.
+    const schedule = reviewScheduleOnConfirm(existing, now, input);
 
     // The old row is archived with its text and history intact — only its
     // status/reason move; the new row below carries the corrected statement.
@@ -467,6 +475,8 @@ export class UserFactsRepository implements IUserFactsService {
         durability: lifecycle.durability,
         expiresAt: lifecycle.expiresAt,
         reviewAfter: lifecycle.reviewAfter,
+        reviewIntervalDays: lifecycle.reviewIntervalDays,
+        ...schedule,
         onExpiry: lifecycle.onExpiry,
         phaseNote: input.phaseNote ?? null,
         phaseAt: input.phaseNote != null ? now : null,
