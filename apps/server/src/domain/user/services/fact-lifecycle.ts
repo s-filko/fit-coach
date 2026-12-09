@@ -145,6 +145,26 @@ export function resolveLifecycle(
   };
 }
 
+/**
+ * D39 confirmation rule (BR-CONV-026): confirming a LONG-TERM fact sets a new review date — `now` + the fact's own
+ * review interval (current review date − creation time), clamped to the long-term bounds. Short and permanent facts
+ * keep their dates (`null` = leave unchanged). A long-term fact without a review date is corrupt data: throws.
+ */
+export function reviewAfterOnConfirm(
+  fact: { durability: FactDurability; createdAt: Date; reviewAfter: Date | null },
+  now: Date,
+): Date | null {
+  if (fact.durability !== 'long_term') {
+    return null;
+  }
+  if (fact.reviewAfter === null) {
+    throw new Error('A long-term fact has no review date; cannot compute the confirmation review date');
+  }
+  const intervalDays = (fact.reviewAfter.getTime() - fact.createdAt.getTime()) / DAY_MS;
+  const days = clampDays(intervalDays, FACT_LIFECYCLE_BOUNDS.longTerm.minDays, FACT_LIFECYCLE_BOUNDS.longTerm.maxDays);
+  return new Date(now.getTime() + days * DAY_MS);
+}
+
 /** The predicate inputs — the lifecycle slice of a `UserFact` row (fields optional so partial rows fit). */
 export interface LifecycleFact {
   status: FactStatus;

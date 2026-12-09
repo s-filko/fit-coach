@@ -5,6 +5,8 @@
  */
 import { eq } from 'drizzle-orm';
 
+import { applyFactOperation } from '@domain/user/services/fact-operations';
+
 import { loadDueForReview } from '@infra/agent/context/load-context';
 import { db } from '@infra/db/drizzle';
 import { UserFactsRepository } from '@infra/db/repositories/user-facts.repository';
@@ -188,6 +190,118 @@ describe('due for review (AC-CR1-6c)', () => {
 
       expect(await loadDueForReview({ userFacts }, { userId, now: NOW })).toEqual([]);
       expect((await rowOf(id)).status).toBe('active');
+    });
+  });
+  /**
+   * D39 confirmation rule (orchestrator 2026-12-06): the facts job's `confirm` op (`applyFactOperation` →
+   * `confirmFact`) on a LONG-TERM fact sets a new review date = now + (review date − creation), clamped to 14–182 days.
+   * A fact raised on day 0 and confirmed on day 3 is active and not listed on day 8 (before the rule it stayed "raised
+   * and not confirmed" and expired). A short fact's confirmation leaves its TTL as it was.
+   */
+  describe('D39 — a confirmation through the facts job moves the review date', () => {
+    /** A long-term fact created `intervalDays + 1` days ago, due since yesterday, raised today (day 0). */
+    const raisedWithInterval = async (label: string, intervalDays: number) => {
+      const userId = await newUser(label);
+      const id = await insert(userId, 'Knee pain on deep squats', {
+        category: 'physical_constraint',
+        durability: 'long_term',
+        createdAt: daysFromNow(-1 - intervalDays),
+        reviewAfter: daysFromNow(-1),
+      });
+      expect((await loadDueForReview({ userFacts }, { userId, now: NOW })).map(f => f.id)).toEqual([id]);
+      await userFacts.markReviewAsked(userId, [id], NOW);
+      return { userId, id };
+    };
+    const confirmOnDay3 = (userId: string, id: string) =>
+      applyFactOperation(
+        userFacts,
+        userId,
+        { op: 'confirm', factId: id },
+        null,
+        daysFromNow(3),
+        daysFromNow(3),
+        undefined,
+      );
+
+    it('confirmed on day 3: review date = day 3 + its 28-day interval; active and not listed on day 8', async () => {
+      const { userId, id } = await raisedWithInterval('confirm_job', 28);
+
+      await confirmOnDay3(userId, id);
+
+      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + 28));
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
+      expect(await rowOf(id)).toMatchObject({ status: 'active', archivedReason: null, confirmations: 2 });
+    });
+
+    it.each([
+      ['below the minimum: 10 → 14 days', 10, 14],
+      ['at the minimum: 14 days', 14, 14],
+      ['at the maximum: 182 days', 182, 182],
+      ['above the maximum: 200 → 182 days', 200, 182],
+    ])('the interval is clamped to the long-term bounds, %s', async (_label, interval, expected) => {
+      const { userId, id } = await raisedWithInterval(`clamp_${interval}`, interval);
+
+      await confirmOnDay3(userId, id);
+
+      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + expected));
+    });
+
+    it('rememberFact "updated" without reviewInDays: review date per reviewAfterOnConfirm, not expired on day 8', async () => {
+      // Orchestrator decision 2026-12-06: an explicit reviewInDays wins (the day 3 + 30 case above); without one the
+      // confirmation rule applies — day 3 + the fact's 28-day interval, not the 14-day class default.
+      const { userId, id } = await raisedWithInterval('confirm_remember', 28);
+
+      const outcome = await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact: 'Knee pain on deep squats', factId: id, durability: 'long_term' },
+        daysFromNow(3),
+      );
+
+      expect(outcome).toMatchObject({ outcome: 'updated', fact: { id } });
+      expect((await rowOf(id)).reviewAfter).toEqual(daysFromNow(3 + 28));
+      expect(await loadDueForReview({ userFacts }, { userId, now: daysFromNow(8) })).toEqual([]);
+      expect((await rowOf(id)).status).toBe('active');
+    });
+
+    it('a short fact restated as long-term without reviewInDays: class-minimum review date, never none', async () => {
+      // The confirmation rule needs the fact's own long-term interval; a short row has none, so the restated fact
+      // takes the resolved long-term date (day 3 + the 14-day minimum) instead of losing its review date.
+      const userId = await newUser('confirm_upgrade');
+      const id = await insert(userId, 'Knee pain on deep squats', {
+        category: 'physical_constraint',
+        durability: 'short',
+        onExpiry: 'forget',
+        expiresAt: daysFromNow(5),
+        createdAt: daysFromNow(-2),
+      });
+
+      const outcome = await userFacts.rememberFact(
+        userId,
+        { category: 'physical_constraint', fact: 'Knee pain on deep squats', factId: id, durability: 'long_term' },
+        daysFromNow(3),
+      );
+
+      expect(outcome).toMatchObject({ outcome: 'updated', fact: { id } });
+      expect(await rowOf(id)).toMatchObject({
+        durability: 'long_term',
+        expiresAt: null,
+        reviewAfter: daysFromNow(3 + 14),
+        status: 'active',
+      });
+    });
+
+    it('a short fact confirmed keeps its expiry; no review date appears', async () => {
+      const userId = await newUser('confirm_short');
+      const id = await insert(userId, 'Sore calf', {
+        category: 'physical_constraint',
+        durability: 'short',
+        onExpiry: 'forget',
+        expiresAt: daysFromNow(5),
+      });
+
+      await confirmOnDay3(userId, id);
+
+      expect(await rowOf(id)).toMatchObject({ expiresAt: daysFromNow(5), reviewAfter: null, confirmations: 2 });
     });
   });
 });

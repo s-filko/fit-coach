@@ -16,6 +16,7 @@ import {
   expiryAction,
   isActiveForPrompt,
   resolveLifecycle,
+  reviewAfterOnConfirm,
   SupersedeTargetRefusal,
 } from '@domain/user/services/fact-lifecycle';
 
@@ -260,6 +261,10 @@ export class UserFactsRepository implements IUserFactsService {
           context: input.context ?? row.context,
           evidence: input.evidence ?? row.evidence,
           ...lifecycleValues,
+          // D39: a confirmation without an explicit review interval keeps the fact's own interval.
+          ...(input.reviewInDays === undefined && lifecycle.durability === 'long_term' && row.durability === 'long_term'
+            ? { reviewAfter: reviewAfterOnConfirm(row, now) }
+            : {}),
           updatedAt: now,
         })
         .where(eq(userFacts.id, row.id))
@@ -383,11 +388,21 @@ export class UserFactsRepository implements IUserFactsService {
   }
 
   async confirmFact(userId: string, factId: string, now: Date): Promise<boolean> {
+    const existing = await this.rowById(userId, factId);
+    // Active rows only: a closed fact is never confirmed back to life.
+    if (existing === null || existing.status !== 'active') {
+      return false;
+    }
+    // D39: a long-term confirmation moves the review date (null for short/permanent = unchanged).
+    const reviewAfter = reviewAfterOnConfirm(existing, now);
     const rows = await db
       .update(userFacts)
-      .set({ confirmations: sql`${userFacts.confirmations} + 1`, updatedAt: now })
-      // D-C: only the counter and timestamp move — the text is never rewritten.
-      // Active rows only: a closed fact is never confirmed back to life.
+      .set({
+        confirmations: sql`${userFacts.confirmations} + 1`,
+        updatedAt: now,
+        ...(reviewAfter !== null ? { reviewAfter } : {}),
+      })
+      // D-C: the counter, timestamp and review date move — the text is never rewritten.
       .where(and(eq(userFacts.id, factId), eq(userFacts.userId, userId), eq(userFacts.status, 'active')))
       .returning({ id: userFacts.id });
     return rows.length > 0;

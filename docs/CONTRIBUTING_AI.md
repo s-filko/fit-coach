@@ -177,6 +177,9 @@ code review. The division of roles and conflict rules are defined in
   `CONVERSATION_FACT_CATEGORIES`) — no other fact-writing tool may be added.
 - **Rendering**: the facts block (`prompts/blocks/user-facts.v2.ts`) is part of the opening `<context>`; facts due for
   review are listed in the `Due for review` line of `<context>` (BR-CONV-026).
+- **Expiry**: what expires is defined once, by `expiryAction` in `domain/user/services/fact-lifecycle.ts`; the
+  repository's SQL only reads candidates. A long-term fact raised for review and not confirmed within 7 days after it
+  was raised is archived as expired by the next turn's expiry pass; a confirmation of a long-term fact sets a new review date = now + its own interval, clamped to 14–182 days (`reviewAfterOnConfirm`); permanent facts never expire (BR-CONV-026).
 - **Constraint check**: `save_plan` and `start_workout` check `physical_constraint` facts with a `muscleGroup`
   (`infra/agent/ops/fact-constraint-guard.ts`): a `permanent` one hit by a primary muscle rejects the call with a
   `user_error` quoting the fact; any other conflict is stated in the tool reply.

@@ -16,6 +16,7 @@ import {
   isReviewDue,
   permanentAllowed,
   resolveLifecycle,
+  reviewAfterOnConfirm,
 } from '../fact-lifecycle';
 
 const NOW = new Date('2026-09-20T12:00:00Z');
@@ -355,5 +356,63 @@ describe('D39 — expiryAction archives a long-term fact whose review was asked 
 
   it('the expired fact is not due for review again', () => {
     expect(dueForReview([{ ...asked(8 * DAY_MS), id: 'e' }], NOW)).toEqual([]);
+  });
+});
+
+/**
+ * D39 confirmation rule (orchestrator 2026-12-06): confirming a LONG-TERM fact — by any path, the facts job's `confirm`
+ * (`confirmFact`) or `rememberFact` outcome `updated` — sets a new review date: `now` + the fact's own review interval
+ * (current review date − creation time), clamped to the long-term bounds (`FACT_LIFECYCLE_BOUNDS.longTerm`, 14–182
+ * days). The fact is then neither due nor expired. Short and permanent facts keep what they have. One definition
+ * (`reviewAfterOnConfirm`), used by both write paths.
+ */
+describe('D39 — reviewAfterOnConfirm: a confirmed long-term fact gets a new review date (BR-CONV-026)', () => {
+  const longTerm = (intervalDays: number) => ({
+    durability: 'long_term' as const,
+    createdAt: daysLater(-30),
+    reviewAfter: daysLater(-30 + intervalDays),
+  });
+
+  it('now + the fact’s own interval (review date − creation)', () => {
+    expect(reviewAfterOnConfirm(longTerm(28), NOW)).toEqual(daysLater(28));
+    expect(reviewAfterOnConfirm(longTerm(90), NOW)).toEqual(daysLater(90));
+  });
+
+  it('the interval is clamped to the long-term bounds, the edges kept as they are', () => {
+    const { minDays, maxDays } = FACT_LIFECYCLE_BOUNDS.longTerm;
+    expect(reviewAfterOnConfirm(longTerm(10), NOW)).toEqual(daysLater(minDays));
+    expect(reviewAfterOnConfirm(longTerm(minDays), NOW)).toEqual(daysLater(minDays));
+    expect(reviewAfterOnConfirm(longTerm(maxDays), NOW)).toEqual(daysLater(maxDays));
+    expect(reviewAfterOnConfirm(longTerm(200), NOW)).toEqual(daysLater(maxDays));
+  });
+
+  it('after the confirmation a raised, unconfirmed-looking fact is neither due nor expired', () => {
+    // Created 40 days ago with a 28-day interval: due since day −12, raised on day −8 (after the due date), so without
+    // a confirmation the ask window has run out.
+    const raised = {
+      id: 'k',
+      status: 'active' as const,
+      durability: 'long_term' as const,
+      createdAt: daysLater(-40),
+      reviewAfter: daysLater(-12),
+      reviewAskedAt: daysLater(-8),
+    };
+    expect(expiryAction(raised, NOW, ASK_ONCE_WINDOW_MS)).toBe('forget'); // control: without the confirmation
+    const confirmed = { ...raised, reviewAfter: reviewAfterOnConfirm(raised, NOW) };
+    expect(expiryAction(confirmed, NOW, ASK_ONCE_WINDOW_MS)).toBeNull();
+    expect(dueForReview([confirmed], NOW)).toEqual([]);
+  });
+
+  it('short and permanent facts keep what they have (no review date)', () => {
+    expect(reviewAfterOnConfirm({ durability: 'short', createdAt: daysLater(-3), reviewAfter: null }, NOW)).toBeNull();
+    expect(
+      reviewAfterOnConfirm({ durability: 'permanent', createdAt: daysLater(-300), reviewAfter: null }, NOW),
+    ).toBeNull();
+  });
+
+  it('a long-term fact without a review date is a loud error, not a guessed interval', () => {
+    expect(() =>
+      reviewAfterOnConfirm({ durability: 'long_term', createdAt: daysLater(-3), reviewAfter: null }, NOW),
+    ).toThrow(/review date/);
   });
 });

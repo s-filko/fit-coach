@@ -135,9 +135,6 @@ export async function loadWorkoutContext(
   };
 }
 
-/** The coach opening context's data is defined by its renderer; this module loads it. */
-export type { CoachContextData };
-
 export interface CoachContextDeps {
   userFacts: IUserFactsService;
   workoutPlanRepo: IWorkoutPlanRepository;
