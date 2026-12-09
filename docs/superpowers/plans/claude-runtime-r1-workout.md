@@ -1971,6 +1971,11 @@ message). The rule for live checks:
   advisories (closure per item in § Review). Guardian round 14 red first; test hashes identical after the implementer
   (`data/handoff/hashes-r14-guardian.txt`). On the final tree: `tsc --noEmit` clean; lint (src+evals+tests) 0 errors;
   `format:check` clean; `test:unit` 85 / 903; `test:integration` 63 / 595; `test:scenarios` 35 / 348.
+- **Dev deploy CI fix (2026-12-09).** The first push of the merge failed CI `check-server`: a unit suite reached
+  `infra/db/drizzle.ts` through the eval tool-name list (guardian round 13 E), and its import-time
+  `dbReady = pool.query('SELECT 1')` (read by nothing) rejected with no database in CI. Reproduced locally with
+  `DB_PORT=5999 npm run test:unit` (crash), fixed by deleting the unused `dbReady` (no import-time connection); the
+  same command then gives 85 / 903 green.
 
 ## Review
 
