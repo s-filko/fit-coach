@@ -42,7 +42,12 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 describe('training context: hidden overlapping load (BUG-030, AC-CB-3/AC-EH-4, R0.2)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: wallClock });
+  const {
+    service: trainingService,
+    userRepo,
+    exerciseRepo,
+    sessionRepo,
+  } = buildRealTrainingService({ now: wallClock });
   /** The user has no facts: only the history and the today blocks are under test. */
   const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;

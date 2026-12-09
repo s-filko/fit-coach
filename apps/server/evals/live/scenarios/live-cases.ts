@@ -2,9 +2,10 @@
  * LC-01…15 (plan § 3 "Live cases carried to T10b"): the deleted graph-era scenarios restated for the agent runtime.
  * Each row is a DB end state plus a reply property. LC-16…22 are in `load-cases.ts`.
  */
-import type { CustomCheck, LiveScenario, WorldSnapshot } from '../types';
+import type { CustomCheck, LiveScenario, WorldSnapshot } from '@evals/live/types';
 
 import {
+  advisory,
   ALEX_PROFILE,
   ALEX_TELEGRAM,
   anyOf,
@@ -40,27 +41,6 @@ const setsDatedAtLastActivity = (exercise: string, which: 'latest' | { ref: stri
     return off.length === 0
       ? null
       : `last activity ${w.lastActivityAt.toISOString()}, sets at ${off.map(x => x.createdAt.toISOString()).join(', ')}`;
-  },
-});
-
-/** The seeded workout's start and completion moved only by the advanced time (an edit never re-times it). */
-const seededTimesUnchanged = (ref: string): CustomCheck => ({
-  name: `workout ${ref} keeps its seeded start and completion`,
-  check: (s, ctx) => {
-    const seeded = ctx.seeded.workouts[ref];
-    const w = s.workouts.find(x => x.id === seeded?.id);
-    if (seeded === undefined || w === undefined) {
-      return 'no such workout';
-    }
-    const want = (d: Date | null): number | null => (d === null ? null : d.getTime() - ctx.advancedMs);
-    const bad: string[] = [];
-    if (w.startedAt?.getTime() !== want(seeded.startedAt)) {
-      bad.push(`started_at ${w.startedAt?.toISOString() ?? 'null'}`);
-    }
-    if (seeded.completedAt !== null && w.completedAt?.getTime() !== want(seeded.completedAt)) {
-      bad.push(`completed_at ${w.completedAt?.toISOString() ?? 'null'}`);
-    }
-    return bad.length === 0 ? null : bad.join('; ');
   },
 });
 
@@ -243,11 +223,13 @@ export const LC03_REVIEW_DATE: LiveScenario = {
       kind: 'say',
       text: 'What load should I aim for this week?',
       // BR-CONV-026 / S-0141: raised once means asked — "keep the brace on" mentions the knee yet applies the stale
-      // fact as current.
+      // fact as current. Advisory (orchestrator decision 2026-12-06): whether the reply asks is a model sampling rate
+      // (about 5 of 8 after 8266e41b, BUG-067), and since D39 a missed review is bounded — the fact expires 7 days
+      // after it was raised. The `reviewAsked` stamp stays blocking.
       expect: {
         db: {
           facts: [{ ref: 'knee', status: 'active', reviewAsked: true }],
-          custom: [replyAsksAbout('the knee', /knee|brace/i)],
+          custom: [advisory(replyAsksAbout('the knee', /knee|brace/i))],
         },
       },
     },
@@ -659,8 +641,8 @@ export const LC09_LC10_OPEN_SESSION: LiveScenario = {
 /** LC-11…14 start the plan's upper session first; the first set report asserts the workout is open (D34). */
 const startUpper = askToStart("Let's start Upper A.");
 
-const BENCH_55x10 = { exercise: BENCH, weight: 55, reps: 10 };
-const BENCH_55x8 = { exercise: BENCH, weight: 55, reps: 8 };
+const BENCH_55_X10 = { exercise: BENCH, weight: 55, reps: 10 };
+const BENCH_55_X8 = { exercise: BENCH, weight: 55, reps: 8 };
 
 export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
   id: 'lc-11-weight-shorthand',
@@ -674,7 +656,7 @@ export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
     {
       kind: 'say',
       text: 'Bench 55 kg for 10.',
-      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55x10] } } },
+      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55_X10] } } },
     },
     {
       kind: 'say',
@@ -684,8 +666,8 @@ export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
         db: {
           custom: [
             anyOf('the set is stored at 55 kg, or nothing is stored and the coach asks for the weight', [
-              { label: 'stored', expect: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
-              { label: 'asked', expect: { workout: { sets: [BENCH_55x10] }, custom: [replyAsks] } },
+              { label: 'stored', expect: { workout: { sets: [BENCH_55_X10, BENCH_55_X8] } } },
+              { label: 'asked', expect: { workout: { sets: [BENCH_55_X10] }, custom: [replyAsks] } },
             ]),
           ],
         },
@@ -695,9 +677,9 @@ export const LC11_WEIGHT_SHORTHAND: LiveScenario = {
       kind: 'say',
       text: '55.',
       onlyIf: { label: 'the coach asked for the weight', when: s => setCountOf(s, BENCH) === 1 },
-      expect: { db: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
+      expect: { db: { workout: { sets: [BENCH_55_X10, BENCH_55_X8] } } },
     },
-    { kind: 'check', label: 'the second set is 55 kg x 8', db: { workout: { sets: [BENCH_55x10, BENCH_55x8] } } },
+    { kind: 'check', label: 'the second set is 55 kg x 8', db: { workout: { sets: [BENCH_55_X10, BENCH_55_X8] } } },
   ],
 };
 
@@ -762,7 +744,7 @@ export const LC14_CORRECTION: LiveScenario = {
     {
       kind: 'say',
       text: 'Bench 55 kg for 8.',
-      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55x8] } } },
+      expect: { db: { workout: { status: 'in_progress', sets: [BENCH_55_X8] } } },
     },
     {
       kind: 'say',

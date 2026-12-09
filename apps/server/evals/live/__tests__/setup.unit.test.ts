@@ -8,12 +8,12 @@ import { join } from 'node:path';
 
 import { EnvSchema } from '@config/index';
 
-import { durationMs } from '../duration';
-import { percentile } from '../metrics';
-import { assertLiveTestDatabase, DEFAULT_LIVE_DB, seedScriptEnv } from '../prepare-db';
-import { LIVE_SCENARIOS, selectScenarios } from '../scenarios';
-import { LOAD_CASES, loadExpectation } from '../scenarios/load-cases';
-import { buildServerEnv, LIVE_RUN_MUTEX_WAIT_MS, readToken, scrub } from '../server-process';
+import { durationMs } from '@evals/live/duration';
+import { percentile } from '@evals/live/metrics';
+import { assertLiveTestDatabase, DEFAULT_LIVE_DB, seedScriptEnv } from '@evals/live/prepare-db';
+import { LIVE_SCENARIOS, selectScenarios } from '@evals/live/scenarios';
+import { LOAD_CASES, loadExpectation } from '@evals/live/scenarios/load-cases';
+import { buildServerEnv, LIVE_RUN_MUTEX_WAIT_MS, readToken, scrub } from '@evals/live/server-process';
 
 const FILE_ENV = {
   NODE_ENV: 'test',

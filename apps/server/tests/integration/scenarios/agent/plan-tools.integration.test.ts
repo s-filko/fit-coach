@@ -103,8 +103,19 @@ function upperLowerPlan(name = 'Upper-Lower Split, 4 days a week'): PlanArgs {
  * Rule 3 (claude-runtime-r1 T13a): a refusal or a constraint note states the facts, never what the model should do.
  * These are the phrasings the graph-era texts used to instruct the model with.
  */
-const INSTRUCTION =
-  /remove or replace|explain the substitution|must address|ask whether|offer a replacement|search_exercises|use the english|fix the id/i;
+const INSTRUCTION = new RegExp(
+  [
+    'remove or replace',
+    'explain the substitution',
+    'must address',
+    'ask whether',
+    'offer a replacement',
+    'search_exercises',
+    'use the english',
+    'fix the id',
+  ].join('|'),
+  'i',
+);
 
 describe('plan tools (AC-CR1-11b)', () => {
   const userRepo = new DrizzleUserRepository();

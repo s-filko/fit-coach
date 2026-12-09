@@ -5,8 +5,8 @@
  */
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
 
-import { formatToolCall } from '../../live/report';
-import type { LoadExpectation, RunDetail, ScenarioResult } from '../../live/types';
+import { formatToolCall } from '@evals/live/report';
+import type { LoadExpectation, RunDetail, ScenarioResult } from '@evals/live/types';
 import {
   buildJudgePrompt,
   evidenceFromReport,
@@ -20,7 +20,7 @@ import {
   type JudgeSpawn,
   type JudgeVerdict,
   type WeightExtraction,
-} from '../coach-quality-judge';
+} from '@evals/judge/coach-quality-judge';
 
 const verdict = (over: Partial<JudgeVerdict> = {}): JudgeVerdict => ({
   friendly: 2,

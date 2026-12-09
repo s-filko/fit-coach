@@ -4,7 +4,8 @@
  *
  * The child's environment is built from scratch (PATH, HOME, TMPDIR, LANG of this process, nothing else) and sets
  * every key of the server's config schema explicitly — a value, the schema's default, or empty for an optional key —
- * so a developer `.env` that `bootstrap` also loads (dotenv never overrides) cannot change the configuration under test.
+ * so a developer `.env` that `bootstrap` also loads (dotenv never overrides) cannot change the configuration under
+ * test.
  *
  * The token is read from a file, passed only in the child's environment and scrubbed from the server log; it is never
  * printed, logged or written to the report.
@@ -167,8 +168,8 @@ export async function startServer(opts: {
   const pipe = (chunk: Buffer): void => {
     log.write(scrub(chunk.toString('utf8'), opts.token));
   };
-  child.stdout!.on('data', pipe);
-  child.stderr!.on('data', pipe);
+  child.stdout.on('data', pipe);
+  child.stderr.on('data', pipe);
   const baseUrl = `http://127.0.0.1:${opts.port}`;
   const stop = async (): Promise<void> => {
     if (child.exitCode === null) {

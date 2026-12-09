@@ -1,4 +1,4 @@
-import { pseudonymise, redactText, redactUser } from '../redact';
+import { pseudonymise, redactText, redactUser } from '@evals/lib/redact';
 
 describe('pseudonymise', () => {
   it('is stable for the same user id', () => {

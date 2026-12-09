@@ -43,20 +43,20 @@ describe('migration 0010 — one in_progress session per user', () => {
   });
 
   const insertUser = async (): Promise<string> => {
-    const { rows } = await client.query<{ id: string }>(`INSERT INTO users (first_name) VALUES ('Mig') RETURNING id`);
+    const { rows } = await client.query<{ id: string }>("INSERT INTO users (first_name) VALUES ('Mig') RETURNING id");
     return rows[0].id;
   };
 
   const insertInProgress = async (userId: string): Promise<string> => {
     const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO workout_sessions (user_id, status, started_at) VALUES ($1, 'in_progress', now()) RETURNING id`,
+      "INSERT INTO workout_sessions (user_id, status, started_at) VALUES ($1, 'in_progress', now()) RETURNING id",
       [userId],
     );
     return rows[0].id;
   };
 
   it('the index exists in the migrated schema and is partial on in_progress', async () => {
-    const { rows } = await client.query<{ indexdef: string }>(`SELECT indexdef FROM pg_indexes WHERE indexname = $1`, [
+    const { rows } = await client.query<{ indexdef: string }>('SELECT indexdef FROM pg_indexes WHERE indexname = $1', [
       INDEX,
     ]);
 
@@ -83,9 +83,9 @@ describe('migration 0010 — one in_progress session per user', () => {
     expect(failure!.message).toContain(userId);
     expect(failure!.message).toContain(first);
     expect(failure!.message).toContain(second);
-    const { rows } = await client.query(`SELECT status FROM workout_sessions WHERE user_id = $1`, [userId]);
+    const { rows } = await client.query('SELECT status FROM workout_sessions WHERE user_id = $1', [userId]);
     expect(rows.map(r => r.status)).toEqual(['in_progress', 'in_progress']);
-    const idx = await client.query(`SELECT 1 FROM pg_indexes WHERE indexname = $1`, [INDEX]);
+    const idx = await client.query('SELECT 1 FROM pg_indexes WHERE indexname = $1', [INDEX]);
     expect(idx.rowCount).toBe(0);
   });
 
@@ -96,7 +96,7 @@ describe('migration 0010 — one in_progress session per user', () => {
 
     await client.query(migrationSql);
 
-    const idx = await client.query(`SELECT 1 FROM pg_indexes WHERE indexname = $1`, [INDEX]);
+    const idx = await client.query('SELECT 1 FROM pg_indexes WHERE indexname = $1', [INDEX]);
     expect(idx.rowCount).toBe(1);
   });
 });

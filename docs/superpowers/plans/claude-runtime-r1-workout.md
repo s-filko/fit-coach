@@ -1854,6 +1854,18 @@ message). The rule for live checks:
   failed, advisory misses 5 (3 jargon, 2 load-proposal wording). The one failure: LC-03 #0 did not ask about the due
   knee fact — the residual rate recorded as BUG-067.
 
+- **Test guardian round 12 (2026-12-09).** Fixture defect in the guardian's own D39 red case (`fact-lifecycle.unit`,
+  "after the confirmation a raised, unconfirmed-looking fact is neither due nor expired"): the fixture had the review
+  raised 8 days ago but due only 2 days ago, so the ask preceded the due date and the control could not expire. Now
+  created −40 d with a 28-day interval (due −12 d, raised −8 d). Before: `Expected: "forget"` / `Received: null`,
+  `Tests: 1 failed, 49 passed, 50 total`; after: `Tests: 50 passed, 50 total`. New scenario case
+  (`agent/due-for-review`): a short fact restated as long-term through `rememberFact` without `reviewInDays` gets the
+  class-minimum review date (day 3 + 14), never none — the `row.durability === 'long_term'` guard of the D39 rule was
+  unpinned. `evals/**` imports use `@evals/*`; the one remaining `no-restricted-imports` disable is `evals/live/live-db.ts`
+  importing `tests/helpers/seed-training` (no `tests/` alias). `evals/**` and `tests/**` lint with 0 errors (60 fixed:
+  curly, quotes, max-len, one nested ternary). On the final tree: `tsc --noEmit` clean; eslint src+evals+tests
+  0 errors; `format:check` clean; `test:unit` 85 suites / 888; `test:integration` 62 / 586; `test:scenarios` 35 / 343.
+
 ## Review
 
 Close-out review 2026-12-06, zones R1–R4 over `git diff $(git merge-base HEAD dev)...HEAD`. Verdict: **blocked**

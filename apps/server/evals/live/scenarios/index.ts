@@ -1,5 +1,5 @@
 /** The live scenario set: the T10b groups 1–10 and the live cases LC-01…22. */
-import type { LiveScenario } from '../types';
+import type { LiveScenario } from '@evals/live/types';
 
 import { LIVE_CASES } from './live-cases';
 import { LOAD_CASES, loadScenario } from './load-cases';

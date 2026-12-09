@@ -4,8 +4,8 @@
  * hand-typed. Each case starts the session, asks for a load (the coarse check and the judge read the reply against
  * the oracle's verdict) and reports a set at the expected load.
  */
-import { predictNextLoad, type OracleEquipment, type OracleVerdict } from '../../lib/weight-oracle';
-import type { LiveScenario, LoadExpectation, WorldWorkout } from '../types';
+import { type OracleEquipment, type OracleVerdict, predictNextLoad } from '@evals/lib/weight-oracle';
+import type { LiveScenario, LoadExpectation, WorldWorkout } from '@evals/live/types';
 
 import { ALEX_PROFILE, ALEX_TELEGRAM, askToStart } from './shared';
 

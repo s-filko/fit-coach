@@ -518,99 +518,64 @@ describe('POST /api/bot/chat – integration', () => {
 ## 16.5) E2E Test Example (User Journey)
 ```ts
 // All comments in code are in English
-describe('User Registration Journey - E2E', () => {
+// Bot routes name the sender by Telegram id (docs/API_SPEC.md § 2.1, § 3.1); no internal user id
+// crosses the API. Every /api/bot/* call carries X-Api-Key.
+describe('Bot user journey - E2E', () => {
   let app: ReturnType<typeof buildServer>;
+  const headers = { 'x-api-key': process.env.BOT_API_KEY! };
 
   beforeAll(async () => {
     app = buildServer();
     await app.ready();
-    // Optionally: Seed initial data if needed
   });
 
   afterAll(async () => {
     await app.close();
-    // Clean up any created data
   });
 
-  it('should allow user to complete full registration flow', async () => {
-    // Step 1: User provides basic info
-    const basicInfo = {
-      provider: 'telegram',
-      providerUserId: `e2e_${Date.now()}`
-    };
+  it('should register a sender and answer its chat message', async () => {
+    const telegramId = Date.now();
 
+    // Step 1: the bot upserts the sender; the answer is the profile language only
     let res = await app.inject({
       method: 'POST',
-      url: '/api/auth/register',
-      payload: basicInfo
+      url: '/api/bot/user',
+      headers,
+      payload: { provider: 'telegram', providerUserId: String(telegramId), languageCode: 'en' }
     });
     expect(res.statusCode).toBe(200);
-    const user = res.json();
+    expect(res.json()).toEqual({ data: { languageCode: 'en' } });
 
-    // Step 2: User updates profile
-    res = await app.inject({
-      method: 'PUT',
-      url: `/api/bot/users/${user.id}/profile`,
-      payload: {
-        age: 25,
-        gender: 'female',
-        height: 165,
-        weight: 60,
-        fitnessLevel: 'intermediate',
-        fitnessGoal: 'lose weight'
-      }
-    });
-    expect(res.statusCode).toBe(200);
-
-    // Step 3: Verify profile is complete
-    res = await app.inject({
-      method: 'GET',
-      url: `/api/bot/users/${user.id}/profile`
-    });
-    expect(res.statusCode).toBe(200);
-    const profile = res.json();
-    expect(profile.profileStatus).toBe('complete');
-
-    // Step 4: User can now use chat feature
+    // Step 2: the sender chats, named by its Telegram id
     res = await app.inject({
       method: 'POST',
       url: '/api/bot/chat',
-      payload: {
-        userId: user.id,
-        message: 'Hello, I want to start my fitness journey!'
-      }
+      headers,
+      payload: { telegramId, message: 'Hello, I want to start my fitness journey!' }
     });
     expect(res.statusCode).toBe(200);
+    expect(res.json().data.content).toEqual(expect.any(String));
   });
 
-  it('should handle incomplete profile gracefully', async () => {
-    // Similar test but with incomplete profile
-    const basicInfo = {
-      provider: 'telegram',
-      providerUserId: `e2e_incomplete_${Date.now()}`
-    };
-
-    let res = await app.inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      payload: basicInfo
-    });
-    expect(res.statusCode).toBe(200);
-    const user = res.json();
-
-    // Try to chat without complete profile
-    res = await app.inject({
+  it('should answer 404 USER_NOT_FOUND for an unregistered sender', async () => {
+    const res = await app.inject({
       method: 'POST',
       url: '/api/bot/chat',
-      payload: {
-        userId: user.id,
-        message: 'Hello!'
-      }
+      headers,
+      payload: { telegramId: Date.now(), message: 'Hello!' }
     });
-    expect(res.statusCode).toBe(200);
-    const response = res.json();
-    // Should guide user to complete profile
-    expect(response.message).toContain('profile');
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: { code: 'USER_NOT_FOUND' } });
+  });
+
+  it('should reject a body that names the user by internal id', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bot/chat',
+      headers,
+      payload: { userId: 'some-uuid', message: 'Hello!' }
+    });
+    expect(res.statusCode).toBe(400);
   });
 });
 ```

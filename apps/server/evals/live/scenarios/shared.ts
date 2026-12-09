@@ -1,5 +1,5 @@
 /** Worlds and check builders the live scenarios share. Test data is English unless a case is about Russian. */
-import { dbChecks, isFailure } from '../checks';
+import { dbChecks, isFailure } from '@evals/live/checks';
 import type {
   CustomCheck,
   DbExpect,
@@ -8,9 +8,9 @@ import type {
   ToolCallView,
   WorldPlan,
   WorldProfile,
-  WorldSpec,
   WorldSnapshot,
-} from '../types';
+  WorldSpec,
+} from '@evals/live/types';
 
 export const ALEX_PROFILE: WorldProfile = {
   firstName: 'Alex',
@@ -61,12 +61,12 @@ export const planWorld = (extra: Partial<WorldSpec> = {}): WorldSpec => ({
 /** The run's first model call received a `<context>` block containing `needle`. */
 export const contextIncludes = (needle: string): CustomCheck => ({
   name: `context carries "${needle}"`,
-  check: (_s, ctx) =>
-    ctx.run?.context == null
-      ? 'no context was audited for this run'
-      : ctx.run.context.includes(needle)
-        ? null
-        : 'absent',
+  check: (_s, ctx) => {
+    if (ctx.run?.context == null) {
+      return 'no context was audited for this run';
+    }
+    return ctx.run.context.includes(needle) ? null : 'absent';
+  },
 });
 
 export const contextExcludes = (needle: string): CustomCheck => ({
@@ -113,10 +113,18 @@ export const anyOf = (name: string, alternatives: Array<{ label: string; expect:
   },
 });
 
-/** The reply asks the user something. */
+/** The same check recorded as advisory (D34/D35): counted in the report, never failing the scenario. */
+export const advisory = (check: CustomCheck): CustomCheck => ({ ...check, advisory: true });
+
+/** The reply asks the user something: it has a question sentence ({@link questionsIn}, the one definition). */
 export const replyAsks: CustomCheck = {
   name: 'the reply asks the user',
-  check: (_s, ctx) => ((ctx.reply ?? '').includes('?') ? null : 'no question in the reply'),
+  check: (_s, ctx) => {
+    if (ctx.reply === null) {
+      throw new Error('replyAsks runs on a say step: it needs the reply');
+    }
+    return questionsIn(ctx.reply).length > 0 ? null : 'no question in the reply';
+  },
 };
 
 /**

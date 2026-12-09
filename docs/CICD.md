@@ -77,6 +77,8 @@ every push would run CI twice (once standalone, once inside deploy).
 - `npm ci` with cache from `apps/server/package-lock.json`
 - Generates `.env.test` with mock values (CI has no real database or LLM)
 - Steps: `npm run lint` → `npm run format:check` → `npm run type-check` → `npm run test:unit`
+- `npm run lint` covers `src/`, `evals/` and `tests/` (since 2026-12-09); `evals/` and `tests/` import each other
+  through the `@evals/*` and `@tests/*` path aliases, never parent-relative paths
 
 ### deploy-dev.yml
 
@@ -278,7 +280,9 @@ Schema changes go through SQL migrations only (HB-01): `apps/server/drizzle/*.sq
 
 ## 7a. LLM call payload pruning (BR-LLM-011)
 
-`llm_calls` and `prompt_blobs` hold the exact request sent to the model and the answer received.
+`llm_calls` holds, per model API call, the response received and the input delta this server added to the
+session for that call (INV-LLM-008: the SDK does not expose the raw request; the full request lives only in the SDK
+session file); `prompt_blobs` holds each distinct system prompt once, referenced by hash.
 The rows are never deleted — which call happened, when, on which model, how long it took and
 whether it failed is kept without limit — but their payload columns age out, owner-run (there
 is no in-app scheduler).
@@ -291,8 +295,9 @@ is no in-app scheduler).
   `prompt_blobs` row's `content` is nulled once no unpruned call still references its hash via
   `llm_calls.prompt_hashes`. The hash row itself survives, so which prompt versions ever existed
   stays answerable.
-- Growth to watch: ~150 KB per run across 2–3 model calls, i.e. ~3.6 GB per 30-day window at
-  100 active users (BR-LLM-011). Storage, not query cost, is what bounds this.
+- Growth to watch: per call, the input delta (the first call's `<context>` and user text, then the tool results)
+  and the response; the system prompts are static per mode and job, so `prompt_blobs` stays at a handful of rows.
+  No volume has been measured on the agent runtime. Storage, not query cost, is what bounds this.
 - The owner installs the cron job; the app does not:
   ```
   0 5 * * * cd /srv/docker/fitcoach && docker exec fitcoach-prod-server npm run db:prune-llm-calls -- --apply

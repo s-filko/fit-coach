@@ -1,9 +1,9 @@
 /**
  * The T1 weight-logging journeys on the agent runtime (claude-runtime-r1 T8a; ported from
- * scenarios/t1-weight-logging-journeys, journeys i–m of the deleted graph-era evals/scenarios, BR-TRAINING-047): the coach passes the weight,
- * the code never derives one; a bodyweight exercise logs without a weight or with an added load; a weighted exercise
- * without a weight is refused and nothing is stored; a correction edits the stored set; in coach mode with no workout
- * a reported set cannot be logged anywhere.
+ * scenarios/t1-weight-logging-journeys, journeys i–m of the deleted graph-era evals/scenarios, BR-TRAINING-047): the
+ * coach passes the weight, the code never derives one; a bodyweight exercise logs without a weight or with an added
+ * load; a weighted exercise without a weight is refused and nothing is stored; a correction edits the stored set; in
+ * coach mode with no workout a reported set cannot be logged anywhere.
  *
  * Changed by design: `update_last_set` → `edit_set` by set number (FI-EDIT-01); bodyweight is an omitted weight (the
  * `log_sets` schema, T5) instead of `weight: 0`; "plan_creation has no logging tool" (m) becomes coach mode, whose

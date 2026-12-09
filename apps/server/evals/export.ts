@@ -16,12 +16,12 @@ import { fetchRunsSince } from './lib/export-query';
 async function main(): Promise<void> {
   const sinceArg = argValue('--since', '');
   if (!sinceArg) {
-    console.error('Usage: npm run evals:export -- --since YYYY-MM-DD [--limit 200]');
+    process.stderr.write('Usage: npm run evals:export -- --since YYYY-MM-DD [--limit 200]\n');
     process.exit(2);
   }
   const since = new Date(sinceArg);
   if (Number.isNaN(since.getTime())) {
-    console.error(`Not a date: ${sinceArg}`);
+    process.stderr.write(`Not a date: ${sinceArg}\n`);
     process.exit(2);
   }
   const limit = Number(argValue('--limit', '200'));
@@ -56,7 +56,9 @@ async function main(): Promise<void> {
   writeFileSync(outPath, `${lines.join('\n')}\n`, 'utf8');
 
   // Counts and paths only — never message content (LOGGING_GUIDE).
-  console.log(`Exported ${lines.length} draft cases to ${outPath} (${skippedEmpty} runs skipped: no usable turns)`);
+  process.stdout.write(
+    `Exported ${lines.length} draft cases to ${outPath} (${skippedEmpty} runs skipped: no usable turns)\n`,
+  );
 }
 
 void main();

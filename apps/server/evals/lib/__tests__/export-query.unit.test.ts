@@ -76,7 +76,7 @@ jest.mock('@infra/db/drizzle', () => {
   };
 });
 
-import { fetchRunsSince } from '../export-query';
+import { fetchRunsSince } from '@evals/lib/export-query';
 
 describe('fetchRunsSince', () => {
   it('groups turns under their run via explicit run_id', async () => {

@@ -40,7 +40,7 @@ import {
   SEEDED_WORKOUT_MINUTES,
   type SeededWorkout,
   seedWorkout,
-} from '../../tests/helpers/seed-training';
+} from '@tests/helpers/seed-training';
 
 import { durationMs } from './duration';
 import type {
@@ -287,6 +287,14 @@ async function seedWorld(userId: string, world: WorldSpec, now: Date): Promise<S
   return refs;
 }
 
+/** A stored distance in kilometres: meters and miles converted, any other unit is already kilometres. */
+function toKm(distance: number, unit: unknown): number {
+  if (unit === 'meters') {
+    return distance / 1000;
+  }
+  return unit === 'miles' ? distance * 1.609344 : distance;
+}
+
 function setView(row: {
   exercise: string;
   setNumber: number;
@@ -306,14 +314,7 @@ function setView(row: {
     reps: num(d['reps']),
     weight: num(d['weight']),
     durationSeconds: num(d['duration']),
-    distanceKm:
-      distance === null
-        ? null
-        : unit === 'meters'
-          ? distance / 1000
-          : unit === 'miles'
-            ? distance * 1.609344
-            : distance,
+    distanceKm: distance === null ? null : toKm(distance, unit),
     inclinePct: num(d['inclinePct']),
     perHand: typeof d['perHand'] === 'boolean' ? d['perHand'] : null,
     rpe: row.rpe,
@@ -522,7 +523,7 @@ async function advance(userId: string, ms: number): Promise<void> {
   await db.transaction(async tx => {
     for (const [table, cols] of byTable) {
       const set = cols.map(c => `"${c}" = "${c}" - make_interval(secs => ${seconds})`).join(', ');
-      const where = ADVANCE_SCOPES[table]!.replace(/\$1/g, `'${userId}'::uuid`);
+      const where = ADVANCE_SCOPES[table].replace(/\$1/g, `'${userId}'::uuid`);
       await tx.execute(sql.raw(`UPDATE "${table}" SET ${set} WHERE ${where}`));
     }
   });

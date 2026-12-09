@@ -11,7 +11,8 @@
  *   `conversation_runs.mode` from `phase_in` where `mode` is null (registration → onboarding; chat, plan_creation,
  *   session_planning → coach; training → workout) and makes both NOT NULL; drops `conversation_turns.phase`,
  *   `conversation_runs.{phase_in, phase_out, prompt_versions, transition, budget_report, tokens_reasoning}`; deletes
- *   `summary` turn rows (a `user_facts` row citing one as `source_turn_id` survives with the link set to NULL) and recreates `conversation_turn_kind` / `conversation_role` without `summary`; maps outcome
+ *   `summary` turn rows (a `user_facts` row citing one as `source_turn_id` survives with the link set to NULL) and
+ *   recreates `conversation_turn_kind` / `conversation_role` without `summary`; maps outcome
  *   `budget_exhausted` → `core_error` and recreates `conversation_run_outcome` without it; drops the
  *   `conversation_phase` type; drops `llm_calls.reasoning_tokens` and the six cache attribution columns
  *   (`cache_expected`, `cache_diverged_at`, `cache_shared_prefix_tokens`, `cache_gap_ms`, `cache_break`,
@@ -78,13 +79,13 @@ async function applyMigrations(pool: Pool, files: string[]): Promise<void> {
 }
 
 async function tableExists(pool: Pool, table: string): Promise<boolean> {
-  const { rows } = await pool.query(`SELECT to_regclass($1) AS oid`, [`public.${table}`]);
+  const { rows } = await pool.query('SELECT to_regclass($1) AS oid', [`public.${table}`]);
   return rows[0].oid !== null;
 }
 
 async function columnsOf(pool: Pool, table: string): Promise<Map<string, { nullable: boolean }>> {
   const { rows } = await pool.query<{ column_name: string; is_nullable: string }>(
-    `SELECT column_name, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+    "SELECT column_name, is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1",
     [table],
   );
   return new Map(rows.map(r => [r.column_name, { nullable: r.is_nullable === 'YES' }]));
@@ -100,7 +101,7 @@ async function enumValues(pool: Pool, typeName: string): Promise<string[] | null
   if (rows.length > 0) {
     return rows.map(r => r.label);
   }
-  const exists = await pool.query(`SELECT 1 FROM pg_type WHERE typname = $1`, [typeName]);
+  const exists = await pool.query('SELECT 1 FROM pg_type WHERE typname = $1', [typeName]);
   return exists.rowCount === 0 ? null : [];
 }
 
@@ -186,17 +187,17 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     for (const table of CHECKPOINT_TABLES) {
       await pool.query(`CREATE TABLE "${table}" (thread_id text NOT NULL)`);
     }
-    await pool.query(`INSERT INTO checkpoints (thread_id) VALUES ('legacy-thread')`);
+    await pool.query("INSERT INTO checkpoints (thread_id) VALUES ('legacy-thread')");
 
     const { rows: userRows } = await pool.query<{ id: string }>(
-      `INSERT INTO users (first_name) VALUES ('Legacy') RETURNING id`,
+      "INSERT INTO users (first_name) VALUES ('Legacy') RETURNING id",
     );
     const userId = userRows[0].id;
 
     const phases = ['registration', 'chat', 'plan_creation', 'session_planning', 'training'] as const;
     for (const phase of phases) {
       await pool.query(
-        `INSERT INTO conversation_turns (user_id, phase, role, content, kind) VALUES ($1, $2, 'user', $3, 'human')`,
+        "INSERT INTO conversation_turns (user_id, phase, role, content, kind) VALUES ($1, $2, 'user', $3, 'human')",
         [userId, phase, `turn:${phase}`],
       );
       await pool.query(
@@ -207,7 +208,7 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     }
     // An agent-era row: mode already set, no phase — must keep its mode.
     await pool.query(
-      `INSERT INTO conversation_turns (user_id, mode, role, content, kind) VALUES ($1, 'workout', 'assistant', 'turn:agent', 'ai')`,
+      "INSERT INTO conversation_turns (user_id, mode, role, content, kind) VALUES ($1, 'workout', 'assistant', 'turn:agent', 'ai')",
       [userId],
     );
     await pool.query(
@@ -250,7 +251,7 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     await applyMigrations(pool, T13B_AND_LATER);
 
     const turns = await pool.query<{ content: string; mode: string }>(
-      `SELECT content, mode::text AS mode FROM conversation_turns WHERE user_id = $1 ORDER BY content`,
+      'SELECT content, mode::text AS mode FROM conversation_turns WHERE user_id = $1 ORDER BY content',
       [userId],
     );
     expect(turns.rows).toEqual([
@@ -283,16 +284,16 @@ describeIfDb('T13b destructive migration (AC-CR1-13b)', () => {
     expect(runs.rows.find(r => r.outcome === 'core_error')!.error_class).toBe('budget');
     expect(runs.rows.filter(r => r.cost_usd !== null).map(r => Number(r.cost_usd))).toEqual([0.0123]);
 
-    const summaryLeft = await pool.query(`SELECT id FROM conversation_turns WHERE id = $1`, [summaryTurnId]);
+    const summaryLeft = await pool.query('SELECT id FROM conversation_turns WHERE id = $1', [summaryTurnId]);
     expect(summaryLeft.rowCount).toBe(0);
     const facts = await pool.query<{ fact_key: string; source_turn_id: string | null }>(
-      `SELECT fact_key, source_turn_id FROM user_facts WHERE user_id = $1`,
+      'SELECT fact_key, source_turn_id FROM user_facts WHERE user_id = $1',
       [userId],
     );
     expect(facts.rows).toEqual([{ fact_key: 'left_knee', source_turn_id: null }]);
 
     const calls = await pool.query(
-      `SELECT model, input_tokens, cache_read_tokens, cache_write_tokens FROM llm_calls WHERE user_id = $1`,
+      'SELECT model, input_tokens, cache_read_tokens, cache_write_tokens FROM llm_calls WHERE user_id = $1',
       [userId],
     );
     expect(calls.rows).toEqual([

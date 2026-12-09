@@ -1,4 +1,4 @@
-import { flagValue } from '../cli-args';
+import { flagValue } from '@evals/lib/cli-args';
 
 describe('AC-CR1-10a — flagValue (shared CLI flag reader)', () => {
   it('returns the value after the flag', () => {

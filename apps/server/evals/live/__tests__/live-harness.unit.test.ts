@@ -9,11 +9,11 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createHttpCoachApi } from '../http-client';
-import { buildReport, formatReportMarkdown, writeReport } from '../report';
-import { runScenario, type RunnerDeps } from '../runner';
-import { anyOf, toolCallWhere } from '../scenarios/shared';
-import type { LiveDb, LiveScenario, RunDetail, SeededRefs, WorldSnapshot, WorldSpec } from '../types';
+import { createHttpCoachApi } from '@evals/live/http-client';
+import { buildReport, formatReportMarkdown, writeReport } from '@evals/live/report';
+import { runScenario, type RunnerDeps } from '@evals/live/runner';
+import { anyOf, toolCallWhere } from '@evals/live/scenarios/shared';
+import type { LiveDb, LiveScenario, RunDetail, SeededRefs, WorldSnapshot, WorldSpec } from '@evals/live/types';
 
 const API_KEY = 'unit-test-key';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -310,7 +310,7 @@ describe('AC-CR1-10a — live harness on a fake server (T10a)', () => {
   beforeEach(async () => {
     backend = new FakeBackend(TURNS);
     const started = await startFakeServer(backend);
-    server = started.server;
+    ({ server } = started);
     const deleted = backend.deletedSessions;
     deps = {
       api: createHttpCoachApi(started.baseUrl, API_KEY),

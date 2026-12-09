@@ -77,8 +77,10 @@ their definition from 2026-12-06 on.
   by `llm_calls.prompt_hashes`. A job's rows carry `llm_calls.job` (`note` | `facts`) and a fresh run id per job
   execution, which has no `conversation_runs` row; a turn's rows have `job` null. Logs are a hint; the table is the
   record. An API attempt the CLI abandons mid-stream and retries under a new message id is an API call too: it gets a
-  row of its own with its input and cache tokens, `output_tokens` null, its message id and no text, and it never fails
-  the turn; the run row's input and cache tokens include it, its output tokens are the result's total (2026-12-06).
+  row of its own with its input and cache tokens, `output_tokens` null, its message id, the tool uses it delivered and
+  no text, and it never fails the turn; the run row's input and cache tokens include it, its output tokens are the
+  result's total (2026-12-06). A tool use it delivered whose tool result arrived was executed: it gets its `tool_call`
+  transcript row before its `tool_result` row, so the arguments of an executed write are always recorded (2026-12-06).
 - **INV-LLM-009**: What the user sent survives the run that failed. The client's message is written to
   `conversation_turns` with its `run_id` before the runtime runs (BR-CONV-024), and a run that ends non-`ok` is written
   to `conversation_runs` with `error_class` and a truncated `error_message` (never a stack, never in an API body,

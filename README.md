@@ -5,7 +5,7 @@ AI-powered personal fitness coach with conversational interface via Telegram.
 ## 📚 Documentation
 
 ### Start Here
-- [Architecture](ARCHITECTURE.md) — System design, tech stack, layering rules
+- [Architecture](docs/ARCHITECTURE.md) — System design, tech stack, layering rules
 - [API Specification](docs/API_SPEC.md) — REST API contracts
 - [Contributing (AI)](docs/CONTRIBUTING_AI.md) — Guide for AI assistants
 

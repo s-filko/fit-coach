@@ -47,10 +47,10 @@ export function connectionOf(fileEnv: Record<string, string>): DbConnection {
     }
   }
   return {
-    host: fileEnv['DB_HOST']!,
+    host: fileEnv['DB_HOST'],
     port: Number(fileEnv['DB_PORT']),
-    user: fileEnv['DB_USER']!,
-    password: fileEnv['DB_PASSWORD']!,
+    user: fileEnv['DB_USER'],
+    password: fileEnv['DB_PASSWORD'],
   };
 }
 

@@ -14,14 +14,20 @@
  * the CLI's synthetic assistant message (`error` set, model `<synthetic>`, no stream events) followed by an error
  * result, as in the runtime's unit tests.
  *
+ * Jobs: a query with `outputFormat` (a session close job) is answered by `answerJobs` — one `StructuredOutput` call
+ * and a success result carrying the answer as `structured_output`; it consumes no scripted turn.
+ *
  * Sessions: a query with `sessionId` creates that session (when `persistSession` is true), one with `resume` must name
  * a stored one (the CLI fails otherwise). `getSessionInfo` answers from the same store, so the runtime's `hasSession`
  * sees what the scripted CLI holds; `forgetSession` simulates a lost session file.
  *
- * No fallbacks: a query with no scripted turn left, a tool the turn does not offer, or a prompt without a session id
+ * No fallbacks: a query with no scripted turn left, a tool the turn does not offer, a turn prompt without a session id
+ * or a job query with no `answerJobs` set
  * throws — the test sees the gap instead of an invented answer. Every query is recorded (options, the prompt as
  * received, the tool calls with their real replies) so tests can assert what the service sent.
  */
+import { randomUUID } from 'node:crypto';
+
 import { type AgentQueryFn, type AgentSessionInfoFn, MCP_TOOL_PREFIX } from '@infra/agent/agent-sdk.runtime';
 
 import { callTool, serverTools } from './mcp-tools';
@@ -131,6 +137,16 @@ export interface QueryRecord {
 /** Output tokens the CLI adds to `result.usage` for an abandoned attempt: an estimate the stream never shows. */
 export const ABANDONED_OUTPUT_ESTIMATE = 7;
 
+/** The structured answer of a job query, from the job's system prompt and its input. */
+export type ScriptedJobAnswer = (job: { systemPrompt: string; input: string }) => unknown;
+
+/** One job query the scripted CLI answered. */
+export interface JobQueryRecord {
+  systemPrompt: string;
+  input: string;
+  output: unknown;
+}
+
 /** The model every scripted API call reports. */
 export const SCRIPTED_MODEL = 'claude-sonnet-5-5';
 
@@ -201,13 +217,20 @@ export interface ScriptedQuery {
   enqueue(turn: ScriptedCall[] | ScriptedTurn): void;
   /** Every query made, in order. */
   readonly queries: QueryRecord[];
+  /**
+   * Sets what every job query (a session close job) answers; kept across `reset`. Without it a job query throws:
+   * there is no default answer.
+   */
+  answerJobs(answer: ScriptedJobAnswer): void;
+  /** Every job query answered, in order. */
+  readonly jobQueries: JobQueryRecord[];
   /** Sessions the scripted CLI holds. */
   readonly sessions: Set<string>;
   /** Simulates a lost session file. */
   forgetSession(id: string): void;
   /** True when every queued turn was consumed. */
   readonly exhausted: boolean;
-  /** Drops the queued turns and the recorded queries (stored sessions stay). */
+  /** Drops the queued turns and the recorded queries and job queries (stored sessions and the job answer stay). */
   reset(): void;
   /** The last query; throws when none was made. */
   last(): QueryRecord;
@@ -224,16 +247,131 @@ function resultUsage(totals: ScriptedUsage): Msg {
   };
 }
 
+/**
+ * The frames of one API call as the SDK streams them with partial messages: `message_start` (snapshot usage), per
+ * content block `content_block_start` / one delta / the `assistant` frame / `content_block_stop`, then `message_delta`
+ * (final usage, `stopReason`) and `message_stop`. `stopReason: null` is an attempt the CLI abandons: no
+ * `message_delta`. The one emitter of call frames, for turns and jobs.
+ */
+function* callFrames(call: {
+  id: string;
+  requestId: string;
+  blocks: Msg[];
+  usage: ReturnType<typeof callUsage>;
+  stopReason: string | null;
+  base: Msg;
+}): Generator<Msg> {
+  const { id, requestId, blocks, usage, stopReason, base } = call;
+  const snapshot = wireUsage(usage, 1);
+  const message = { id, type: 'message', role: 'assistant', model: SCRIPTED_MODEL, stop_reason: null, usage: snapshot };
+  yield { type: 'stream_event', event: { type: 'message_start', message: { ...message, content: [] } }, ...base };
+  for (const [index, block] of blocks.entries()) {
+    const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
+    const delta =
+      block.type === 'tool_use'
+        ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
+        : { type: 'text_delta', text: block.text };
+    yield { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base };
+    yield { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base };
+    yield { type: 'assistant', message: { ...message, content: [block] }, request_id: requestId, ...base };
+    yield { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base };
+  }
+  if (stopReason !== null) {
+    yield {
+      type: 'stream_event',
+      event: {
+        type: 'message_delta',
+        delta: { stop_reason: stopReason, stop_sequence: null },
+        usage: deltaUsage(usage),
+      },
+      ...base,
+    };
+  }
+  yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+}
+
+/** The tool the CLI adds to answer with the `outputFormat` schema (what a job's one call uses). */
+const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
+
 export function createScriptedQuery(): ScriptedQuery {
   const turns: ScriptedTurn[] = [];
   const queries: QueryRecord[] = [];
   const sessions = new Set<string>();
   let messageSeq = 0;
 
+  const jobQueries: JobQueryRecord[] = [];
+  let jobAnswer: ScriptedJobAnswer | null = null;
+
+  /**
+   * A job query (a session close job: `outputFormat`, no session, no tools): init without MCP servers, ONE call that
+   * answers with the `StructuredOutput` tool, a success result whose `structured_output` is that answer. The answer
+   * comes from `answerJobs`; the runtime validates it against the job's own schema, as it does a real answer.
+   */
+  async function* jobStream(options: Record<string, unknown>, prompt: QueryRecord['prompt']): AsyncGenerator<Msg> {
+    if (options.persistSession !== false || options.resume !== undefined || options.sessionId !== undefined) {
+      throw new Error('scripted query: a job query (outputFormat) must not persist or name a session');
+    }
+    if (prompt.kind !== 'string') {
+      throw new Error('scripted query: a job query takes its input as a string prompt');
+    }
+    if (jobAnswer === null) {
+      throw new Error('scripted query: a job query arrived but no job answer is set (answerJobs)');
+    }
+    const systemPrompt = options.systemPrompt as string;
+    const output = jobAnswer({ systemPrompt, input: prompt.text });
+    jobQueries.push({ systemPrompt, input: prompt.text, output });
+    const sessionId = randomUUID();
+    const base = { session_id: sessionId, parent_tool_use_id: null };
+    yield {
+      type: 'system',
+      subtype: 'init',
+      cwd: options.cwd,
+      session_id: sessionId,
+      tools: [STRUCTURED_OUTPUT_TOOL],
+      mcp_servers: [],
+      model: SCRIPTED_MODEL,
+      permissionMode: options.permissionMode,
+      apiKeySource: 'none',
+    };
+    const id = `msg_scripted_${(messageSeq += 1)}`;
+    const usage = callUsage(0);
+    const block = {
+      type: 'tool_use',
+      id: `toolu_scripted_${messageSeq}_1`,
+      name: STRUCTURED_OUTPUT_TOOL,
+      input: output,
+    };
+    yield* callFrames({
+      id,
+      requestId: `req_scripted_${messageSeq}`,
+      blocks: [block],
+      usage,
+      stopReason: 'tool_use',
+      base,
+    });
+    yield {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: '',
+      num_turns: 1,
+      duration_ms: 900,
+      duration_api_ms: 800,
+      total_cost_usd: DEFAULT_COST_USD,
+      usage: resultUsage(usage),
+      session_id: sessionId,
+      structured_output: output,
+    };
+  }
+
   const query = ((params: { prompt: unknown; options?: Record<string, unknown> }) => {
     const options = params.options ?? {};
     return (async function* (): AsyncGenerator<Msg> {
       const prompt = await readPrompt(params.prompt);
+      if (options.outputFormat !== undefined) {
+        yield* jobStream(options, prompt);
+        return;
+      }
       const resume = options.resume as string | undefined;
       const newId = options.sessionId as string | undefined;
       const sessionId = resume ?? newId;
@@ -253,7 +391,7 @@ export function createScriptedQuery(): ScriptedQuery {
         sessions.add(newId);
       }
 
-      // A job runs without an MCP server; a turn's server is read through the shared MCP-layer helper.
+      // A turn without a coach MCP server offers no tools; the server is read through the shared MCP-layer helper.
       const server = (options.mcpServers as Record<string, unknown> | undefined)?.coach;
       const tools = server === undefined ? [] : serverTools(server);
       const allowed = (options.allowedTools as string[] | undefined) ?? [];
@@ -369,59 +507,8 @@ export function createScriptedQuery(): ScriptedQuery {
           ...(text !== '' ? [{ type: 'text', text }] : []),
           ...resolved.map(u => ({ type: 'tool_use', id: u.id, name: u.name, input: u.input })),
         ];
-        const snapshot = wireUsage(usage, 1);
-        yield {
-          type: 'stream_event',
-          event: {
-            type: 'message_start',
-            message: {
-              id,
-              type: 'message',
-              role: 'assistant',
-              model: SCRIPTED_MODEL,
-              content: [],
-              stop_reason: null,
-              usage: snapshot,
-            },
-          },
-          ...base,
-        };
-        for (const [index, block] of blocks.entries()) {
-          const start = block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' };
-          const delta =
-            block.type === 'tool_use'
-              ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }
-              : { type: 'text_delta', text: block.text };
-          yield { type: 'stream_event', event: { type: 'content_block_start', index, content_block: start }, ...base };
-          yield { type: 'stream_event', event: { type: 'content_block_delta', index, delta }, ...base };
-          yield {
-            type: 'assistant',
-            message: {
-              id,
-              type: 'message',
-              role: 'assistant',
-              model: SCRIPTED_MODEL,
-              content: [block],
-              stop_reason: null,
-              usage: snapshot,
-            },
-            request_id: requestId,
-            ...base,
-          };
-          yield { type: 'stream_event', event: { type: 'content_block_stop', index }, ...base };
-        }
-        if (!abandoned) {
-          yield {
-            type: 'stream_event',
-            event: {
-              type: 'message_delta',
-              delta: { stop_reason: resolved.length > 0 ? 'tool_use' : 'end_turn', stop_sequence: null },
-              usage: deltaUsage(usage),
-            },
-            ...base,
-          };
-        }
-        yield { type: 'stream_event', event: { type: 'message_stop' }, ...base };
+        const stopReason = resolved.length > 0 ? 'tool_use' : 'end_turn';
+        yield* callFrames({ id, requestId, blocks, usage, stopReason: abandoned ? null : stopReason, base });
         if (abandoned) {
           record.abandoned.push({
             messageId: id,
@@ -509,9 +596,14 @@ export function createScriptedQuery(): ScriptedQuery {
     get exhausted() {
       return turns.length === 0;
     },
+    answerJobs(answer) {
+      jobAnswer = answer;
+    },
+    jobQueries,
     reset() {
       turns.length = 0;
       queries.length = 0;
+      jobQueries.length = 0;
     },
     last() {
       const q = queries[queries.length - 1];

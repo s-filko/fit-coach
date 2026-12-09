@@ -16,7 +16,9 @@
       "@infra/*": ["infra/*"],
       "@shared/*": ["shared/*"],
       "@main/*": ["main/*"],
-      "@config/*": ["config/*"]
+      "@config/*": ["config/*"],
+      "@evals/*": ["../evals/*"],
+      "@tests/*": ["../tests/*"]
     }
   },
   "include": ["src/**/*", "tests/**/*", "evals/**/*", "drizzle.config.ts"],

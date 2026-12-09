@@ -379,24 +379,18 @@ gone.
   `apps/server/.env.example`. To change it, set `LLM_CALLS_RETENTION_DAYS=<n>` in the
   environment's real `.env.<env>` file (never `.env.example` itself) and redeploy.
 - **`prompt_blobs` ages out too, on the same "keep the row, drop the payload" rule.**
-  It is tempting to treat a blob as one row per distinct prompt version and leave the
-  table alone; that holds only for the one static rules block.
-  Until 2026-09-30 `assemble-context.ts` pushed up to six `SystemMessage`s per call, and
-  per-workout blocks changed on nearly every call. Since `prompt-caching` there is ONE stable
-  `SystemMessage` (hashed by its joined text) and the per-workout context rides in the user
-  message, but that stable message still changes with facts, directives and summaries, and
-  older rows carry the six-blob shape — so blobs are still NOT reusable across calls the way
-  a single static block would be. Leaving them all forever would
-  have moved the bulky, ever-changing context OUT of the column being pruned and INTO a
-  table kept permanently — the opposite of retention. The fix: `llm_calls.prompt_hashes`
-  (every hash a call's request referenced) is written once at record time and is NEVER
-  nulled by the prune, so a blob's liveness stays a join away even after `request`
+  On the agent runtime a blob is one system prompt: the prompts are static per mode and per close job
+  (`AGENT_SYSTEM_PROMPTS`, the episode-note and facts-extraction prompts), so each is stored once and
+  reused by every call that sends it. Older rows from the previous runtime also reference per-call
+  context blobs. `llm_calls.prompt_hashes` (every hash a call referenced) is written once at record
+  time and is NEVER nulled by the prune, so a blob's liveness stays a join away even after `request`
   itself is gone. Once no row whose `request` is still present references a hash any
   more, that blob's `content` is nulled — never the row (`hash`/`created_at` survive,
   so which prompt versions ever existed stays answerable). A blob referenced by both a
   pruned row and a still-live one keeps its content; sharing a hash never costs the live
   row its context. Content that comes back later (identical text hashes to the same key)
-  is restored by the recorder's upsert, not left stuck null. See
+  is restored by the upsert in `storePromptBlob` (`apps/server/src/infra/db/prompt-blobs.ts`),
+  not left stuck null. See
   `apps/server/src/infra/db/scripts/prune-llm-calls.ts`'s header for the full reasoning.
 - **How to run it**: `npm run db:prune-llm-calls` from `apps/server` — dry-run by
   default (counts what each of the two statements would drop, changes nothing); pass
@@ -421,7 +415,7 @@ absence.
 npm run print-transcript -- --run <runId>
 npm run print-transcript -- --session <workoutSessionId>
 npm run print-transcript -- --user <userId> --since <ISO> --until <ISO>
-npm run print-transcript -- --run <runId> --payloads   # + the exact request/response sent
+npm run print-transcript -- --run <runId> --payloads   # + the stored input delta/response of each call
 ```
 
 - **`--run`** prints one run: its `conversation_runs` summary (mode, model, tokens, outcome), then
@@ -447,8 +441,8 @@ npm run print-transcript -- --run <runId> --payloads   # + the exact request/res
   across calls) is printed in full only the FIRST time it appears in the whole invocation; every
   later reference — same call, another call, another run in a session listing — points back to it
   instead of repeating a multi-kilobyte block verbatim.
-- **Off by default** because a run's request can carry the whole conversation history (BR-LLM-011's own
-  measured volume: ~150 KB per run across 2–3 model calls) — without the flag, an `llm_calls` line shows only its model,
+- **Off by default** because a call's payload (its input delta and response) can be long — without the flag, an
+  `llm_calls` line shows only its model,
   latency and error, if any.
 
 ### Which database it reads

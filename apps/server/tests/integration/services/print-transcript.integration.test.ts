@@ -133,7 +133,10 @@ async function seedFailedRun(userId: string): Promise<string> {
   return runId;
 }
 
-/** BR-LLM-011 already-pruned state, seeded directly (not via the prune) — one call whose whole request/response was dropped, one whose request survives but references an already-pruned blob. */
+/**
+ * BR-LLM-011 already-pruned state, seeded directly (not via the prune) — one call whose whole request/response was
+ * dropped, one whose request survives but references an already-pruned blob.
+ */
 async function seedRunWithPrunedPayloads(userId: string): Promise<string> {
   const runId = randomUUID();
   const prunedHash = 'p'.repeat(64);
@@ -175,7 +178,10 @@ async function seedRunWithPrunedPayloads(userId: string): Promise<string> {
   return runId;
 }
 
-/** A pre-INV-LLM-010 row, written directly with seq NULL — no toTurnRows, no recordLlmCall, matching a row from before the migration. */
+/**
+ * A pre-INV-LLM-010 row, written directly with seq NULL — no toTurnRows, no recordLlmCall, matching a row from before
+ * the migration.
+ */
 async function seedPreMigrationRun(userId: string): Promise<string> {
   const runId = randomUUID();
   await db.insert(conversationTurns).values([

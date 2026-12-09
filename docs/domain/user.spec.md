@@ -4,9 +4,9 @@ Domain: User (identified by `id`; an account is (provider, providerUserId) in `u
 > read by id — `GET /api/bot/user/:id` deleted), BR-USER-003 (unknown user id → 404 — superseded by BR-USER-029),
 > BR-USER-006 (language change incl. system-proposed switches — superseded by BR-USER-030).
 > **Specified, not implemented:** the extended registration model (FEAT-0007) — INV-USER-002…009, BR-USER-008,
-> BR-USER-011, BR-USER-013…016, BR-USER-018…028 — is planned behaviour; the schema stores profileStatus
-> `registration` | `complete` only. The current implementation is described by INV-USER-010…012 and
-> BR-USER-029…031 (`docs/BACKLOG.md`: implement or retire, owner).
+> BR-USER-011, BR-USER-013…016, BR-USER-018…028 — is planned behaviour (`docs/BACKLOG.md`: implement or retire,
+> owner); the schema stores profileStatus `registration` | `complete` only. The current implementation is described by
+> INV-USER-010…012 and BR-USER-029…031.
 
 Terms
 	• ProfileStatus (current implementation): `registration` (default) | `complete`; the coach mode is `onboarding` until it is `complete` [BR-CONV-019]

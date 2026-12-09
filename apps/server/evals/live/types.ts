@@ -6,8 +6,8 @@
  * advances, commands — each with assertions on the DB end state and the reply. The real server and the real model
  * answer; nothing is scripted on the coach side.
  */
-import type { CoachMode } from '@domain/conversation/mode';
 import type { EpisodeNoteLists } from '@domain/conversation/episode';
+import type { CoachMode } from '@domain/conversation/mode';
 import type { FactCategory } from '@domain/user/ports';
 
 export type ProfileLanguage = 'en' | 'ru';
@@ -323,6 +323,11 @@ export interface CustomCheck {
   name: string;
   /** null = passed; a string = the failure detail. */
   check: (snapshot: WorldSnapshot, ctx: CheckContext) => string | null;
+  /**
+   * Recorded as an advisory check (D34/D35): shown and counted in the report, never failing the scenario. For a check
+   * that measures a model's sampling rate rather than a function (see `advisory`).
+   */
+  advisory?: true;
 }
 
 export interface DbExpect {

@@ -192,25 +192,20 @@ describe('API Key Authentication Middleware – integration', () => {
   });
 
   describe('Multiple endpoints protection', () => {
+    // Each with a body valid for the endpoint, so the key check (a preHandler, after validation) is what answers.
+    // claude-runtime-r1 T8b: /chat names the sender by telegramId.
     const endpoints = [
-      { method: 'POST' as const, url: '/api/bot/user' },
-      { method: 'POST' as const, url: '/api/bot/chat' },
+      {
+        method: 'POST' as const,
+        url: '/api/bot/user',
+        payload: { provider: 'telegram', providerUserId: `test_${Date.now()}_${Math.random()}` },
+      },
+      { method: 'POST' as const, url: '/api/bot/chat', payload: { telegramId: 4242, message: 'test message' } },
     ];
 
-    endpoints.forEach(({ method, url }) => {
+    endpoints.forEach(({ method, url, payload }) => {
       it(`should protect ${method} ${url} endpoint`, async () => {
-        const res = await app.inject({
-          method,
-          url,
-          // A body valid for the endpoint, so the key check (a preHandler, after validation) is what answers.
-          // claude-runtime-r1 T8b: /chat names the sender by telegramId.
-          payload:
-            method !== 'POST'
-              ? undefined
-              : url === '/api/bot/chat'
-                ? { telegramId: 4242, message: 'test message' }
-                : { provider: 'telegram', providerUserId: `test_${Date.now()}_${Math.random()}` },
-        });
+        const res = await app.inject({ method, url, payload });
 
         // Should require authentication
         expect([401, 403]).toContain(res.statusCode);

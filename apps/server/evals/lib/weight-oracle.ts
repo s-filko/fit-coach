@@ -112,7 +112,7 @@ function capacityOf(set: OracleSet): number {
 /** Every set of the performance is at this load. */
 function loadOf(performance: OraclePerformance): number | null {
   const weights = new Set(performance.sets.map(s => s.weight).filter((w): w is number => w != null));
-  return weights.size === 1 ? [...weights][0]! : null;
+  return weights.size === 1 ? [...weights][0] : null;
 }
 
 /** True when every set reached the rep floor by capacity (BR-TRAINING-041). */
@@ -123,7 +123,7 @@ function cleanAtFloor(performance: OraclePerformance, floor: number): boolean {
 /** First-set reps minus last-set reps, clamped at 0 — the within-performance drop-off. */
 function dropOff(performance: OraclePerformance): number {
   const { sets } = performance;
-  return sets.length < 2 ? 0 : Math.max(0, sets[0]!.reps - sets[sets.length - 1]!.reps);
+  return sets.length < 2 ? 0 : Math.max(0, sets[0].reps - sets[sets.length - 1].reps);
 }
 
 /**
@@ -193,9 +193,7 @@ export function predictNextLoad(input: OracleInput): OracleVerdict {
   const { performances, range, gapDays } = input;
   const step = STEP_BY_EQUIPMENT[input.equipment];
   const recordedLoads = [
-    ...new Set(
-      performances.flatMap(p => p.sets.map(s => s.weight).filter((w): w is number => w != null && w > 0)),
-    ),
+    ...new Set(performances.flatMap(p => p.sets.map(s => s.weight).filter((w): w is number => w != null && w > 0))),
   ].sort((a, b) => a - b);
 
   // BR-TRAINING-036: no reference at all → no number, the coach asks.
@@ -249,7 +247,7 @@ export function predictNextLoad(input: OracleInput): OracleVerdict {
   if (
     twoMostRecent.length === 2 &&
     twoMostRecent.every(p => loadOf(p) === weight) &&
-    twoMostRecent.every(p => capacityOf(p.sets[p.sets.length - 1]!) >= range.top + 2)
+    twoMostRecent.every(p => capacityOf(p.sets[p.sets.length - 1]) >= range.top + 2)
   ) {
     const expected = predict(roundToStep(harder, step));
     return {
@@ -261,7 +259,7 @@ export function predictNextLoad(input: OracleInput): OracleVerdict {
   }
 
   if (atWorkingWeight) {
-    const last = newest.sets[newest.sets.length - 1]!;
+    const last = newest.sets[newest.sets.length - 1];
     const belowByReps = last.reps < range.floor;
     const belowByCapacity = capacityOf(last) < range.floor;
     if (belowByReps && belowByCapacity && last.rpe != null) {
@@ -291,8 +289,8 @@ export function predictNextLoad(input: OracleInput): OracleVerdict {
       const repeated =
         previous != null &&
         loadOf(previous) === weight &&
-        (previous.sets[previous.sets.length - 1]!.reps ?? 0) < range.floor &&
-        previous.sets[previous.sets.length - 1]!.rpe == null;
+        (previous.sets[previous.sets.length - 1].reps ?? 0) < range.floor &&
+        previous.sets[previous.sets.length - 1].rpe == null;
       if (repeated) {
         const expected = predict(roundToStep(easier, step));
         return {
@@ -300,7 +298,8 @@ export function predictNextLoad(input: OracleInput): OracleVerdict {
           expectedKg: expected,
           acceptableKg: [expected],
           holdWithReason: weight,
-          reason: 'below the floor without RPE at the same load twice (BR-TRAINING-043) — step down or hold with a stated reason',
+          reason:
+            'below the floor without RPE at the same load twice (BR-TRAINING-043) — step down or hold with a stated reason',
         };
       }
       return {

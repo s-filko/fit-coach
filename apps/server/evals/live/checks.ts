@@ -69,8 +69,8 @@ export function cyrillicShare(text: string): number | null {
 }
 
 /**
- * Whether a reply is in the profile language: Russian when at least half the letters are Cyrillic (catalog names stay English),
- * English when almost none are.
+ * Whether a reply is in the profile language: Russian when at least half the letters are Cyrillic (catalog names stay
+ * English), English when almost none are.
  */
 export function languageCheck(reply: string, language: string | null): CheckResult {
   const name = `reply in the profile language (${language ?? 'unset'})`;
@@ -127,7 +127,7 @@ export function jargonCheck(reply: string, allowed: readonly RegExp[] = []): Che
 /** Every number tagged as kilograms in a reply (`82.5 kg`, `82,5кг`). */
 export function kgMentions(reply: string): number[] {
   return [...stripMarkup(reply).matchAll(/(\d+(?:[.,]\d+)?)\s*(?:kg|кг)(?![A-Za-z\u0400-\u04FF])/gi)].map(m =>
-    Number(m[1]!.replace(',', '.')),
+    Number(m[1].replace(',', '.')),
   );
 }
 
@@ -206,7 +206,7 @@ export function turnChecks(expect: TurnExpect, reply: string, run: RunDetail | n
     out.push({ ...loadCheck(reply, expect.advice.load), advisory: true });
   }
   const toolNames = run?.toolCalls.map(c => c.name) ?? [];
-  const tools = expect.tools;
+  const { tools } = expect;
   if (tools !== undefined || expect.mode !== undefined) {
     if (run === null) {
       out.push({ name: 'run row stored', passed: false, detail: 'no new conversation_runs row for this message' });
@@ -290,7 +290,7 @@ function factMismatches(row: FactView, expect: FactExpect, ctx: CheckContext, no
     bad.push(`supersedes_id ${row.supersedesId === null ? 'null' : 'set'}`);
   }
   if (expect.textChanged !== undefined && 'ref' in expect) {
-    const changed = row.fact !== ctx.seeded.facts[expect.ref]!.fact;
+    const changed = row.fact !== ctx.seeded.facts[expect.ref].fact;
     if (changed !== expect.textChanged) {
       bad.push(`text ${changed ? 'changed' : 'unchanged'}: "${row.fact}"`);
     }
@@ -493,7 +493,7 @@ export function workoutChecks(snapshot: WorldSnapshot, expect: DbExpect, ctx: Ch
         detail: `expected ${we.sets.length}, found ${w.sets.length}: ${w.sets.map(describeSet).join('; ') || 'none'}`,
       });
     } else {
-      const bad = we.sets.flatMap((want, i) => setMismatches(w.sets[i]!, want).map(m => `#${i + 1}: ${m}`));
+      const bad = we.sets.flatMap((want, i) => setMismatches(w.sets[i], want).map(m => `#${i + 1}: ${m}`));
       out.push(bad.length === 0 ? { name, passed: true } : { name, passed: false, detail: bad.join('; ') });
     }
   }
@@ -566,7 +566,7 @@ export function agentSessionChecks(snapshot: WorldSnapshot, expect: DbExpect): C
   const closed = snapshot.agentSessions.filter(s => s.closedAt !== null);
   if (ae.openMode !== undefined) {
     const name = ae.openMode === null ? 'no open agent session' : `open agent session in ${ae.openMode} mode`;
-    const ok = ae.openMode === null ? open.length === 0 : open.length === 1 && open[0]!.mode === ae.openMode;
+    const ok = ae.openMode === null ? open.length === 0 : open.length === 1 && open[0].mode === ae.openMode;
     out.push(
       ok
         ? { name, passed: true }
@@ -584,7 +584,7 @@ export function agentSessionChecks(snapshot: WorldSnapshot, expect: DbExpect): C
   if (ae.lastClosed !== undefined) {
     const want = ae.lastClosed;
     const name = `last closed agent session: ${want.reason}`;
-    const last = [...closed].sort((a, b) => b.closedAt!.getTime() - a.closedAt!.getTime())[0];
+    const [last] = [...closed].sort((a, b) => b.closedAt!.getTime() - a.closedAt!.getTime());
     if (last === undefined) {
       out.push({ name, passed: false, detail: 'none closed' });
     } else {
@@ -612,9 +612,11 @@ export function dbChecks(snapshot: WorldSnapshot, expect: DbExpect, ctx: CheckCo
     ...planChecks(snapshot, expect),
     ...workoutChecks(snapshot, expect, ctx),
     ...agentSessionChecks(snapshot, expect),
-    ...(expect.custom ?? []).map(c => {
+    ...(expect.custom ?? []).map((c): CheckResult => {
       const detail = c.check(snapshot, ctx);
-      return detail === null ? { name: c.name, passed: true } : { name: c.name, passed: false, detail };
+      const result: CheckResult =
+        detail === null ? { name: c.name, passed: true } : { name: c.name, passed: false, detail };
+      return c.advisory === true ? { ...result, advisory: true } : result;
     }),
   ];
 }

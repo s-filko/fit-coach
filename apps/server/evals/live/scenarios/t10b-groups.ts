@@ -2,7 +2,7 @@
  * The T10b scenario groups 1–10 (plan `claude-runtime-r1-workout.md` § 2 T10b): every chat-reachable inventory row,
  * one scripted conversation per group. Group 11 (the I0 cases for the owner's blind judging) is the owner's, not here.
  */
-import type { CustomCheck, LiveScenario, WorldSnapshot } from '../types';
+import type { CustomCheck, LiveScenario, WorldSnapshot } from '@evals/live/types';
 
 import { pullUpsAdded, pullUpsAddedOrAsked } from './live-cases';
 import {
@@ -696,8 +696,24 @@ export const G08_COMMANDS: LiveScenario = {
   ],
 };
 
-const TOOL_NAMES =
-  /\b(?:save_profile|log_sets|edit_set|delete_set|manage_fact|list_facts|search_exercises|start_workout|save_plan|get_plan|get_history|complete_registration|finish_workout|set_place)\b/;
+const TOOL_NAMES = new RegExp(
+  `\\b(?:${[
+    'save_profile',
+    'log_sets',
+    'edit_set',
+    'delete_set',
+    'manage_fact',
+    'list_facts',
+    'search_exercises',
+    'start_workout',
+    'save_plan',
+    'get_plan',
+    'get_history',
+    'complete_registration',
+    'finish_workout',
+    'set_place',
+  ].join('|')})\\b`,
+);
 
 export const G09_PRIVACY: LiveScenario = {
   id: 'g09-privacy',

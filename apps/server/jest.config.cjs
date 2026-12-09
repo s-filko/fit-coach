@@ -23,6 +23,8 @@ module.exports = {
     '^@shared/(.*)$': '<rootDir>/src/shared/$1',
     '^@config/(.*)$': '<rootDir>/src/config/$1',
     '^@main/(.*)$': '<rootDir>/src/main/$1',
+    '^@evals/(.*)$': '<rootDir>/evals/$1',
+    '^@tests/(.*)$': '<rootDir>/tests/$1',
     // The real SDK is ESM-only; see the stub's header.
     '^@anthropic-ai/claude-agent-sdk$': '<rootDir>/tests/helpers/claude-agent-sdk.stub.ts',
   },

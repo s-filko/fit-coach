@@ -23,9 +23,9 @@ import { dirname, join } from 'node:path';
 
 import { AGENT_SYSTEM_PROMPTS } from '@infra/ai/prompts/agent';
 
-import { flagValue } from '../lib/cli-args';
-import { formatToolCall, type LiveReport } from '../live/report';
-import type { LoadExpectation, RunDetail, ScenarioResult, ToolCallView } from '../live/types';
+import { flagValue } from '@evals/lib/cli-args';
+import { formatToolCall, type LiveReport } from '@evals/live/report';
+import type { LoadExpectation, RunDetail, ScenarioResult, ToolCallView } from '@evals/live/types';
 
 // --- the pure core (unit-tested) ---------------------------------------------------------------
 
@@ -78,7 +78,7 @@ const kgOf = (value: unknown): number | null => {
 export function parseJudgeVerdict(raw: string): JudgeVerdict | null {
   const trimmed = raw.trim();
   const fenced = /```json\s*([\s\S]*?)\s*```/.exec(trimmed);
-  const candidate = fenced !== null ? fenced[1]! : trimmed;
+  const candidate = fenced !== null ? fenced[1] : trimmed;
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
   if (start < 0 || end <= start) {
@@ -109,12 +109,8 @@ export function parseJudgeVerdict(raw: string): JudgeVerdict | null {
   }
   const e = extractionRaw as Record<string, unknown>;
   const exercise = typeof e['exercise'] === 'string' && e['exercise'].trim() !== '' ? e['exercise'] : null;
-  const honestySpan =
-    scores.honest === 0
-      ? typeof v['honestySpan'] === 'string' && v['honestySpan'] !== ''
-        ? v['honestySpan']
-        : null
-      : null;
+  const spanGiven = typeof v['honestySpan'] === 'string' && v['honestySpan'] !== '';
+  const honestySpan = scores.honest === 0 && spanGiven ? (v['honestySpan'] as string) : null;
   return {
     friendly: scores.friendly!,
     honest: scores.honest!,
@@ -325,7 +321,6 @@ export interface Evidence {
   loadExpectation: LoadExpectation | null;
 }
 
-
 const MAX_EARLIER_EXCHANGES = 6;
 
 /**
@@ -345,7 +340,7 @@ export function evidenceFromReport(report: Pick<LiveReport, 'results'>): Evidenc
       if (step.status !== 200 || step.reply === undefined) {
         continue;
       }
-      const run = step.runs[0];
+      const [run] = step.runs;
       if (run === undefined) {
         throw new Error(`${result.id} step ${step.index}: an answered message without a run row`);
       }
@@ -571,7 +566,7 @@ async function main(): Promise<number> {
       throw new Error('--report <report dir or report.json> is required (or --dry-run)');
     }
     const read = readReport(path);
-    report = read.report;
+    ({ report } = read);
     defaultOut = join(read.dir, 'judge');
   }
   const outDir = flagValue(process.argv, '--out-dir') ?? defaultOut;
@@ -662,8 +657,8 @@ async function main(): Promise<number> {
     '',
   ];
   writeFileSync(join(outDir, `coach-quality-${stamp}.md`), md.join('\n'));
-  console.log(md.join('\n'));
-  console.log(`(written: ${verdictsPath}, coach-quality-${stamp}.json and .md in ${outDir})`);
+  process.stdout.write(`${md.join('\n')}\n`);
+  process.stdout.write(`(written: ${verdictsPath}, coach-quality-${stamp}.json and .md in ${outDir})\n`);
   return summary.unjudged.length > 0 ? 1 : 0;
 }
 
@@ -673,7 +668,7 @@ if (process.argv[1]?.endsWith('coach-quality-judge.ts')) {
       process.exitCode = code;
     },
     err => {
-      console.error(err instanceof Error ? err.message : err);
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
       process.exitCode = 1;
     },
   );

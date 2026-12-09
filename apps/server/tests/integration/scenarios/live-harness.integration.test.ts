@@ -36,7 +36,7 @@ import { contextIncludes, toolCallWhere } from '../../../evals/live/scenarios/sh
 import type { LiveScenario, WorldSpec } from '../../../evals/live/types';
 import { scriptedSdk } from '../../helpers/scripted-sdk-module';
 import { generateTelegramId } from '../../shared/test-factories';
-import { BENCH_ID, PULL_UPS_ID } from './agent/coach-turn-harness';
+import { BENCH_ID, PULL_UPS_ID, scriptedCloseJobAnswer } from './agent/coach-turn-harness';
 
 jest.mock('@anthropic-ai/claude-agent-sdk', () =>
   jest.requireActual('../../helpers/scripted-sdk-module').scriptedSdkModule(),
@@ -166,6 +166,7 @@ describe('AC-CR1-10a — live harness against the real server, scripted model (T
     await app.close();
   });
 
+  beforeAll(() => scriptedSdk().answerJobs(scriptedCloseJobAnswer));
   beforeEach(() => scriptedSdk().reset());
 
   it('plays a workout through the real server: seeding, tools, stale close by advance, a past-workout add, a lost session', async () => {
@@ -225,6 +226,8 @@ describe('AC-CR1-10a — live harness against the real server, scripted model (T
             tools: { must: ['log_sets'], mustNot: ['edit_set'] },
             reply: { mustMatch: [/80/] },
             db: {
+              // The coach session closed as mode_change; its close jobs were answered by the scripted CLI.
+              agentSessions: { lastClosed: { reason: 'mode_change', note: true, jobsFailed: false } },
               workout: { status: 'in_progress', sets: [{ exercise: BENCH, weight: 80, reps: 8, kind: 'working' }] },
               custom: [
                 toolCallWhere('log_sets args carry the set', 'log_sets', c =>
@@ -257,7 +260,12 @@ describe('AC-CR1-10a — live harness against the real server, scripted model (T
         {
           kind: 'say',
           text: 'Hi again.',
-          expect: { mode: 'coach', db: { agentSessions: { openMode: 'coach', lastClosed: { reason: 'missing' } } } },
+          expect: {
+            mode: 'coach',
+            db: {
+              agentSessions: { openMode: 'coach', lastClosed: { reason: 'missing', note: true, jobsFailed: false } },
+            },
+          },
         },
         {
           kind: 'check',

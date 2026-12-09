@@ -9,8 +9,8 @@ import {
   leakChecks,
   loadCheck,
   replyChecks,
-} from '../checks';
-import type { CheckContext, FactView, SetView, WorldSnapshot } from '../types';
+} from '@evals/live/checks';
+import type { CheckContext, FactView, SetView, WorldSnapshot } from '@evals/live/types';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 const DAY = 86_400_000;

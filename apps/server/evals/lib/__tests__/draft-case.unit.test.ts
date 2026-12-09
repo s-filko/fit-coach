@@ -1,5 +1,5 @@
-import { buildDraftCase } from '../draft-case';
-import type { ExportedRun } from '../export-query';
+import { buildDraftCase } from '@evals/lib/draft-case';
+import type { ExportedRun } from '@evals/lib/export-query';
 
 const RUN_UUID = '3f2a1b8c-9d4e-4f5a-8b6c-1d2e3f4a5b6c';
 const RAW_USER_ID = '11111111-2222-4333-8444-555555555555';

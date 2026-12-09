@@ -24,6 +24,7 @@ import { AgentSessionService } from '@infra/agent/agent-session.service';
 import { CoachTurnService } from '@infra/agent/coach-turn.service';
 import { AgentSessionCloseJobs } from '@infra/agent/jobs/session-close-jobs';
 import { EPISODE_NOTE_PROMPT } from '@infra/ai/prompts/agent/episode-note';
+import { FACTS_EXTRACTION_PROMPT } from '@infra/ai/prompts/agent/facts-extraction';
 import { DrizzleConversationRunService } from '@infra/conversation/drizzle-conversation-run.service';
 import { DrizzleTranscriptService } from '@infra/conversation/drizzle-transcript.service';
 import { db } from '@infra/db/drizzle';
@@ -73,6 +74,20 @@ export const SCRIPTED_NOTE: EpisodeNoteLists = {
   openItems: [],
 };
 
+/**
+ * The close jobs' scripted answer, by the job's system prompt: the note job returns `SCRIPTED_NOTE`, the facts job no
+ * operations. A job with another prompt throws. Shared by this harness and the scripted SDK (`answerJobs`).
+ */
+export function scriptedCloseJobAnswer(job: { systemPrompt: string }): unknown {
+  if (job.systemPrompt === EPISODE_NOTE_PROMPT) {
+    return SCRIPTED_NOTE;
+  }
+  if (job.systemPrompt === FACTS_EXTRACTION_PROMPT) {
+    return { operations: [] };
+  }
+  throw new Error(`scripted close job: unknown job prompt "${job.systemPrompt.slice(0, 60)}"`);
+}
+
 export interface CoachTurnHarness {
   service: CoachTurnService;
   fake: ScriptedQuery;
@@ -107,9 +122,9 @@ export function buildCoachTurnHarness(opts: { jobAnswer?: (job: RecordedJob) => 
   });
   const agentSessionRepo = new AgentSessionRepository();
   const userFacts = new UserFactsRepository();
-  const defaultAnswer = (job: RecordedJob): unknown =>
-    job.systemPrompt === EPISODE_NOTE_PROMPT ? SCRIPTED_NOTE : { operations: [] };
-  const { runner, jobs } = fakeJobRunner(job => (opts.jobAnswer ?? defaultAnswer)(job as unknown as RecordedJob));
+  const { runner, jobs } = fakeJobRunner(job =>
+    (opts.jobAnswer ?? scriptedCloseJobAnswer)(job as unknown as RecordedJob),
+  );
   const closeJobs = new AgentSessionCloseJobs({
     jobs: runner,
     sessions: agentSessionRepo,

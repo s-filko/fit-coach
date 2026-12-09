@@ -94,7 +94,8 @@ _Generated 2026-12-06 from docs/superpowers/plans/ + git. Never hand-edit; regen
 1. Finish `claude-runtime-r1-workout`: green live run, close-out review, `Status: done`, merge into
    `dev`, deploy to dev (owner order 2026-12-06: dev only, `main`/prod untouched).
 2. Owner tests behaviour on dev (`@MyFitAiCoachDevBot`).
-3. Owner decisions listed below; then the open bugs in `BUGS.md` that the SDK runtime did not remove.
+3. The owner decision under § Blocked / waiting on owner; then the open bugs in `BUGS.md` that the SDK runtime did
+   not remove.
 
 ## Blocked / waiting on owner
 

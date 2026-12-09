@@ -7,8 +7,7 @@
  * code — the app itself computes no prediction since coach-simplification-i1
  * deleted the load engine (2026-10-04).
  */
-import type { OracleInput, OraclePerformance, OracleSet } from '../weight-oracle';
-import { predictNextLoad } from '../weight-oracle';
+import { type OracleInput, type OraclePerformance, type OracleSet, predictNextLoad } from '@evals/lib/weight-oracle';
 
 const RANGE_8_10 = { floor: 8, top: 10 };
 
@@ -70,10 +69,7 @@ describe('predictNextLoad — the six seeded n-load patterns', () => {
 
   it('(4) a 3-week break → the return ladder: one step down, the ~10 % lighter alternative also acceptable (BR-TRAINING-038, owner-unconfirmed)', () => {
     const verdict = predictNextLoad({
-      performances: perfs(
-        perf(set(9, 100), set(9, 100), set(9, 100)),
-        perf(set(8, 97.5), set(8, 97.5), set(8, 97.5)),
-      ),
+      performances: perfs(perf(set(9, 100), set(9, 100), set(9, 100)), perf(set(8, 97.5), set(8, 97.5), set(8, 97.5))),
       range: RANGE_8_10,
       equipment: 'barbell',
       gapDays: 21,
@@ -85,10 +81,7 @@ describe('predictNextLoad — the six seeded n-load patterns', () => {
 
   it('(5) an uneven drop-off counts neither for growth nor for a step down → hold (BR-TRAINING-043)', () => {
     const verdict = predictNextLoad({
-      performances: perfs(
-        perf(set(10, 80), set(10, 80), set(4, 80)),
-        perf(set(10, 80), set(10, 80), set(10, 80)),
-      ),
+      performances: perfs(perf(set(10, 80), set(10, 80), set(4, 80)), perf(set(10, 80), set(10, 80), set(10, 80))),
       range: RANGE_8_10,
       equipment: 'barbell',
       gapDays: 2,
@@ -122,10 +115,7 @@ describe('predictNextLoad — rule details', () => {
 
   it('below the floor without RPE → hold and ask, never a step down on the first occurrence (BR-TRAINING-043)', () => {
     const verdict = predictNextLoad({
-      performances: perfs(
-        perf(set(6, 80), set(6, 80), set(6, 80)),
-        perf(set(8, 80), set(8, 80), set(8, 80)),
-      ),
+      performances: perfs(perf(set(6, 80), set(6, 80), set(6, 80)), perf(set(8, 80), set(8, 80), set(8, 80))),
       range: RANGE_8_10,
       equipment: 'barbell',
       gapDays: 2,
@@ -136,10 +126,7 @@ describe('predictNextLoad — rule details', () => {
 
   it('the same below-floor-without-RPE at the same load in the NEXT performance → one step down (BR-TRAINING-043)', () => {
     const verdict = predictNextLoad({
-      performances: perfs(
-        perf(set(6, 80), set(6, 80), set(6, 80)),
-        perf(set(6, 80), set(6, 80), set(6, 80)),
-      ),
+      performances: perfs(perf(set(6, 80), set(6, 80), set(6, 80)), perf(set(6, 80), set(6, 80), set(6, 80))),
       range: RANGE_8_10,
       equipment: 'barbell',
       gapDays: 2,

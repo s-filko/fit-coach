@@ -17,11 +17,9 @@ import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { flagValue } from '../lib/cli-args';
+import { flagValue } from '@evals/lib/cli-args';
 
-import { buildReport, formatReportMarkdown, writeReport } from './report';
-import { runScenario } from './runner';
-import { LIVE_SCENARIOS, selectScenarios } from './scenarios';
+import { createHttpCoachApi } from './http-client';
 import {
   assertLiveTestDatabase,
   connectionOf,
@@ -29,7 +27,11 @@ import {
   prepareLiveDatabase,
   seedScriptEnv,
 } from './prepare-db';
+import { buildReport, formatReportMarkdown, writeReport } from './report';
+import { runScenario } from './runner';
+import { LIVE_SCENARIOS, selectScenarios } from './scenarios';
 import {
+  type AgentSettings,
   buildServerEnv,
   freePort,
   inheritedEnv,
@@ -37,10 +39,8 @@ import {
   readToken,
   schemaDefault,
   startServer,
-  type AgentSettings,
 } from './server-process';
 import { createSessionFiles } from './session-files';
-import { createHttpCoachApi } from './http-client';
 import type { ScenarioResult } from './types';
 
 type AgentSettingKey = 'COACH_AGENT_MODEL' | 'COACH_AGENT_EFFORT' | 'COACH_AGENT_MAX_TURNS' | 'COACH_AGENT_JOB_MODEL';
@@ -55,7 +55,7 @@ function agentSetting(name: string, key: AgentSettingKey): string {
 }
 
 const log = (line: string): void => {
-  console.log(`[live] ${line}`);
+  process.stdout.write(`[live] ${line}\n`);
 };
 
 /**
@@ -90,7 +90,7 @@ async function main(): Promise<number> {
 
   if (process.argv.includes('--list')) {
     for (const s of scenarios) {
-      console.log(`${s.id}${s.smoke ? ' [smoke]' : ''} — ${s.source} — ${s.inventory.join(', ')}`);
+      process.stdout.write(`${s.id}${s.smoke ? ' [smoke]' : ''} — ${s.source} — ${s.inventory.join(', ')}\n`);
     }
     return 0;
   }
@@ -190,7 +190,7 @@ async function main(): Promise<number> {
   );
   writeReport(reportDir, report);
   await pool.end();
-  console.log(formatReportMarkdown(report));
+  process.stdout.write(`${formatReportMarkdown(report)}\n`);
   log(`written: ${join(reportDir, 'report.md')}`);
   return results.every(r => r.passed) ? 0 : 1;
 }
@@ -200,7 +200,7 @@ main().then(
     process.exitCode = code;
   },
   err => {
-    console.error(err instanceof Error ? err.message : err);
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
     process.exitCode = 1;
   },
 );

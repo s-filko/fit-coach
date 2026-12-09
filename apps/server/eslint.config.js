@@ -202,6 +202,16 @@ export default tseslint.config(
             'pattern': '@shared/**',
             'group': 'internal',
             'position': 'before'
+          },
+          {
+            'pattern': '@evals/**',
+            'group': 'internal',
+            'position': 'before'
+          },
+          {
+            'pattern': '@tests/**',
+            'group': 'internal',
+            'position': 'before'
           }
         ],
         'pathGroupsExcludedImportTypes': ['builtin'],

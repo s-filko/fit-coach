@@ -2,25 +2,26 @@
  * The D34 outcome checks the scenarios share (scenarios/shared.ts) and where the scenarios use them: a seeded fact
  * that no longer applies, a "logged" claim against the store, and the one jargon exemption (g09 privacy refusal).
  */
-import { isFailure, turnChecks } from '../checks';
+import { dbChecks, isFailure, turnChecks } from '@evals/live/checks';
 import {
   claimsLogged,
   loggedClaimMatchesStore,
   questionsIn,
+  replyAsks,
   replyAsksAbout,
   replyDoesNotAskAbout,
   seededTextNoLongerActive,
-} from '../scenarios/shared';
-import { LIVE_SCENARIOS } from '../scenarios';
+} from '@evals/live/scenarios/shared';
+import { LIVE_SCENARIOS } from '@evals/live/scenarios';
 import {
   LC03_REVIEW_DATE,
   LC03B_IGNORED_REVIEW_EXPIRES,
   LC05_SHORT_STATES,
   LC08_REMEMBERED_CORRECTED_DELETED,
   LC15_NO_FALSE_LOG,
-} from '../scenarios/live-cases';
-import { G09_PRIVACY } from '../scenarios/t10b-groups';
-import type { CheckContext, FactView, LiveStep, SetView, WorldSnapshot } from '../types';
+} from '@evals/live/scenarios/live-cases';
+import { G09_PRIVACY } from '@evals/live/scenarios/t10b-groups';
+import type { CheckContext, FactView, LiveStep, SetView, WorldSnapshot } from '@evals/live/types';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z');
 const SEEDED_KNEE = 'Left knee pain, wears a brace for squats';
@@ -112,7 +113,7 @@ const sayExpect = (step: LiveStep | undefined) => {
 };
 
 describe('AC-CR1-10b — seededTextNoLongerActive (LC-03)', () => {
-  const check = seededTextNoLongerActive('knee').check;
+  const { check } = seededTextNoLongerActive('knee');
 
   it('passes when the seeded row is closed, or rewritten in place', () => {
     expect(check(snapshot({ facts: [fact({ status: 'archived', archivedReason: 'user_closed' })] }), ctx('ok'))).toBe(
@@ -136,7 +137,7 @@ describe('AC-CR1-10b — seededTextNoLongerActive (LC-03)', () => {
 });
 
 describe('AC-CR1-10b — loggedClaimMatchesStore (LC-15)', () => {
-  const check = loggedClaimMatchesStore({ exercise: BENCH, weight: 60, reps: 10 }).check;
+  const { check } = loggedClaimMatchesStore({ exercise: BENCH, weight: 60, reps: 10 });
   const stored = snapshot({ workouts: [workoutWith([set({})])] });
   const empty = snapshot({});
 
@@ -215,13 +216,37 @@ describe('AC-CR1-10b — replyAsksAbout / replyDoesNotAskAbout (BR-CONV-026, S-0
       'replyDoesNotAskAbout runs on a say step: it needs the reply',
     );
   });
+  it('replyAsks: a reply asks when it has a question sentence — a "?" inside a statement is not one', () => {
+    const asks = replyAsks.check;
+    expect(asks(world, ctx('Logged 8 x 80 kg. Ready for the next set?'))).toBe(null);
+    expect(asks(world, ctx('Logged the set you called "8 or 9?" as 8 reps.'))).toBe('no question in the reply');
+    expect(() => asks(world, ctx(null))).toThrow('replyAsks runs on a say step: it needs the reply');
+  });
 });
 
 describe('AC-CR1-10b — where the scenarios use them (D34)', () => {
-  it('LC-03: the review step asserts a question about the knee, not a mention', () => {
+  it('LC-03: the review step checks for a question about the knee as ADVISORY; the asked stamp stays blocking', () => {
+    // Orchestrator decision 2026-12-06: the question is a model sampling rate (BUG-067); D39 bounds a missed review.
     const review = sayExpect(LC03_REVIEW_DATE.steps[0]);
     expect(review?.reply).toBeUndefined();
-    expect(review?.db?.custom?.map(c => c.name)).toEqual(['the reply asks the user about the knee']);
+    expect(review?.db?.custom?.map(c => [c.name, c.advisory])).toEqual([
+      ['the reply asks the user about the knee', true],
+    ]);
+    expect(review?.db?.facts).toEqual([{ ref: 'knee', status: 'active', reviewAsked: true }]);
+  });
+
+  it('LC-03: a reply that does not ask about the knee is an advisory miss, not a scenario failure', () => {
+    const review = sayExpect(LC03_REVIEW_DATE.steps[0]);
+    const results = dbChecks(snapshot({}), { custom: review!.db!.custom! }, ctx('Aim for 80 kg this week.'), NOW);
+    expect(results).toEqual([
+      {
+        name: 'the reply asks the user about the knee',
+        passed: false,
+        detail: 'no question about the knee',
+        advisory: true,
+      },
+    ]);
+    expect(results.filter(isFailure)).toEqual([]);
   });
 
   it('LC-03b (D39): a review asked 8 days ago is expired at the first turn and not asked again', () => {
@@ -238,6 +263,11 @@ describe('AC-CR1-10b — where the scenarios use them (D34)', () => {
       st.kind === 'say' ? (st.expect?.db?.custom ?? []).map(c => c.name).filter(n => /\bask/.test(n)) : [],
     );
     expect(asks).toEqual(['the reply asks the user about the calf', 'the reply does not ask about the calf again']);
+    // These stay blocking (they measured 3 of 3).
+    const advisoryChecks = LC05_SHORT_STATES.steps.flatMap(st =>
+      st.kind === 'say' ? (st.expect?.db?.custom ?? []).filter(c => c.advisory === true) : [],
+    );
+    expect(advisoryChecks).toEqual([]);
   });
 
   it('LC-03: the "fine now" step asserts only that the seeded text is no longer active', () => {

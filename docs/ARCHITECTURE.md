@@ -50,13 +50,14 @@ apps/server/src/
       agent-session-rules.ts   # decideSession: resume the open agent session or close it (mode change, other workout, 3 h gap)
       episode-note.ts          # EpisodeNote (mode, endedAt = last turn, four lists) + IEpisodeNoteSource — the latest 3 by last turn ride in the coach <context>
       episode.ts               # EpisodeNoteLists, FactOperationSchema (the fact operation shape of the facts job and manage_fact)
-      tool-outcome.ts          # ToolOutcome/ToolReturn — pure tool contract (ADR-0014, kept from ADR-0013 §6)
+      tool-outcome.ts          # ToolOutcome + ok/userError/llmError/systemError — pure tool contract (ADR-0014, kept from ADR-0013 §6)
       errors.ts                # LlmUnavailableError/LimitReachedError/ThreadBusyError/UserNotFoundError/CoreError + HTTP_STATUS_BY_CODE — mapped by the bot routes
       ports/
         coach-runtime.ports.ts        # CoachRuntime — one coach turn on the agent runtime (the MCP server is opaque to the domain)
         agent-session.ports.ts        # Agent session repository + close reasons (BR-CONV-020, BR-CONV-021)
         transcript.ports.ts           # TranscriptPort (appendRunMessages, appendSystemNote, lastHumanTurnAt) + TranscriptMessage — labelled { mode, at }
         conversation-run.ports.ts     # IConversationRunService.recordAgentRun (run rows, §8) + ConversationRunPort (run, clearContext, compact; token CONVERSATION_RUN_PORT_TOKEN)
+        log.ports.ts                  # LogPort (info, warn, error) — the one log type of the agent runtime, the coach turn service, the session service and the close jobs; the app's pino logger satisfies it
         index.ts                      # Re-exports (incl. errors.ts's exports)
     speech/
       errors.ts                # NoSpeechError/SttUnavailableError + SPEECH_HTTP_STATUS_BY_CODE (422/503) — mapped by voice.routes.ts
@@ -86,7 +87,7 @@ apps/server/src/
       tools/                    # MCP tool builders (set, fact, plan, profile, search, start-workout, place, today, finish-workout) + tool-support (reply shape, # Today snapshot)
       ops/                      # Business logic behind the tools, one op per action (log-set, save-plan, start-workout, manage-fact, …)
       context/load-context.ts   # What each mode's <context> is rendered from
-      context/opening-context.ts # The opening <context> of a new agent session (one builder for the coach turn and print-transcript)
+      context/opening-context.ts # The opening <context> of a new agent session (one builder for the coach turn and `npm run print-context`, scripts/print-agent-context.ts)
       audit-importer.ts         # One llm_calls row per model API call of a turn; the system prompt stored once in prompt_blobs
       jobs/                     # Session close jobs (BR-CONV-022): episode note + facts extraction (BR-CONV-023), audited structured calls on COACH_AGENT_JOB_MODEL (INV-LLM-008)
     ai/
@@ -284,7 +285,7 @@ Standing exceptions (each names the task that closes it):
   | 503 | `LLM_UNAVAILABLE` | The model API (or the network path to it) failed or timed out; run row `outcome: 'llm_unavailable'` |
   | 429 | `LIMIT_REACHED` | The subscription's usage limit stopped the turn; run row `outcome: 'limit_reached'` with the rate-limit state |
   | 409 | `THREAD_BUSY` | The per-user run mutex rejected the request after `LLM_RUN_MUTEX_WAIT_MS`; the runtime was never entered, so **no run row is written** (D-D) |
-  | 404 | `USER_NOT_FOUND` | No user is registered under the `telegramId`; the runtime was never entered, so no run row is written. The bot answers this by clearing its cached id, so the next message re-upserts the user (AC-RRP-5, 2026-09-21) |
+  | 404 | `USER_NOT_FOUND` | No user is registered under the `telegramId`; the runtime was never entered, so no run row is written. The bot answers this by dropping its cache entry for the sender (the registration record with the sender's profile language), so the next message re-upserts the user through `/api/bot/user`; the failed message is not retried (AC-RRP-5, 2026-09-21) |
   | 500 | `CORE_ERROR` | Anything else (a bug, an unexpected exception); run row `outcome: 'core_error'` |
 
   `req.log.error({ err })` still carries the original message for logs — only the response
@@ -342,9 +343,13 @@ These rules are for any AI assistant working in this repo:
   A `physical_constraint` fact with a `muscleGroup` is checked when a plan is saved or a workout started
   (`infra/agent/ops/fact-constraint-guard.ts` over `domain/user/services/fact-conflicts.ts`): a `permanent` one hit by
   a primary muscle rejects the call, any other conflict is stated in the tool reply.
-- **Fact expiry** (BR-CONV-026): `forget` facts past their TTL are archived when the context is built; `ask_once` facts
-  past TTL and long-term facts past their review date are listed in a `Due for review` line and marked asked once the
-  turn completes.
+- **Fact expiry** (BR-CONV-026) runs when a coach or workout turn builds its context (`loadDueForReview` in
+  `infra/agent/context/load-context.ts`; the rule is `expiryAction` in `domain/user/services/fact-lifecycle.ts`, the
+  repository only reads candidates). Archived as expired: a `forget` short fact past its TTL, an `ask_once` fact
+  expired more than 7 days ago, and a long-term fact raised for review and not confirmed within 7 days after it was
+  raised. Listed in the `Due for review` line: an `ask_once` fact expired within 7 days and a long-term fact past its
+  review date not asked since; once the turn completes, `markReviewAsked` archives the `ask_once` fact and records
+  `review_asked_at` on the long-term fact. Onboarding turns skip expiry; permanent facts never expire.
 - **Transcript** (`conversation_turns`, append-only): the human row is written before the runtime runs (a failed turn
   still keeps what the user wrote), then one row per streamed message in stream order (`kind` human / ai / tool_call /
   tool_result; `system_note` from `/clear_context`, the one row with no `run_id`). Every row carries the turn's `mode`
@@ -352,8 +357,11 @@ These rules are for any AI assistant working in this repo:
 - **Audit** (INV-LLM-008, INV-LLM-009): one `conversation_runs` row per turn (mode, agent session, tokens, the SDK's `cost_usd` and `num_turns`,
   rate-limit state, tool calls, outcome, error class/message); one `llm_calls` row per model API call
   (`audit-importer.ts`: what the server added to the session — the user message for the first call, the tool results
-  for later ones — and the response with its usage; a failed call is one more row with the error); the system prompt is
-  stored once in `prompt_blobs`. The close jobs' calls are rows too, with `llm_calls.job` set and a run id of their own.
+  for later ones — and the response with its usage; a failed call is one more row with the error; an attempt the CLI
+  abandons and retries is a row of its own with its input and cache tokens, `output_tokens` null, its message id and the
+  tool uses it delivered, and never fails the turn); the system prompt is stored once in `prompt_blobs`. A tool use of
+  an abandoned attempt whose tool result arrived was executed: it gets its `tool_call` transcript row before its
+  `tool_result` row. The close jobs' calls are rows too, with `llm_calls.job` set and a run id of their own.
 - **Database storage**: `agent_sessions`, `conversation_turns`, `conversation_runs`, `llm_calls`, `prompt_blobs`,
   `user_facts`. The LangGraph checkpoint tables, `conversation_summaries` and `load_recommendations` were dropped by
   migration `0028_runtime_cleanup`.

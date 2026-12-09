@@ -74,7 +74,12 @@ const RECENT: NamedWorkoutSeed[] = [
 
 describe('training exercise history (BUG-030, AC-EH-1/2/3)', () => {
   // One wiring for the whole file; the repositories are stateless, so building it at describe time is safe.
-  const { service: trainingService, userRepo, exerciseRepo, sessionRepo } = buildRealTrainingService({ now: wallClock });
+  const {
+    service: trainingService,
+    userRepo,
+    exerciseRepo,
+    sessionRepo,
+  } = buildRealTrainingService({ now: wallClock });
   /** The user has no facts: only the history and the today blocks are under test. */
   const NO_FACTS = { getForPrompt: async () => [] } as unknown as IUserFactsService;
   let userId: string;

@@ -2,7 +2,6 @@
  * claude-runtime-r1 T6b (AC-CR1-6b, D23): the opening context of each mode and the turn context. FI: CHAT-01/04/05,
  * SPL-01, WRK-14, FACT-05, LANG-04, MEM-02.
  */
-import type { CoachContextData } from '@infra/agent/context/load-context';
 import type { TrainingFactsData } from '@infra/ai/prompts/blocks';
 
 import type { EpisodeNoteLists } from '@domain/conversation/episode';
@@ -10,7 +9,7 @@ import type { WorkoutPlan, WorkoutSessionWithDetails } from '@domain/training/ty
 import type { UserFact } from '@domain/user/ports';
 import type { User } from '@domain/user/services/user.service';
 
-import { renderOpeningContext, renderTurnContext } from '../context';
+import { type CoachContextData, renderOpeningContext, renderTurnContext } from '../context';
 
 const NOW = new Date('2026-12-06T10:00:00.000Z'); // Sunday 10:00 UTC
 
